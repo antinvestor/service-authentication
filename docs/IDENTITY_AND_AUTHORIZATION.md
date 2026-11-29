@@ -81,7 +81,12 @@ authorises by subject. Two independent gates prevent this:
    tenant. The profile service does not expose a profile's tenancy, so
    tenancy's own bindings are the ownership record. The check fails closed
    (`Unavailable`) when the profile service cannot answer. `profile_id` is not
-   updatable.
+   updatable. The claim is recorded in `service_account_profile_bindings`
+   (primary key = profile id, owner = tenant): concurrent creates from two
+   tenants cannot both bind one bot; the loser gets `PermissionDenied`. The
+   owning tenant may bind its bot in any of its partitions; bindings are never
+   released. The backfill migration binds bots used in exactly one tenant and
+   skips (leaves to the audit) bots already shared across tenants.
 2. **Token mint (token hook).** On a service-account cache miss the hook
    re-reads the profile; a non-`BOT` or missing profile is a definitive 403.
    Root-tenant accounts (seeded platform bots, accounts only root owners can
@@ -93,9 +98,23 @@ authorises by subject. Two independent gates prevent this:
 Tokens keep `profile_id` (Keto subject) and carry `service_account_id` beside
 it; no consumer change is needed.
 
+### Internal service accounts are platform-only
+
+The `internal` type maps to the `internal` role, which skips tenancy filters
+and lets the caller switch tenant/partition through `X-Tenant-Id` /
+`X-Partition-Id` (Frame `EnrichTenancyClaims`). Only the platform root tenant
+may hold internal accounts:
+
+- tenancy refuses `type=internal` outside the root tenant on create and on a
+  `type` update (`PermissionDenied`); tenant accounts are `external`;
+- the token hook refuses (403, not a silent downgrade to external) a
+  non-root-tenant account whose type is internal, so an account that predates
+  the rule or was written around tenancy cannot mint an internal token.
+
 **Audit.** `GET /_internal/audit/service-account-profiles` (cluster-internal)
 lists every account whose profile is not a bot, is missing, or is shared
-across tenants. `/_system/sync/clients` runs the same audit and reports the
+across tenants, and every internal account outside the root tenant
+(`internal_type_outside_root_tenant`). `/_system/sync/clients` runs the same audit and reports the
 finding count; per-account findings are logged at error level. Fix a finding
 by recreating the account against a bot profile of its own tenant.
 

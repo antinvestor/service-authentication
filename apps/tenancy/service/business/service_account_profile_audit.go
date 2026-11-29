@@ -34,10 +34,14 @@ const (
 	ProfileFindingNotFound            = "profile_not_found"
 	ProfileFindingSharedAcrossTenants = "profile_shared_across_tenants"
 	ProfileFindingLookupFailed        = "profile_lookup_failed"
+	// The account is type internal outside the root tenant, so its tokens
+	// carry the internal role and may switch tenancy via request headers.
+	ProfileFindingInternalOutsideRoot = "internal_type_outside_root_tenant"
 )
 
 // ServiceAccountProfileFinding is one service account whose token subject is
-// not a bot profile owned by its tenant.
+// not a bot profile owned by its tenant, or whose type grants the internal
+// role outside the platform root tenant.
 type ServiceAccountProfileFinding struct {
 	ServiceAccountID string `json:"service_account_id"`
 	Name             string `json:"name"`
@@ -87,6 +91,10 @@ func AuditServiceAccountProfiles(
 	audit := &ServiceAccountProfileAudit{Scanned: len(accounts), Findings: []ServiceAccountProfileFinding{}}
 	typeCache := map[string]profileTypeResult{}
 	for _, account := range accounts {
+		if verifyServiceAccountType(account.TenantID, account.Type) != nil {
+			audit.Findings = append(audit.Findings,
+				newProfileFinding(account, ProfileFindingInternalOutsideRoot, "", ""))
+		}
 		profileID := strings.TrimSpace(account.ProfileID)
 		if len(tenantsByProfile[profileID]) > 1 {
 			audit.Findings = append(audit.Findings,

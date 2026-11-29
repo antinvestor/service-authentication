@@ -100,3 +100,14 @@ type ServiceAccountAppliedTuple struct {
 func (*ServiceAccountAppliedTuple) TableName() string {
 	return "service_account_applied_tuples"
 }
+
+// ServiceAccountProfileBinding records which tenant owns a bot profile used
+// as a service-account subject. The profile id is the primary key, so a bot
+// profile can belong to one tenant only, even under concurrent creates; that
+// tenant may bind it in any of its partitions. Bindings are never deleted, so
+// a tenant's bot cannot later be claimed by another tenant.
+type ServiceAccountProfileBinding struct {
+	data.BaseModel
+}
+
+func (*ServiceAccountProfileBinding) TableName() string { return "service_account_profile_bindings" }

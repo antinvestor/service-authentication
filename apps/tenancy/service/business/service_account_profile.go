@@ -43,6 +43,24 @@ var (
 	ErrServiceAccountProfileCheckUnavailable = errors.New("service account profile verification unavailable")
 )
 
+// ErrInternalServiceAccountOutsideRoot rejects an internal service account
+// outside the platform root tenant. The internal role skips tenancy filters
+// and lets the caller switch tenant/partition through request headers
+// (Frame EnrichTenancyClaims), so only platform accounts may hold it.
+var ErrInternalServiceAccountOutsideRoot = errors.New(
+	"internal service accounts are reserved for the platform root tenant; use type external")
+
+// ServiceAccountTypeInternal is the service-account type that maps to the
+// internal role at token issuance.
+const ServiceAccountTypeInternal = "internal"
+
+func verifyServiceAccountType(tenantID, serviceAccountType string) error {
+	if serviceAccountType == ServiceAccountTypeInternal && tenantID != authz.RootTenantID {
+		return connectError(connect.CodePermissionDenied, ErrInternalServiceAccountOutsideRoot)
+	}
+	return nil
+}
+
 // PlatformServiceProfiles maps service account client_id values (as used in
 // the tenancy migrations) to the static profile IDs created by the profile
 // service's bootstrap migration (20260331_bootstrap_profiles.sql).

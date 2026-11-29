@@ -118,6 +118,9 @@ type ServiceAccountAuthorizationPolicyRepository interface {
 
 type AuthContractRepository interface {
 	CreateOAuthClient(ctx context.Context, client *models.Client, recipients []string) error
+	// BindServiceAccountProfile claims a bot profile for a tenant; it returns
+	// ErrProfileBoundToAnotherTenant when another tenant already owns it.
+	BindServiceAccountProfile(ctx context.Context, profileID, tenantID, partitionID string) error
 	CreateServiceAccount(
 		ctx context.Context,
 		serviceAccount *models.ServiceAccount,

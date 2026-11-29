@@ -60,6 +60,7 @@ func TestVerifyServiceAccountProfile(t *testing.T) {
 		profileID      string
 		lookupErr      error
 		nilClient      bool
+		accountType    string
 		wantErr        bool
 		wantDefinitive bool
 		wantLookups    int
@@ -98,7 +99,11 @@ func TestVerifyServiceAccountProfile(t *testing.T) {
 		},
 		{
 			name: "root tenant platform account skips the lookup", tenantID: authz.RootTenantID,
-			profileID: "person-profile", nilClient: true,
+			profileID: "person-profile", nilClient: true, accountType: SATypeInternal,
+		},
+		{
+			name: "internal account outside the root tenant is refused", tenantID: tenantID,
+			profileID: "bot-profile", accountType: SATypeInternal, wantErr: true, wantDefinitive: true,
 		},
 	}
 
@@ -109,9 +114,13 @@ func TestVerifyServiceAccountProfile(t *testing.T) {
 			if tc.nilClient {
 				cli = nil
 			}
+			accountType := tc.accountType
+			if accountType == "" {
+				accountType = SATypeExternal
+			}
 			sa := &serviceAccountAuthContext{
 				ClientID: "client", TenantID: tc.tenantID, PartitionID: "partition",
-				ProfileID: tc.profileID, Type: SATypeInternal,
+				ProfileID: tc.profileID, Type: accountType,
 			}
 
 			err := verifyServiceAccountProfile(context.Background(), cli, sa)
@@ -124,7 +133,8 @@ func TestVerifyServiceAccountProfile(t *testing.T) {
 			require.Error(t, err)
 			require.Equal(t, tc.wantDefinitive, isDefinitiveServiceAccountMiss(err),
 				"definitive misses are denied with 403; others are retryable 503s")
-			require.Equal(t, tc.wantDefinitive, errors.Is(err, errServiceAccountProfileRejected))
+			require.Equal(t, tc.wantDefinitive,
+				errors.Is(err, errServiceAccountProfileRejected) || errors.Is(err, errServiceAccountTypeRejected))
 		})
 	}
 }

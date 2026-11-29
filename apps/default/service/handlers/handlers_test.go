@@ -706,25 +706,33 @@ func (suite *HandlersTestSuite) TestTokenEnrichmentServiceAccountProfileBinding(
 		botProfile := createProfile(profilev1.ProfileType_BOT)
 
 		tenantID, partitionID := util.IDString(), util.IDString()
-		registerClient := func(profileID string) (string, string) {
+		registerTypedClient := func(profileID, accountType string) (string, string) {
 			clientID, serviceAccountID := "sa-binding-"+util.RandomAlphaNumericString(8), util.IDString()
 			require.NoError(t, tests.CreateHydraServiceClient(opCtx, authServer.Config().GetOauth2ServiceAdminURI(),
-				clientID, map[string]any{
+				clientID, accountType, map[string]any{
 					"tenant_id":          tenantID,
 					"partition_id":       partitionID,
 					"profile_id":         profileID,
-					"type":               "internal",
+					"type":               accountType,
 					"service_account_id": serviceAccountID,
 					"service_name":       "tenant-bot",
 				}))
 			return clientID, serviceAccountID
 		}
+		registerClient := func(profileID string) (string, string) {
+			return registerTypedClient(profileID, "external")
+		}
+		scopes := map[string][]string{}
 
 		mint := func(clientID string) (int, map[string]any) {
+			granted := scopes[clientID]
+			if granted == nil {
+				granted = []string{"openid", "external"}
+			}
 			body, err := json.Marshal(map[string]any{
 				"client_id":      clientID,
 				"grant_type":     "client_credentials",
-				"granted_scopes": []string{"openid", "internal"},
+				"granted_scopes": granted,
 				"session":        map[string]any{},
 			})
 			require.NoError(t, err)
@@ -761,6 +769,14 @@ func (suite *HandlersTestSuite) TestTokenEnrichmentServiceAccountProfileBinding(
 		require.Equal(t, botServiceAccountID, claims["service_account_id"])
 		require.Equal(t, tenantID, claims["tenant_id"])
 		require.Equal(t, partitionID, claims["partition_id"])
-		require.Equal(t, []any{"internal"}, claims["roles"])
+		require.Equal(t, []any{"external"}, claims["roles"])
+
+		// An internal account outside the root tenant would carry the
+		// internal role, which honours tenant-switching headers.
+		internalClient, _ := registerTypedClient(botProfile, "internal")
+		scopes[internalClient] = []string{"openid", "internal"}
+		status, claims = mint(internalClient)
+		require.Equal(t, http.StatusForbidden, status, "a tenant-held internal account must not mint a token")
+		require.Nil(t, claims)
 	})
 }

@@ -30,12 +30,22 @@ import (
 // before it can mint tokens again.
 var errServiceAccountProfileRejected = errors.New("service account profile is not a bot profile")
 
+// errServiceAccountTypeRejected marks an internal service account outside the
+// platform root tenant. The internal role skips tenancy filters and lets the
+// caller switch tenant/partition through request headers, so a tenant-held
+// internal account could act in any tenant. Such tokens are refused rather
+// than downgraded to external: a silent downgrade would hide the
+// misconfiguration and mint a token the account's grants were not designed
+// for. Tenancy refuses to create or update such accounts.
+var errServiceAccountTypeRejected = errors.New("internal service accounts are reserved for the platform root tenant")
+
 // errServiceAccountProfileUnverified marks a lookup that could not answer.
 // It is always retryable, whatever the wrapped transport error says.
 var errServiceAccountProfileUnverified = errors.New("service account profile could not be verified")
 
 // verifyServiceAccountProfile is the token-time guard behind tenancy's
-// creation-time check. A service-account token carries profile_id as its
+// creation-time checks. Outside the root tenant it refuses internal accounts
+// (errServiceAccountTypeRejected), then verifies the profile. A service-account token carries profile_id as its
 // subject, so a binding to a person profile would let the account act as
 // that person in every service that authorises by subject.
 //
@@ -57,6 +67,9 @@ func verifyServiceAccountProfile(
 	}
 	if sa.TenantID == authz.RootTenantID {
 		return nil
+	}
+	if sa.Type == SATypeInternal {
+		return fmt.Errorf("%w: tenant %s", errServiceAccountTypeRejected, sa.TenantID)
 	}
 	if profileCli == nil {
 		return fmt.Errorf("%w: profile service client not configured", errServiceAccountProfileUnverified)

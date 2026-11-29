@@ -341,7 +341,7 @@ func (bs *BaseTestSuite) CreateService(
 
 // CreateHydraServiceClient registers a client_credentials client whose
 // metadata mirrors what tenancy client sync writes for a service account.
-func CreateHydraServiceClient(ctx context.Context, adminURL, clientID string, metadata map[string]any) error {
+func CreateHydraServiceClient(ctx context.Context, adminURL, clientID, accountType string, metadata map[string]any) error {
 	configuration := hydraclientgo.NewConfiguration()
 	configuration.HTTPClient = http.DefaultClient
 	configuration.Servers = []hydraclientgo.ServerConfiguration{{URL: adminURL}}
@@ -352,7 +352,7 @@ func CreateHydraServiceClient(ctx context.Context, adminURL, clientID string, me
 	client.SetClientSecret(util.RandomAlphaNumericString(24))
 	client.SetGrantTypes([]string{"client_credentials"})
 	client.SetResponseTypes([]string{"token"})
-	client.SetScope("internal openid")
+	client.SetScope(accountType + " openid")
 	client.SetTokenEndpointAuthMethod(common.TokenEndpointAuthMethodClientSecretPost)
 	client.SetMetadata(metadata)
 

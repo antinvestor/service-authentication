@@ -806,7 +806,7 @@ func isDefinitiveServiceAccountMiss(err error) bool {
 	if errors.Is(err, errServiceAccountProfileUnverified) {
 		return false
 	}
-	if errors.Is(err, errServiceAccountProfileRejected) {
+	if errors.Is(err, errServiceAccountProfileRejected) || errors.Is(err, errServiceAccountTypeRejected) {
 		return true
 	}
 	msg := strings.ToLower(err.Error())
