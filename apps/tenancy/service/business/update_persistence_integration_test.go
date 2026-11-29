@@ -309,3 +309,72 @@ func (s *BusinessTestSuite) TestFormstoreFilesMigration_ReusesExistingGrantAndRe
 	s.Require().NoError(err)
 	s.Equal([]grantPermission{{GrantID: existingGrantID, Permission: "content_upload"}}, got)
 }
+
+// service_ats sends candidate mail in the opportunities partition: it needs
+// service_notification notification_send (and template_view for its boot
+// probe), nothing more, plus the matching audience for consented talent.
+func (s *BusinessTestSuite) TestMigrations_ServiceATSMaySendNotifications() {
+	conn := s.adminConn()
+
+	var audiences int64
+	s.Require().NoError(conn.QueryRow(s.SuiteCtx, `
+		SELECT count(*) FROM oauth_client_recipients r
+		JOIN clients c ON c.id = r.client_ref
+		WHERE c.client_id = 'service-ats'
+		  AND r.resource_audience IN ('https://api.stawi.org/notification', 'https://api.stawi.org/matching')`,
+	).Scan(&audiences))
+	s.Equal(int64(2), audiences, "the ATS needs the notification and matching audiences")
+
+	rows, err := conn.Query(s.SuiteCtx, `
+		SELECT p.permission FROM service_account_authorization_permissions p
+		JOIN service_account_authorization_grants g ON g.id = p.grant_id
+		JOIN service_account_authorization_policies pol ON pol.id = g.policy_id
+		JOIN service_accounts sa ON sa.id = pol.service_account_id
+		WHERE sa.client_id = 'service-ats' AND g.namespace = 'service_notification'
+		  AND g.scope = 'partition_tree' AND p.deleted_at IS NULL
+		ORDER BY p.permission`)
+	s.Require().NoError(err)
+	permissions, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	s.Require().NoError(err)
+	s.Equal([]string{"notification_send", "template_view"}, permissions,
+		"the ATS sends mail and reads templates; it must not manage templates or read others' notifications")
+}
+
+// Replaying 20261129_03 is a no-op on the grant and its permissions (no
+// duplicate rows, no abort on the natural uniques) and requeues the policy.
+func (s *BusinessTestSuite) TestServiceATSNotificationMigration_ReplayIsIdempotent() {
+	ctx := s.SuiteCtx
+	sqlFile, err := os.ReadFile("../../migrations/0001/20261129_03_service_ats_notification.sql")
+	s.Require().NoError(err)
+
+	conn := s.adminConn()
+	tx, err := conn.Begin(ctx)
+	s.Require().NoError(err)
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	var policyID string
+	var generation int64
+	s.Require().NoError(tx.QueryRow(ctx, `
+		SELECT pol.id, pol.generation FROM service_account_authorization_policies pol
+		JOIN service_accounts sa ON sa.id = pol.service_account_id
+		WHERE sa.client_id = 'service-ats'`).Scan(&policyID, &generation))
+
+	_, err = tx.Exec(ctx, string(sqlFile))
+	s.Require().NoError(err, "a replay must not abort")
+
+	var grants, permissions int64
+	s.Require().NoError(tx.QueryRow(ctx, `SELECT count(*) FROM service_account_authorization_grants
+		WHERE policy_id = $1 AND namespace = 'service_notification'`, policyID).Scan(&grants))
+	s.Require().NoError(tx.QueryRow(ctx, `SELECT count(*) FROM service_account_authorization_permissions p
+		JOIN service_account_authorization_grants g ON g.id = p.grant_id
+		WHERE g.policy_id = $1 AND g.namespace = 'service_notification'`, policyID).Scan(&permissions))
+	s.Equal(int64(1), grants)
+	s.Equal(int64(2), permissions)
+
+	var newGeneration int64
+	var status string
+	s.Require().NoError(tx.QueryRow(ctx, `SELECT generation, status FROM service_account_authorization_policies
+		WHERE id = $1`, policyID).Scan(&newGeneration, &status))
+	s.Equal(generation+1, newGeneration, "the reconciler re-applies the policy")
+	s.Equal("pending", status)
+}
