@@ -378,3 +378,38 @@ func (s *BusinessTestSuite) TestServiceATSNotificationMigration_ReplayIsIdempote
 	s.Equal(generation+1, newGeneration, "the reconciler re-applies the policy")
 	s.Equal("pending", status)
 }
+
+// service_ats provisions employer workspaces (parentless partitions of the
+// Stawi CV tenant): service_tenancy partition_manage and partition_view,
+// nothing that grants access or roles (membership lives in the ATS).
+func (s *BusinessTestSuite) TestMigrations_ServiceATSMayCreateWorkspacePartitions() {
+	conn := s.adminConn()
+	rows, err := conn.Query(s.SuiteCtx, `
+		SELECT p.permission FROM service_account_authorization_permissions p
+		JOIN service_account_authorization_grants g ON g.id = p.grant_id
+		JOIN service_account_authorization_policies pol ON pol.id = g.policy_id
+		JOIN service_accounts sa ON sa.id = pol.service_account_id
+		WHERE sa.client_id = 'service-ats' AND g.namespace = 'service_tenancy'
+		  AND g.scope = 'partition_tree' AND p.deleted_at IS NULL
+		ORDER BY p.permission`)
+	s.Require().NoError(err)
+	permissions, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	s.Require().NoError(err)
+	s.Equal([]string{"partition_manage", "partition_view"}, permissions,
+		"the ATS creates and reads partitions; it never manages access, roles or grants")
+
+	sqlFile, err := os.ReadFile("../../migrations/0001/20261129_04_service_ats_workspace_partitions.sql")
+	s.Require().NoError(err)
+	tx, err := conn.Begin(s.SuiteCtx)
+	s.Require().NoError(err)
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	_, err = tx.Exec(s.SuiteCtx, string(sqlFile))
+	s.Require().NoError(err, "a replay must not abort")
+	var n int64
+	s.Require().NoError(tx.QueryRow(s.SuiteCtx, `SELECT count(*) FROM service_account_authorization_permissions p
+		JOIN service_account_authorization_grants g ON g.id = p.grant_id
+		JOIN service_account_authorization_policies pol ON pol.id = g.policy_id
+		JOIN service_accounts sa ON sa.id = pol.service_account_id
+		WHERE sa.client_id = 'service-ats' AND g.namespace = 'service_tenancy'`).Scan(&n))
+	s.Equal(int64(2), n, "the replay adds nothing")
+}
