@@ -36,9 +36,12 @@ const (
 	jwkSigningCacheTTL = 10 * time.Minute
 
 	// Shared cache TTLs for SA claims / OAuth client→tenancy map.
-	saClaimsCacheTTL      = 10 * time.Minute
-	saNegativeCacheTTL    = 2 * time.Second
-	oauthClientTenancyTTL = 15 * time.Minute
+	saClaimsCacheTTL = 10 * time.Minute
+	// Tenant service accounts: the cached profile verdict is re-checked
+	// sooner (serviceAccountClaimsCacheTTL).
+	saVerifiedClaimsCacheTTL = 2 * time.Minute
+	saNegativeCacheTTL       = 2 * time.Second
+	oauthClientTenancyTTL    = 15 * time.Minute
 )
 
 // NATS JetStream KV-safe cache key prefixes (charset: [-/_=.a-zA-Z0-9], no colon).
@@ -47,7 +50,7 @@ const (
 	loginEventCachePrefix    = "auth_login_event_"
 	rateLimitCachePrefix     = "auth_login_rl_"
 	fedcmExchangePrefix      = "auth_fedcm_exchange_"
-	saClaimsCachePrefix      = "auth_sa_claims_"
+	saClaimsCachePrefix      = "auth_sa_claims_v2_"
 	saClaimsNegCachePrefix   = "auth_sa_claims_neg_"
 	oauthClientTenancyPrefix = "auth_oauth_client_tenancy_"
 )

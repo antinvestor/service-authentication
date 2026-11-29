@@ -61,6 +61,7 @@ type authContractBusiness struct {
 	policyRepo           repository.ServiceAccountAuthorizationPolicyRepository
 	serviceNamespaceRepo repository.ServiceNamespaceRepository
 	authContractRepo     repository.AuthContractRepository
+	profileBinding       serviceAccountProfileBinding
 }
 
 func NewAuthContractBusiness(
@@ -73,6 +74,8 @@ func NewAuthContractBusiness(
 	policyRepo repository.ServiceAccountAuthorizationPolicyRepository,
 	serviceNamespaceRepo repository.ServiceNamespaceRepository,
 	authContractRepo repository.AuthContractRepository,
+	accessRepo repository.AccessRepository,
+	profiles ProfileTypeLookup,
 ) (AuthContractBusiness, error) {
 	normalizedAudienceBaseURL, err := normalizeAudienceBaseURL(audienceBaseURL)
 	if err != nil {
@@ -88,6 +91,11 @@ func NewAuthContractBusiness(
 		policyRepo:           policyRepo,
 		serviceNamespaceRepo: serviceNamespaceRepo,
 		authContractRepo:     authContractRepo,
+		profileBinding: serviceAccountProfileBinding{
+			profiles:           profiles,
+			serviceAccountRepo: serviceAccountRepo,
+			accessRepo:         accessRepo,
+		},
 	}, nil
 }
 
@@ -273,6 +281,27 @@ func (b *authContractBusiness) RemoveOAuthClient(ctx context.Context, id string)
 	return nil
 }
 
+// bindServiceAccountProfile records the partition's tenant as the owner of
+// profileID. The root tenant reclaims its platform bots from any tenant that
+// bound one first.
+func (b *authContractBusiness) bindServiceAccountProfile(
+	ctx context.Context,
+	partition *models.Partition,
+	profileID string,
+) error {
+	var err error
+	if partition.TenantID == authz.RootTenantID && authz.IsPlatformBotProfile(profileID) {
+		err = b.authContractRepo.ReclaimServiceAccountProfile(ctx, profileID, partition.TenantID, partition.ID)
+	} else {
+		err = b.authContractRepo.BindServiceAccountProfile(ctx, profileID, partition.TenantID, partition.ID)
+	}
+	if errors.Is(err, repository.ErrProfileBoundToAnotherTenant) {
+		return refuseServiceAccountProfile(ctx, partition.TenantID, profileID,
+			fmt.Errorf("%w: %w", ErrServiceAccountProfileForeignTenant, err))
+	}
+	return err
+}
+
 func (b *authContractBusiness) CreateServiceAccount(
 	ctx context.Context,
 	request *tenancyv2.CreateServiceAccountRequest,
@@ -301,6 +330,13 @@ func (b *authContractBusiness) CreateServiceAccount(
 	}
 	if request.GetType() != "internal" && request.GetType() != "external" {
 		return nil, errors.New("service account type must be internal or external")
+	}
+	if err = verifyServiceAccountType(partition.TenantID, request.GetType()); err != nil {
+		return nil, err
+	}
+	// The profile becomes the token subject; never trust the caller's id.
+	if err = b.profileBinding.verify(ctx, partition.TenantID, request.GetProfileId()); err != nil {
+		return nil, err
 	}
 	recipients, err := b.validateRecipients(request.GetOauthClient().GetResourceRecipients())
 	if err != nil {
@@ -345,12 +381,15 @@ func (b *authContractBusiness) CreateServiceAccount(
 	}
 	serviceAccount := &models.ServiceAccount{
 		Name:       strings.TrimSpace(request.GetName()),
-		ProfileID:  request.GetProfileId(),
+		ProfileID:  strings.TrimSpace(request.GetProfileId()),
 		ClientID:   clientID,
 		Type:       request.GetType(),
 		PublicKeys: protoStructToJSONMap(request.GetPublicKeys()),
 		Properties: protoStructToJSONMap(request.GetProperties()),
 		BaseModel:  data.BaseModel{TenantID: partition.TenantID, PartitionID: partition.ID},
+	}
+	if err = b.bindServiceAccountProfile(ctx, partition, serviceAccount.ProfileID); err != nil {
+		return nil, err
 	}
 	policy, err := b.authContractRepo.CreateServiceAccount(ctx, serviceAccount, client, recipients, grants)
 	if err != nil {
@@ -402,6 +441,13 @@ func (b *authContractBusiness) ListServiceAccounts(
 	return objects, nil
 }
 
+func validateServiceAccountTypeChange(tenantID, serviceAccountType string) error {
+	if serviceAccountType != "internal" && serviceAccountType != "external" {
+		return errors.New("service account type must be internal or external")
+	}
+	return verifyServiceAccountType(tenantID, serviceAccountType)
+}
+
 func (b *authContractBusiness) UpdateServiceAccount(
 	ctx context.Context,
 	request *tenancyv2.UpdateServiceAccountRequest,
@@ -444,8 +490,8 @@ func (b *authContractBusiness) UpdateServiceAccount(
 			clientFields = append(clientFields, "name")
 			clientChanged = true
 		case "type":
-			if request.GetType() != "internal" && request.GetType() != "external" {
-				return nil, errors.New("service account type must be internal or external")
+			if err = validateServiceAccountTypeChange(serviceAccount.TenantID, request.GetType()); err != nil {
+				return nil, err
 			}
 			serviceAccount.Type = request.GetType()
 			client.Type = request.GetType()

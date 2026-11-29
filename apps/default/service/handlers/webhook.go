@@ -719,9 +719,9 @@ func (h *AuthServer) handleServiceAccountEnrichment(parent context.Context, rw h
 		return h.writeWebhookError(rw, err.Error())
 	}
 
-	// Pass SA type directly as the role — no transformation
-	// NOTE: Profile type validation (BOT for internal, PERSON/INSTITUTION for
-	// external) is enforced at SA creation time, not here.
+	// Pass SA type directly as the role — no transformation. The profile is
+	// a BOT profile: tenancy verifies it at creation and the lookup above
+	// re-verifies it (verifyServiceAccountProfile) before the SA is cached.
 	roles := []string{sa.Type}
 
 	sessionClaims := extractSessionAccessTokenClaims(tokenObject)
@@ -777,6 +777,9 @@ func (h *AuthServer) lookupServiceAccountByClientIDCached(
 	}
 
 	sa, err := h.lookupServiceAccountByClientID(parent, clientID)
+	if err == nil {
+		err = verifyServiceAccountProfile(parent, h.profileCli, sa)
+	}
 	if err != nil {
 		// Only negative-cache definitive "not found" / incomplete metadata.
 		// Timeouts and transport errors must not poison the warm path for 2s —
@@ -786,7 +789,7 @@ func (h *AuthServer) lookupServiceAccountByClientIDCached(
 		}
 		return nil, false, fmt.Errorf("lookup service account %q: %w", clientID, err)
 	}
-	h.setCachedServiceAccount(parent, clientID, sa, saClaimsCacheTTL)
+	h.setCachedServiceAccount(parent, clientID, sa, serviceAccountClaimsCacheTTL(sa))
 	return sa, false, nil
 }
 
@@ -799,6 +802,12 @@ func isDefinitiveServiceAccountMiss(err error) bool {
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return false
+	}
+	if errors.Is(err, errServiceAccountProfileUnverified) {
+		return false
+	}
+	if errors.Is(err, errServiceAccountProfileRejected) || errors.Is(err, errServiceAccountTypeRejected) {
+		return true
 	}
 	msg := strings.ToLower(err.Error())
 	// Hydra / our wrappers surface these for permanent client problems.
@@ -944,11 +953,6 @@ func serviceAccountFromHydraClient(
 		ServiceName:      serviceName,
 	}, nil
 }
-
-// TODO: Move profile type validation to SA creation time in the tenancy service.
-// Internal SAs must be attached to BOT profiles; external SAs to PERSON/INSTITUTION.
-// This cannot run in the token webhook because it creates a circular dependency:
-// token → webhook → profile service → needs token → webhook → ...
 
 // handleUserTokenEnrichment handles token enrichment for regular user tokens.
 // Consent is the single authority for all token claims including roles.

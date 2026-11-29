@@ -39,6 +39,8 @@ func NewAuthContractServer(parent *TenancyServer, audienceBaseURL string) (*Auth
 		parent.AuthorizationPolicyRepo,
 		parent.ServiceNamespaceRepo,
 		parent.AuthContractRepo,
+		parent.AccessRepo,
+		business.NewProfileServiceTypeLookup(parent.ProfileCli),
 	)
 	if err != nil {
 		return nil, err

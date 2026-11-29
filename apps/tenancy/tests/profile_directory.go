@@ -1,0 +1,72 @@
+// Copyright 2023-2026 Ant Investor Ltd
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package tests
+
+import (
+	"context"
+	"sync"
+
+	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
+	"github.com/pitabwire/util"
+)
+
+// ProfileDirectory is an in-memory business.ProfileTypeLookup standing in for
+// the profile service at the tenancy service boundary.
+type ProfileDirectory struct {
+	mu       sync.RWMutex
+	profiles map[string]profilev1.ProfileType
+	failWith error
+}
+
+func NewProfileDirectory() *ProfileDirectory {
+	return &ProfileDirectory{profiles: map[string]profilev1.ProfileType{}}
+}
+
+// Add registers a profile of the given type and returns its id.
+func (d *ProfileDirectory) Add(profileType profilev1.ProfileType) string {
+	id := util.IDString()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.profiles[id] = profileType
+	return id
+}
+
+// Set registers a profile under a known id.
+func (d *ProfileDirectory) Set(id string, profileType profilev1.ProfileType) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.profiles[id] = profileType
+}
+
+// FailWith makes every lookup return err until reset with nil.
+func (d *ProfileDirectory) FailWith(err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.failWith = err
+}
+
+func (d *ProfileDirectory) ProfileType(_ context.Context, profileID string) (profilev1.ProfileType, error) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.failWith != nil {
+		return 0, d.failWith
+	}
+	profileType, ok := d.profiles[profileID]
+	if !ok {
+		return 0, business.ErrProfileNotFound
+	}
+	return profileType, nil
+}

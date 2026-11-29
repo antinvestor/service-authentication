@@ -84,6 +84,7 @@ type ServiceAccountRepository interface {
 	GetByClientID(ctx context.Context, clientID string) (*models.ServiceAccount, error)
 	GetByClientRef(ctx context.Context, clientRef string) (*models.ServiceAccount, error)
 	ListByPartition(ctx context.Context, partitionID string) ([]*models.ServiceAccount, error)
+	ListByProfileID(ctx context.Context, profileID string) ([]*models.ServiceAccount, error)
 	// ListAll returns every service account (used by authz bootstrap).
 	ListAll(ctx context.Context) ([]*models.ServiceAccount, error)
 	CountByPartitionID(ctx context.Context, partitionID string) (int64, error)
@@ -117,6 +118,12 @@ type ServiceAccountAuthorizationPolicyRepository interface {
 
 type AuthContractRepository interface {
 	CreateOAuthClient(ctx context.Context, client *models.Client, recipients []string) error
+	// BindServiceAccountProfile claims a bot profile for a tenant; it returns
+	// ErrProfileBoundToAnotherTenant when another tenant already owns it.
+	BindServiceAccountProfile(ctx context.Context, profileID, tenantID, partitionID string) error
+	// ReclaimServiceAccountProfile binds a profile to a tenant even when
+	// another tenant holds it (root reclaiming a platform bot).
+	ReclaimServiceAccountProfile(ctx context.Context, profileID, tenantID, partitionID string) error
 	CreateServiceAccount(
 		ctx context.Context,
 		serviceAccount *models.ServiceAccount,

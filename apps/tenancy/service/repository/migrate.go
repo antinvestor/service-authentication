@@ -49,6 +49,7 @@ func Migrate(
 		&models.ServiceAccountAuthorizationGrant{},
 		&models.ServiceAccountAuthorizationPermission{},
 		&models.ServiceAccountAppliedTuple{},
+		&models.ServiceAccountProfileBinding{},
 	}
 
 	return dbManager.Migrate(ctx, pool, migrationPath, migrationModels...)

@@ -16,12 +16,14 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/datastore/pool"
+	"github.com/pitabwire/frame/v3/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -97,6 +99,77 @@ func (r *authContractRepository) CreateServiceAccount(
 		return nil, err
 	}
 	return policy, nil
+}
+
+// ErrProfileBoundToAnotherTenant reports that the bot profile is already
+// owned by a different tenant.
+var ErrProfileBoundToAnotherTenant = errors.New("profile is bound to another tenant")
+
+// BindServiceAccountProfile claims profileID for tenantID. The primary key on
+// the profile id serialises concurrent claims: a losing insert waits for the
+// winner to commit, does nothing, and then reads the winner's tenant. It runs
+// outside the service-account transaction and across tenancy scopes, because
+// row-level security inside a tenant-scoped transaction would hide another
+// tenant's (or partition's) binding. A claim whose account creation later
+// fails stays with the claiming tenant, which owns the bot either way.
+func (r *authContractRepository) BindServiceAccountProfile(
+	ctx context.Context,
+	profileID, tenantID, partitionID string,
+) error {
+	unscoped := security.SkipTenancyChecksOnClaims(ctx)
+	binding := &models.ServiceAccountProfileBinding{BaseModel: data.BaseModel{
+		ID:          profileID,
+		TenantID:    tenantID,
+		PartitionID: partitionID,
+	}}
+	result := r.pool.DB(unscoped, false).Clauses(clause.OnConflict{DoNothing: true}).Create(binding)
+	if result.Error != nil {
+		return fmt.Errorf("bind service-account profile: %w", result.Error)
+	}
+	if result.RowsAffected == 1 {
+		return nil
+	}
+
+	existing := &models.ServiceAccountProfileBinding{}
+	if err := r.pool.DB(unscoped, false).First(existing, "id = ?", profileID).Error; err != nil {
+		return fmt.Errorf("read service-account profile binding: %w", err)
+	}
+	if existing.TenantID != tenantID {
+		return ErrProfileBoundToAnotherTenant
+	}
+	return nil
+}
+
+// ReclaimServiceAccountProfile binds profileID to tenantID even when another
+// tenant holds it. Only the root tenant reclaims, and only its platform
+// bootstrap bots; the caller enforces that.
+func (r *authContractRepository) ReclaimServiceAccountProfile(
+	ctx context.Context,
+	profileID, tenantID, partitionID string,
+) error {
+	unscoped := security.SkipTenancyChecksOnClaims(ctx)
+	binding := &models.ServiceAccountProfileBinding{BaseModel: data.BaseModel{
+		ID:          profileID,
+		TenantID:    tenantID,
+		PartitionID: partitionID,
+	}}
+	err := r.pool.DB(unscoped, false).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "id"}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"tenant_id":    tenantID,
+			"partition_id": partitionID,
+			"deleted_at":   nil,
+			"modified_at":  gorm.Expr("NOW()"),
+			"version":      gorm.Expr("service_account_profile_bindings.version + 1"),
+		}),
+		Where: clause.Where{Exprs: []clause.Expression{
+			gorm.Expr("service_account_profile_bindings.tenant_id <> ? OR service_account_profile_bindings.deleted_at IS NOT NULL", tenantID),
+		}},
+	}).Create(binding).Error
+	if err != nil {
+		return fmt.Errorf("reclaim service-account profile binding: %w", err)
+	}
+	return nil
 }
 
 func (r *authContractRepository) UpdateOAuthClient(

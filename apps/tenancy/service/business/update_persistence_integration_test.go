@@ -47,6 +47,7 @@ var baseModelTables = []string{
 	"service_account_authorization_grants",
 	"service_account_authorization_permissions",
 	"service_account_applied_tuples",
+	"service_account_profile_bindings",
 }
 
 func (s *BusinessTestSuite) adminConn() *pgx.Conn {

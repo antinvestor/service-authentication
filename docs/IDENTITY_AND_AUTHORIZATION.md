@@ -69,6 +69,89 @@ Do not “fix” this by keying Keto on `client_id`.
 4. Frame normalizes → `Subject` / `GetProfileID()` / `GetSubject()` = bot `profile_id`.
 5. Keto grants for that bot use subject = **`profile_id`**.
 
+### Service-account profile binding
+
+Because the bot `profile_id` *is* the token subject, binding a service account
+to anyone else's profile lets that account act as them in every service that
+authorises by subject. Two independent gates prevent this:
+
+1. **Creation (tenancy `CreateServiceAccount`).** The caller-supplied
+   `profile_id` must exist in the profile service, be a `BOT` profile, and not
+   already be bound — as a service account or an access record — in another
+   tenant. The profile service does not expose a profile's tenancy, so
+   tenancy's own bindings are the ownership record. Every refusal (missing,
+   not a bot, another tenant's, a platform bot) returns the same
+   `InvalidArgument` error, so a tenant cannot probe profiles of other
+   tenants; the reason is logged server side. The check fails closed
+   (`Unavailable`) when the profile service cannot answer. `profile_id` is not
+   updatable. The claim is recorded in `service_account_profile_bindings`
+   (primary key = profile id, owner = tenant): concurrent creates from two
+   tenants cannot both bind one bot. The owning tenant may bind its bot in any
+   of its partitions; bindings are never released. The backfill migration
+   binds bots used in exactly one tenant and skips (leaves to the audit) bots
+   already shared across tenants.
+2. **Platform bots belong to root.** `authz.PlatformBotProfileIDs` lists every
+   BOT profile service-profile's bootstrap migrations create (a test checks it
+   against those migrations when `SERVICE_PROFILE_MIGRATIONS_DIR` is set, and
+   against the binding migration always). Migration
+   `20261129_02_platform_bot_profile_bindings.sql` binds each of them to the
+   root tenant, reclaiming any binding a tenant took first. No other tenant
+   may bind one; the root tenant binds them whatever another tenant holds
+   (and reclaims the binding). When service-profile adds a bootstrap bot, add
+   it to the list and to a new binding migration.
+3. **Token mint (token hook).** On a service-account cache miss the hook
+   refuses a non-root account bound to a platform bot, then re-reads the
+   profile; a non-`BOT` or missing profile is a definitive 403. Root-tenant
+   accounts (seeded platform bots, accounts only root owners can create) skip
+   the lookup: the authentication service's own profile client mints its
+   token through this hook, and platform bots must mint while the profile
+   service starts. The verdict is cached with the account context
+   (`auth_sa_claims_v2_`; 2 min for tenant accounts, 10 min for root); a
+   profile-service outage is a retryable 503.
+
+**Residual risk.** A tenant's own bot profile that no tenancy record binds
+yet is first-come: another tenant that learns its id (xids are guessable)
+can bind it first. This cannot impersonate a person, a platform bot, or a
+bot already bound elsewhere. Closing it needs the profile service to return
+a profile's tenant on `GetById` (it stores one but does not expose it), so
+tenancy can require it to match the target tenant.
+
+Tokens keep `profile_id` (Keto subject) and carry `service_account_id` beside
+it; no consumer change is needed.
+
+### Internal service accounts are platform-only
+
+The `internal` type maps to the `internal` role, which skips tenancy filters
+and lets the caller switch tenant/partition through `X-Tenant-Id` /
+`X-Partition-Id` (Frame `EnrichTenancyClaims`). Only the platform root tenant
+may hold internal accounts:
+
+- tenancy refuses `type=internal` outside the root tenant on create and on a
+  `type` update (`PermissionDenied`); tenant accounts are `external`;
+- the token hook refuses (403, not a silent downgrade to external) a
+  non-root-tenant account whose type is internal, so an account that predates
+  the rule or was written around tenancy cannot mint an internal token.
+
+**Audit.** `GET /_internal/audit/service-account-profiles` requires a token
+from a root-tenant caller with the internal role (a root platform service
+account, or a root owner/admin). It lists every account whose profile is not
+a bot, is missing, or is shared across tenants; every internal account
+outside the root tenant (`internal_type_outside_root_tenant`); every
+non-root account bound to a platform bot (`platform_bot_outside_root_tenant`);
+and every non-root client that can use `client_credentials` but has no
+service account (`client_credentials_without_service_account`: its token
+subject falls back to the client id, so the hook refuses it). Each distinct
+profile is looked up once; the profile client's own timeout bounds each
+lookup, and a lookup not made (caller gone) is `profile_lookup_failed`.
+`/_system/sync/clients` and `/_internal/sync/clients` queue the same audit on
+the events queue after every re-queue (`service_account_profile_audit:
+queued`), so it never runs on the sync request path. A queueing failure is
+reported as `service_account_profile_audit_failure`, which does not end in
+`_error`, so the sync CronJob does not count it as a failed sync.
+Per-account findings are logged at error level. Fix a finding by recreating
+the account against a bot profile of its own tenant, or by giving the client
+a service account.
+
 ## Where grants are written
 
 | Mechanism | Subject |
