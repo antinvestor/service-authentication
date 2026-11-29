@@ -789,7 +789,7 @@ func (h *AuthServer) lookupServiceAccountByClientIDCached(
 		}
 		return nil, false, fmt.Errorf("lookup service account %q: %w", clientID, err)
 	}
-	h.setCachedServiceAccount(parent, clientID, sa, saClaimsCacheTTL)
+	h.setCachedServiceAccount(parent, clientID, sa, serviceAccountClaimsCacheTTL(sa))
 	return sa, false, nil
 }
 

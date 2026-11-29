@@ -48,7 +48,9 @@ func (p *profileByID) GetById(_ context.Context, req *profilev1.GetByIdRequest) 
 
 func TestVerifyServiceAccountProfile(t *testing.T) {
 	const tenantID = "d0tenant000000000000"
+	platformBot := authz.PlatformBotProfileIDs()[0]
 	directory := map[string]profilev1.ProfileType{
+		platformBot:           profilev1.ProfileType_BOT,
 		"bot-profile":         profilev1.ProfileType_BOT,
 		"person-profile":      profilev1.ProfileType_PERSON,
 		"institution-profile": profilev1.ProfileType_INSTITUTION,
@@ -102,6 +104,14 @@ func TestVerifyServiceAccountProfile(t *testing.T) {
 			profileID: "person-profile", nilClient: true, accountType: SATypeInternal,
 		},
 		{
+			name: "platform bot bound outside the root tenant is refused", tenantID: tenantID,
+			profileID: platformBot, wantErr: true, wantDefinitive: true,
+		},
+		{
+			name: "root tenant binds its platform bot", tenantID: authz.RootTenantID,
+			profileID: platformBot, accountType: SATypeInternal,
+		},
+		{
 			name: "internal account outside the root tenant is refused", tenantID: tenantID,
 			profileID: "bot-profile", accountType: SATypeInternal, wantErr: true, wantDefinitive: true,
 		},
@@ -137,4 +147,15 @@ func TestVerifyServiceAccountProfile(t *testing.T) {
 				errors.Is(err, errServiceAccountProfileRejected) || errors.Is(err, errServiceAccountTypeRejected))
 		})
 	}
+}
+
+// Root platform accounts skip the profile lookup and keep the long cache
+// lifetime; a tenant account's cached verdict expires sooner, so a profile
+// that is deleted or retyped stops minting within that window.
+func TestServiceAccountClaimsCacheTTL(t *testing.T) {
+	root := &serviceAccountAuthContext{TenantID: authz.RootTenantID}
+	tenant := &serviceAccountAuthContext{TenantID: "d0tenant000000000000"}
+	require.Equal(t, saClaimsCacheTTL, serviceAccountClaimsCacheTTL(root))
+	require.Equal(t, saVerifiedClaimsCacheTTL, serviceAccountClaimsCacheTTL(tenant))
+	require.Less(t, saVerifiedClaimsCacheTTL, saClaimsCacheTTL)
 }

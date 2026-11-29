@@ -27,6 +27,7 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/util"
 )
 
 // ErrProfileNotFound reports that the profile service has no such profile.
@@ -36,12 +37,30 @@ var ErrProfileNotFound = errors.New("profile not found")
 // becomes the JWT subject and the Keto subject of every token it mints, so a
 // binding to anything other than the tenant's own bot profile lets the
 // account act as that profile.
+//
+// The caller only ever sees ErrServiceAccountProfileRefused: telling a tenant
+// that a profile does not exist, is not a bot, or belongs to another tenant
+// would let it probe profiles across tenants. The specific reason is logged
+// and kept as the error's cause for server-side callers.
 var (
+	ErrServiceAccountProfileRefused = errors.New(
+		"profile_id must be a bot profile that this tenant may bind to a service account")
 	ErrServiceAccountProfileNotBot           = errors.New("service account profile must be a bot profile")
 	ErrServiceAccountProfileMissing          = errors.New("service account profile does not exist")
 	ErrServiceAccountProfileForeignTenant    = errors.New("service account profile belongs to another tenant")
 	ErrServiceAccountProfileCheckUnavailable = errors.New("service account profile verification unavailable")
 )
+
+// refuseServiceAccountProfile logs why a binding was refused and returns the
+// one error a caller sees, whatever the reason.
+func refuseServiceAccountProfile(ctx context.Context, tenantID, profileID string, reason error) error {
+	util.Log(ctx).WithError(reason).WithFields(map[string]any{
+		"tenant_id":  tenantID,
+		"profile_id": profileID,
+	}).Warn("service account profile binding refused")
+	return connect.NewError(connect.CodeInvalidArgument, ErrServiceAccountProfileRefused.Error()).
+		WithCause(fmt.Errorf("%w: %w", ErrServiceAccountProfileRefused, reason))
+}
 
 // ErrInternalServiceAccountOutsideRoot rejects an internal service account
 // outside the platform root tenant. The internal role skips tenancy filters
@@ -67,10 +86,8 @@ func verifyServiceAccountType(tenantID, serviceAccountType string) error {
 //
 // This eliminates the need to call the profile service API at sync time.
 // When adding a new service, add its mapping here and in both migrations.
-//
-// These bots are root-tenant platform identities with Plane-1 service access
-// on every partition; no other tenant may bind them, even before
-// resolveBotProfiles has rewritten the seeded placeholder profile_ids.
+// Every value must also be in authz.PlatformBotProfileIDs, the list that
+// reserves platform bots for the root tenant (a test enforces this).
 var PlatformServiceProfiles = map[string]string{
 	"service-authentication": "d75qclkpf2t1uum8ij40",
 	"service-profile":        "d75qclkpf2t1uum8ij4g",
@@ -89,15 +106,6 @@ var PlatformServiceProfiles = map[string]string{
 	"service-notification-integration-africastalking": "d75qclkpf2t1uum8ijc0",
 	"service-notification-integration-emailsmtp":      "d75qclkpf2t1uum8ijcg",
 	"service-notification-integration-whatsapp":       "daenc7kpf2t8pa1q04hg",
-}
-
-func isPlatformServiceProfile(profileID string) bool {
-	for _, id := range PlatformServiceProfiles {
-		if id == profileID {
-			return true
-		}
-	}
-	return false
 }
 
 // ProfileTypeLookup resolves a profile's type from the profile service.
@@ -154,20 +162,36 @@ func (v serviceAccountProfileBinding) verify(ctx context.Context, tenantID, prof
 	profileType, err := v.profiles.ProfileType(ctx, profileID)
 	if err != nil {
 		if errors.Is(err, ErrProfileNotFound) {
-			return connectError(connect.CodeInvalidArgument, ErrServiceAccountProfileMissing)
+			return refuseServiceAccountProfile(ctx, tenantID, profileID, ErrServiceAccountProfileMissing)
 		}
 		return connectError(connect.CodeUnavailable, fmt.Errorf("%w: %w", ErrServiceAccountProfileCheckUnavailable, err))
 	}
 	if profileType != profilev1.ProfileType_BOT {
-		return connectError(connect.CodeInvalidArgument, ErrServiceAccountProfileNotBot)
+		return refuseServiceAccountProfile(ctx, tenantID, profileID, ErrServiceAccountProfileNotBot)
 	}
 
-	return v.verifyTenantOwnership(ctx, tenantID, profileID)
+	owner, err := v.foreignOwner(ctx, tenantID, profileID)
+	if err != nil {
+		return err
+	}
+	if owner != "" {
+		return refuseServiceAccountProfile(ctx, tenantID, profileID,
+			fmt.Errorf("%w: %s", ErrServiceAccountProfileForeignTenant, owner))
+	}
+	return nil
 }
 
-func (v serviceAccountProfileBinding) verifyTenantOwnership(ctx context.Context, tenantID, profileID string) error {
-	if tenantID != authz.RootTenantID && isPlatformServiceProfile(profileID) {
-		return connectError(connect.CodePermissionDenied, ErrServiceAccountProfileForeignTenant)
+// foreignOwner names what makes profileID belong to a tenant other than
+// tenantID, or returns "" when tenantID may bind it. Platform bootstrap bots
+// belong to the root tenant: no other tenant may bind them, and root binds
+// them whatever another tenant holds (it reclaims the binding; the audit
+// reports the squatting account and the token hook refuses it).
+func (v serviceAccountProfileBinding) foreignOwner(ctx context.Context, tenantID, profileID string) (string, error) {
+	if authz.IsPlatformBotProfile(profileID) {
+		if tenantID == authz.RootTenantID {
+			return "", nil
+		}
+		return "platform bot", nil
 	}
 
 	// Bindings in other tenants are invisible under the caller's tenancy
@@ -176,25 +200,25 @@ func (v serviceAccountProfileBinding) verifyTenantOwnership(ctx context.Context,
 
 	accounts, err := v.serviceAccountRepo.ListByProfileID(unscoped, profileID)
 	if err != nil {
-		return fmt.Errorf("list service accounts for profile: %w", err)
+		return "", fmt.Errorf("list service accounts for profile: %w", err)
 	}
 	if foreignServiceAccountTenant(accounts, tenantID) {
-		return connectError(connect.CodePermissionDenied, ErrServiceAccountProfileForeignTenant)
+		return "service account in another tenant", nil
 	}
 
 	if v.accessRepo == nil {
-		return nil
+		return "", nil
 	}
 	accesses, err := v.accessRepo.ListByProfileID(unscoped, profileID)
 	if err != nil {
-		return fmt.Errorf("list accesses for profile: %w", err)
+		return "", fmt.Errorf("list accesses for profile: %w", err)
 	}
 	for _, access := range accesses {
 		if access.TenantID != tenantID {
-			return connectError(connect.CodePermissionDenied, ErrServiceAccountProfileForeignTenant)
+			return "access in another tenant", nil
 		}
 	}
-	return nil
+	return "", nil
 }
 
 func connectError(code connect.Code, err error) error {

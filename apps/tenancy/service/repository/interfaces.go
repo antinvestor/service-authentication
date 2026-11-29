@@ -121,6 +121,9 @@ type AuthContractRepository interface {
 	// BindServiceAccountProfile claims a bot profile for a tenant; it returns
 	// ErrProfileBoundToAnotherTenant when another tenant already owns it.
 	BindServiceAccountProfile(ctx context.Context, profileID, tenantID, partitionID string) error
+	// ReclaimServiceAccountProfile binds a profile to a tenant even when
+	// another tenant holds it (root reclaiming a platform bot).
+	ReclaimServiceAccountProfile(ctx context.Context, profileID, tenantID, partitionID string) error
 	CreateServiceAccount(
 		ctx context.Context,
 		serviceAccount *models.ServiceAccount,

@@ -15,11 +15,18 @@
 package handlers_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
+	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/handlers"
 	"github.com/antinvestor/service-authentication/apps/tenancy/tests"
 	"github.com/pitabwire/frame/v3/frametests/definition"
@@ -175,3 +182,93 @@ func (suite *SyncPartitionsTestSuite) TestNewSecureRouterV1() {
 
 // Authorization is now handled by TenancyAccessMiddleware (Keto ReBAC)
 // instead of manual system_internal role checking in the handler.
+
+// stalledProfiles is a profile service that never answers before the
+// caller's deadline.
+type stalledProfiles struct {
+	profilev1connect.ProfileServiceClient
+	calls atomic.Int64
+}
+
+func (p *stalledProfiles) GetById(ctx context.Context, _ *profilev1.GetByIdRequest) (*profilev1.GetByIdResponse, error) {
+	p.calls.Add(1)
+	select {
+	case <-time.After(time.Minute):
+		return nil, errors.New("unreachable")
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// A slow profile service must not hold up, or fail, the client sync: the
+// audit is queued after every re-queue and runs off the request path, and
+// its outcome is not reported under a key the sync CronJob greps for
+// ("_error\"").
+func (suite *SyncPartitionsTestSuite) TestSynchronizeClients_SlowProfileServiceDoesNotBlockSync() {
+	suite.WithTestDependancies(suite.T(), func(t *testing.T, depOpts *definition.DependencyOption) {
+		ctx, svc, dep := suite.CreateService(t, depOpts)
+		suite.SeedTenantRole(ctx, svc, "tenant", "partition", "sync-bot", "service")
+		dep.Server.ProfileCli = &stalledProfiles{}
+
+		claims := &security.AuthenticationClaims{TenantID: "tenant", PartitionID: "partition", Roles: []string{"internal"}}
+		claims.Subject = "sync-bot"
+		req := httptest.NewRequest(http.MethodPost, handlers.SyncClientsHTTPPath, nil)
+		req = req.WithContext(claims.ClaimsToContext(ctx))
+		rw := httptest.NewRecorder()
+
+		started := time.Now()
+		dep.Server.SynchronizeSystemClients(rw, req)
+		elapsed := time.Since(started)
+
+		require.Equal(t, http.StatusOK, rw.Code)
+		require.Less(t, elapsed, 20*time.Second, "the audit must not run inline against a stalled profile service")
+		assert.NotContains(t, rw.Body.String(), `_error"`, "an audit problem must not fail the sync: %s", rw.Body.String())
+
+		var response map[string]any
+		require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &response))
+		assert.Equal(t, "queued", response["service_account_profile_audit"])
+	})
+}
+
+// The audit report lists identifiers across every tenant: it must refuse an
+// unauthenticated request and any caller that is not a root-tenant internal
+// principal.
+func (suite *SyncPartitionsTestSuite) TestServiceAccountProfileAudit_RequiresPlatformCaller() {
+	suite.WithTestDependancies(suite.T(), func(t *testing.T, depOpts *definition.DependencyOption) {
+		ctx, svc, dep := suite.CreateService(t, depOpts)
+		dep.Server.ProfileCli = &stalledProfiles{}
+
+		handler := dep.Server.NewServiceAccountProfileAuditHandler(svc.SecurityManager().GetAuthenticator(ctx))
+		rw := httptest.NewRecorder()
+		handler.ServeHTTP(rw, httptest.NewRequest(http.MethodGet, handlers.ServiceAccountProfileAuditPath, nil).WithContext(ctx))
+		assert.Equal(t, http.StatusUnauthorized, rw.Code, "unauthenticated request")
+		assert.NotContains(t, rw.Body.String(), "findings")
+
+		rw = httptest.NewRecorder()
+		forged := httptest.NewRequest(http.MethodGet, handlers.ServiceAccountProfileAuditPath, nil).WithContext(ctx)
+		forged.Header.Set("Authorization", "Bearer not-a-token")
+		handler.ServeHTTP(rw, forged)
+		assert.GreaterOrEqual(t, rw.Code, http.StatusBadRequest, "invalid token")
+		assert.NotContains(t, rw.Body.String(), "findings")
+
+		cases := []struct {
+			name   string
+			claims *security.AuthenticationClaims
+			want   int
+		}{
+			{"tenant owner", &security.AuthenticationClaims{TenantID: "tenant", PartitionID: "partition", Roles: []string{"owner"}}, http.StatusForbidden},
+			{"tenant internal", &security.AuthenticationClaims{TenantID: "tenant", PartitionID: "partition", Roles: []string{"internal"}}, http.StatusForbidden},
+			{"root member", &security.AuthenticationClaims{TenantID: authz.RootTenantID, PartitionID: authz.RootPartitionID, Roles: []string{"user"}}, http.StatusForbidden},
+			{"root internal", &security.AuthenticationClaims{TenantID: authz.RootTenantID, PartitionID: authz.RootPartitionID, Roles: []string{"internal"}}, http.StatusOK},
+		}
+		for _, tc := range cases {
+			tc.claims.Subject = "caller"
+			req := httptest.NewRequest(http.MethodGet, handlers.ServiceAccountProfileAuditPath, nil)
+			reqCtx, cancel := context.WithTimeout(tc.claims.ClaimsToContext(ctx), time.Second)
+			rw := httptest.NewRecorder()
+			dep.Server.ServeServiceAccountProfileAudit(rw, req.WithContext(reqCtx))
+			cancel()
+			assert.Equal(t, tc.want, rw.Code, tc.name)
+		}
+	})
+}

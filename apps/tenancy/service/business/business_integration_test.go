@@ -339,13 +339,13 @@ func (s *BusinessTestSuite) TestCreateServiceAccountV2_ProfileBinding() {
 		{
 			name:     "bot bound to a service account in another tenant",
 			profile:  func(*models.Partition) string { return victimBot },
-			wantCode: connect.CodePermissionDenied,
+			wantCode: connect.CodeInvalidArgument,
 			wantErr:  business.ErrServiceAccountProfileForeignTenant,
 		},
 		{
 			name:     "bot with access in another tenant",
 			profile:  func(*models.Partition) string { return victimMemberBot },
-			wantCode: connect.CodePermissionDenied,
+			wantCode: connect.CodeInvalidArgument,
 			wantErr:  business.ErrServiceAccountProfileForeignTenant,
 		},
 		{
@@ -355,7 +355,7 @@ func (s *BusinessTestSuite) TestCreateServiceAccountV2_ProfileBinding() {
 				deps.Profiles.Set(platformBot, profilev1.ProfileType_BOT)
 				return platformBot
 			},
-			wantCode: connect.CodePermissionDenied,
+			wantCode: connect.CodeInvalidArgument,
 			wantErr:  business.ErrServiceAccountProfileForeignTenant,
 		},
 		{
@@ -524,7 +524,7 @@ func (s *BusinessTestSuite) TestCreateServiceAccountV2_RefusesBotClaimedByAnothe
 	_, err := deps.AuthContractBusiness.CreateServiceAccount(ctx, serviceAccountRequest(partition.GetID(), bot, "late-bot"))
 	s.Require().ErrorIs(err, business.ErrServiceAccountProfileForeignTenant)
 	s.Require().ErrorIs(err, repository.ErrProfileBoundToAnotherTenant)
-	s.Equal(connect.CodePermissionDenied, connect.CodeOf(err))
+	s.Equal(connect.CodeInvalidArgument, connect.CodeOf(err))
 	accounts, err := deps.ServiceAccountRepo.ListByPartition(ctx, partition.GetID())
 	s.Require().NoError(err)
 	s.Empty(accounts)
@@ -606,7 +606,7 @@ func (s *BusinessTestSuite) TestAuditServiceAccountProfiles_ReportsUnsafeBinding
 	sharedB := plant(ctxB, tenantB, sharedBot)
 	healthy := plant(ctxA, tenantA, deps.Profiles.Add(profilev1.ProfileType_BOT))
 
-	audit, err := business.AuditServiceAccountProfiles(s.SuiteCtx, deps.ServiceAccountRepo, deps.Profiles)
+	audit, err := business.AuditServiceAccountProfiles(s.SuiteCtx, deps.ServiceAccountRepo, deps.ClientRepo, deps.Profiles)
 	s.Require().NoError(err)
 
 	reasons := map[string][]string{}
@@ -623,7 +623,7 @@ func (s *BusinessTestSuite) TestAuditServiceAccountProfiles_ReportsUnsafeBinding
 
 	deps.Profiles.FailWith(connect.NewError(connect.CodeUnavailable, "profile service down"))
 	defer deps.Profiles.FailWith(nil)
-	audit, err = business.AuditServiceAccountProfiles(s.SuiteCtx, deps.ServiceAccountRepo, deps.Profiles)
+	audit, err = business.AuditServiceAccountProfiles(s.SuiteCtx, deps.ServiceAccountRepo, deps.ClientRepo, deps.Profiles)
 	s.Require().NoError(err)
 	for _, finding := range audit.Findings {
 		if finding.ServiceAccountID == healthy.GetID() {
@@ -631,7 +631,7 @@ func (s *BusinessTestSuite) TestAuditServiceAccountProfiles_ReportsUnsafeBinding
 		}
 	}
 
-	_, err = business.AuditServiceAccountProfiles(s.SuiteCtx, deps.ServiceAccountRepo, nil)
+	_, err = business.AuditServiceAccountProfiles(s.SuiteCtx, deps.ServiceAccountRepo, deps.ClientRepo, nil)
 	s.Require().ErrorIs(err, business.ErrServiceAccountProfileCheckUnavailable)
 }
 

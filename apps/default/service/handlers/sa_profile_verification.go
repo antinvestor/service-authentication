@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
@@ -45,7 +46,8 @@ var errServiceAccountProfileUnverified = errors.New("service account profile cou
 
 // verifyServiceAccountProfile is the token-time guard behind tenancy's
 // creation-time checks. Outside the root tenant it refuses internal accounts
-// (errServiceAccountTypeRejected), then verifies the profile. A service-account token carries profile_id as its
+// (errServiceAccountTypeRejected) and platform bootstrap bots, then verifies
+// the profile. A service-account token carries profile_id as its
 // subject, so a binding to a person profile would let the account act as
 // that person in every service that authorises by subject.
 //
@@ -71,6 +73,13 @@ func verifyServiceAccountProfile(
 	if sa.Type == SATypeInternal {
 		return fmt.Errorf("%w: tenant %s", errServiceAccountTypeRejected, sa.TenantID)
 	}
+	// Platform bootstrap bots belong to the root tenant. A tenant account
+	// bound to one (claimed before tenancy reserved them) would mint tokens
+	// whose subject carries the platform bot's grants.
+	if authz.IsPlatformBotProfile(sa.ProfileID) {
+		return fmt.Errorf("%w: profile %s is a platform bot owned by the root tenant",
+			errServiceAccountProfileRejected, sa.ProfileID)
+	}
 	if profileCli == nil {
 		return fmt.Errorf("%w: profile service client not configured", errServiceAccountProfileUnverified)
 	}
@@ -90,4 +99,16 @@ func verifyServiceAccountProfile(
 		return fmt.Errorf("%w: profile %s is %s", errServiceAccountProfileRejected, sa.ProfileID, profile.GetType())
 	}
 	return nil
+}
+
+// serviceAccountClaimsCacheTTL is how long a verified service account stays
+// cached. A tenant account's verdict rests on a profile lookup, so it
+// expires sooner: a profile deleted or retyped after verification stops
+// minting within saVerifiedClaimsCacheTTL. Root platform accounts skip the
+// lookup and keep the longer lifetime.
+func serviceAccountClaimsCacheTTL(sa *serviceAccountAuthContext) time.Duration {
+	if sa != nil && sa.TenantID == authz.RootTenantID {
+		return saClaimsCacheTTL
+	}
+	return saVerifiedClaimsCacheTTL
 }

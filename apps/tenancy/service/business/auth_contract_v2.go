@@ -26,7 +26,6 @@ import (
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	tenancyv2 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v2"
-	"connectrpc.com/connect/v2"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
@@ -282,6 +281,27 @@ func (b *authContractBusiness) RemoveOAuthClient(ctx context.Context, id string)
 	return nil
 }
 
+// bindServiceAccountProfile records the partition's tenant as the owner of
+// profileID. The root tenant reclaims its platform bots from any tenant that
+// bound one first.
+func (b *authContractBusiness) bindServiceAccountProfile(
+	ctx context.Context,
+	partition *models.Partition,
+	profileID string,
+) error {
+	var err error
+	if partition.TenantID == authz.RootTenantID && authz.IsPlatformBotProfile(profileID) {
+		err = b.authContractRepo.ReclaimServiceAccountProfile(ctx, profileID, partition.TenantID, partition.ID)
+	} else {
+		err = b.authContractRepo.BindServiceAccountProfile(ctx, profileID, partition.TenantID, partition.ID)
+	}
+	if errors.Is(err, repository.ErrProfileBoundToAnotherTenant) {
+		return refuseServiceAccountProfile(ctx, partition.TenantID, profileID,
+			fmt.Errorf("%w: %w", ErrServiceAccountProfileForeignTenant, err))
+	}
+	return err
+}
+
 func (b *authContractBusiness) CreateServiceAccount(
 	ctx context.Context,
 	request *tenancyv2.CreateServiceAccountRequest,
@@ -368,12 +388,7 @@ func (b *authContractBusiness) CreateServiceAccount(
 		Properties: protoStructToJSONMap(request.GetProperties()),
 		BaseModel:  data.BaseModel{TenantID: partition.TenantID, PartitionID: partition.ID},
 	}
-	err = b.authContractRepo.BindServiceAccountProfile(ctx, serviceAccount.ProfileID, partition.TenantID, partition.ID)
-	if err != nil {
-		if errors.Is(err, repository.ErrProfileBoundToAnotherTenant) {
-			return nil, connectError(connect.CodePermissionDenied,
-				fmt.Errorf("%w: %w", ErrServiceAccountProfileForeignTenant, err))
-		}
+	if err = b.bindServiceAccountProfile(ctx, partition, serviceAccount.ProfileID); err != nil {
 		return nil, err
 	}
 	policy, err := b.authContractRepo.CreateServiceAccount(ctx, serviceAccount, client, recipients, grants)

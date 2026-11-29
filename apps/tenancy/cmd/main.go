@@ -170,6 +170,11 @@ func main() {
 			events.NewAuthzAccessSyncEventHandler(partSrv.AccessRepo, partSrv.AccessRoleRepo, partSrv.PartitionRoleRepo, partSrv.ServiceNamespaceRepo, auth),
 			events.NewTupleWriteEventHandler(auth),
 			events.NewTupleDeleteEventHandler(auth),
+			business.NewServiceAccountProfileAuditEventHandler(
+				partSrv.ServiceAccountRepo,
+				partSrv.ClientRepo,
+				business.NewProfileServiceTypeLookup(profileCli),
+			),
 		),
 	}
 
@@ -245,7 +250,7 @@ func setupConnectServer(
 	mux.Handle("/public/", http.StripPrefix("/public", publicRestHandler))
 
 	mux.Handle("/_internal/sync/clients", implementation.NewInternalSyncHandler())
-	mux.Handle(handlers.ServiceAccountProfileAuditPath, implementation.NewServiceAccountProfileAuditHandler())
+	mux.Handle(handlers.ServiceAccountProfileAuditPath, implementation.NewServiceAccountProfileAuditHandler(authenticator))
 	mux.Handle(
 		"/_internal/register/permissions",
 		securityhttp.AuthenticationMiddleware(implementation.NewPermissionRegistrationHandler(), authenticator),

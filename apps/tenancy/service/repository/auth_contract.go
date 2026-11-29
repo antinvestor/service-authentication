@@ -140,6 +140,38 @@ func (r *authContractRepository) BindServiceAccountProfile(
 	return nil
 }
 
+// ReclaimServiceAccountProfile binds profileID to tenantID even when another
+// tenant holds it. Only the root tenant reclaims, and only its platform
+// bootstrap bots; the caller enforces that.
+func (r *authContractRepository) ReclaimServiceAccountProfile(
+	ctx context.Context,
+	profileID, tenantID, partitionID string,
+) error {
+	unscoped := security.SkipTenancyChecksOnClaims(ctx)
+	binding := &models.ServiceAccountProfileBinding{BaseModel: data.BaseModel{
+		ID:          profileID,
+		TenantID:    tenantID,
+		PartitionID: partitionID,
+	}}
+	err := r.pool.DB(unscoped, false).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "id"}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"tenant_id":    tenantID,
+			"partition_id": partitionID,
+			"deleted_at":   nil,
+			"modified_at":  gorm.Expr("NOW()"),
+			"version":      gorm.Expr("service_account_profile_bindings.version + 1"),
+		}),
+		Where: clause.Where{Exprs: []clause.Expression{
+			gorm.Expr("service_account_profile_bindings.tenant_id <> ? OR service_account_profile_bindings.deleted_at IS NOT NULL", tenantID),
+		}},
+	}).Create(binding).Error
+	if err != nil {
+		return fmt.Errorf("reclaim service-account profile binding: %w", err)
+	}
+	return nil
+}
+
 func (r *authContractRepository) UpdateOAuthClient(
 	ctx context.Context,
 	client *models.Client,

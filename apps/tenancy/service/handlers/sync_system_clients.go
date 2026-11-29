@@ -21,9 +21,11 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/security"
+	securityhttp "github.com/pitabwire/frame/v3/security/interceptors/httptor"
 	"github.com/pitabwire/util"
 )
 
@@ -82,16 +84,6 @@ func (prtSrv *TenancyServer) executeSyncClients(rw http.ResponseWriter, req *htt
 		response["resolved_bot_profiles"] = botResolution.Resolved
 	}
 
-	// Report service accounts whose token subject is not a bot profile of
-	// their tenant. Counts only: this path is reachable by authenticated
-	// callers; per-account findings go to the logs and the internal report.
-	if audit, auditErr := prtSrv.auditServiceAccountProfiles(ctx); auditErr != nil {
-		log.WithError(auditErr).Warn("service account profile audit failed")
-		response["service_account_profile_audit_error"] = auditErr.Error()
-	} else {
-		response["service_account_profile_findings"] = len(audit.Findings)
-	}
-
 	syncQuery := func() *data.SearchQuery {
 		return data.NewSearchQuery(data.WithSearchLimit(limit))
 	}
@@ -129,6 +121,19 @@ func (prtSrv *TenancyServer) executeSyncClients(rw http.ResponseWriter, req *htt
 		response["access_authz_sync_error"] = err.Error()
 	}
 
+	// Queue the service-account profile audit after every re-queue. It runs
+	// on the events queue, off the request path, so a slow profile service
+	// never holds up Hydra/Keto reconciliation or this response. Findings go
+	// to the logs and the authenticated audit report. The failure key avoids
+	// the "_error" suffix the sync CronJob treats as a failed sync: an audit
+	// problem is no reason to retry the sync.
+	if err = business.QueueServiceAccountProfileAudit(ctx, prtSrv.eventsMan); err != nil {
+		log.WithError(err).Warn("could not queue the service account profile audit")
+		response["service_account_profile_audit_failure"] = err.Error()
+	} else {
+		response["service_account_profile_audit"] = "queued"
+	}
+
 	rw.Header().Set("Content-Type", "application/json")
 	rw.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(rw).Encode(response)
@@ -142,34 +147,54 @@ func (prtSrv *TenancyServer) NewSecureRouterV1() *http.ServeMux {
 	return userServeMux
 }
 
-// ServiceAccountProfileAuditPath is the cluster-internal, read-only report of
-// service accounts not bound to a bot profile of their own tenant.
+// ServiceAccountProfileAuditPath is the read-only report of service accounts
+// not bound to a bot profile of their own tenant. It lists identifiers across
+// every tenant, so it requires an authenticated platform caller.
 const ServiceAccountProfileAuditPath = "/_internal/audit/service-account-profiles"
 
 func (prtSrv *TenancyServer) auditServiceAccountProfiles(ctx context.Context) (*business.ServiceAccountProfileAudit, error) {
 	return business.AuditServiceAccountProfiles(
-		ctx, prtSrv.ServiceAccountRepo, business.NewProfileServiceTypeLookup(prtSrv.ProfileCli))
+		ctx, prtSrv.ServiceAccountRepo, prtSrv.ClientRepo, business.NewProfileServiceTypeLookup(prtSrv.ProfileCli))
 }
 
-// NewServiceAccountProfileAuditHandler serves the profile-binding audit.
-// Like the internal sync endpoint it is only reachable inside the cluster.
-func (prtSrv *TenancyServer) NewServiceAccountProfileAuditHandler() http.Handler {
-	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
-		if req.Method != http.MethodGet {
-			rw.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		audit, err := prtSrv.auditServiceAccountProfiles(req.Context())
-		rw.Header().Set("Content-Type", "application/json")
-		if err != nil {
-			util.Log(req.Context()).WithError(err).Error("service account profile audit failed")
-			rw.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(rw).Encode(map[string]any{"error": err.Error()})
-			return
-		}
-		rw.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(rw).Encode(audit)
-	})
+// isPlatformAuditCaller reports whether claims belong to a root-tenant
+// caller holding the internal role: a root platform service account, or a
+// root owner/admin (who receive the internal role at login). Tenant-held
+// internal accounts are refused by tenancy and the token hook, and the
+// tenant check excludes them here as well.
+func isPlatformAuditCaller(claims *security.AuthenticationClaims) bool {
+	return claims != nil && claims.IsInternalSystem() && claims.GetTenantID() == authz.RootTenantID
+}
+
+// NewServiceAccountProfileAuditHandler serves the profile-binding audit
+// behind authentication; see ServeServiceAccountProfileAudit.
+func (prtSrv *TenancyServer) NewServiceAccountProfileAuditHandler(authenticator security.Authenticator) http.Handler {
+	return securityhttp.AuthenticationMiddleware(
+		http.HandlerFunc(prtSrv.ServeServiceAccountProfileAudit), authenticator)
+}
+
+// ServeServiceAccountProfileAudit answers the audit for an authenticated
+// platform caller (isPlatformAuditCaller) and refuses everyone else.
+func (prtSrv *TenancyServer) ServeServiceAccountProfileAudit(rw http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodGet {
+		rw.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if !isPlatformAuditCaller(security.ClaimsFromContext(req.Context())) {
+		http.Error(rw, "a root-tenant internal caller is required", http.StatusForbidden)
+		return
+	}
+	ctx := req.Context()
+	audit, err := prtSrv.auditServiceAccountProfiles(ctx)
+	rw.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		util.Log(ctx).WithError(err).Error("service account profile audit failed")
+		rw.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(rw).Encode(map[string]any{"error": err.Error()})
+		return
+	}
+	rw.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(rw).Encode(audit)
 }
 
 // NewInternalSyncHandler returns an http.Handler for the internal (unauthenticated)
