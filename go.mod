@@ -29,7 +29,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/moby/moby/api v1.57.0
 	github.com/ory/hydra-client-go/v25 v25.4.0
-	github.com/pitabwire/frame/v3 v3.0.1
+	github.com/pitabwire/frame/v3 v3.0.2
 	github.com/pitabwire/util v0.9.1
 	github.com/posthog/posthog-go v1.34.0
 	github.com/rs/xid v1.6.0
