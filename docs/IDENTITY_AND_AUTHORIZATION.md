@@ -69,6 +69,36 @@ Do not “fix” this by keying Keto on `client_id`.
 4. Frame normalizes → `Subject` / `GetProfileID()` / `GetSubject()` = bot `profile_id`.
 5. Keto grants for that bot use subject = **`profile_id`**.
 
+### Service-account profile binding
+
+Because the bot `profile_id` *is* the token subject, binding a service account
+to anyone else's profile lets that account act as them in every service that
+authorises by subject. Two independent gates prevent this:
+
+1. **Creation (tenancy `CreateServiceAccount`).** The caller-supplied
+   `profile_id` must exist in the profile service, be a `BOT` profile, and not
+   already be bound — as a service account or an access record — in another
+   tenant. The profile service does not expose a profile's tenancy, so
+   tenancy's own bindings are the ownership record. The check fails closed
+   (`Unavailable`) when the profile service cannot answer. `profile_id` is not
+   updatable.
+2. **Token mint (token hook).** On a service-account cache miss the hook
+   re-reads the profile; a non-`BOT` or missing profile is a definitive 403.
+   Root-tenant accounts (seeded platform bots, accounts only root owners can
+   create) skip the lookup: the authentication service's own profile client
+   mints its token through this hook, and platform bots must mint while the
+   profile service starts. The verdict is cached with the account context
+   (`auth_sa_claims_v2_`, 10 min); a profile-service outage is a retryable 503.
+
+Tokens keep `profile_id` (Keto subject) and carry `service_account_id` beside
+it; no consumer change is needed.
+
+**Audit.** `GET /_internal/audit/service-account-profiles` (cluster-internal)
+lists every account whose profile is not a bot, is missing, or is shared
+across tenants. `/_system/sync/clients` runs the same audit and reports the
+finding count; per-account findings are logged at error level. Fix a finding
+by recreating the account against a bot profile of its own tenant.
+
 ## Where grants are written
 
 | Mechanism | Subject |

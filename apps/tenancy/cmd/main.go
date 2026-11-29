@@ -245,6 +245,7 @@ func setupConnectServer(
 	mux.Handle("/public/", http.StripPrefix("/public", publicRestHandler))
 
 	mux.Handle("/_internal/sync/clients", implementation.NewInternalSyncHandler())
+	mux.Handle(handlers.ServiceAccountProfileAuditPath, implementation.NewServiceAccountProfileAuditHandler())
 	mux.Handle(
 		"/_internal/register/permissions",
 		securityhttp.AuthenticationMiddleware(implementation.NewPermissionRegistrationHandler(), authenticator),

@@ -47,7 +47,7 @@ const (
 	loginEventCachePrefix    = "auth_login_event_"
 	rateLimitCachePrefix     = "auth_login_rl_"
 	fedcmExchangePrefix      = "auth_fedcm_exchange_"
-	saClaimsCachePrefix      = "auth_sa_claims_"
+	saClaimsCachePrefix      = "auth_sa_claims_v2_"
 	saClaimsNegCachePrefix   = "auth_sa_claims_neg_"
 	oauthClientTenancyPrefix = "auth_oauth_client_tenancy_"
 )

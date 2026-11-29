@@ -67,6 +67,10 @@ type DepsBuilder struct {
 	PageBusiness         business.PageBusiness
 	AuthContractBusiness business.AuthContractBusiness
 
+	// Profiles stands in for the profile service, which tenancy tests do not
+	// run; register profiles with Profiles.Add before binding them.
+	Profiles *ProfileDirectory
+
 	Server *handlers.TenancyServer
 
 	// AdminDSN connects as the database owner, bypassing RLS, for tests that
@@ -107,6 +111,7 @@ func BuildDeps(ctx context.Context, svc *frame.Service, server *handlers.Tenancy
 	depBuilder.TenantBusiness = business.NewTenantBusiness(svc, depBuilder.TenantRepo, depBuilder.PartitionRepo)
 	depBuilder.AccessBusiness = business.NewAccessBusiness(svc, eventsMan, depBuilder.AccessRepo, depBuilder.AccessRoleRepo, depBuilder.PartitionRepo, depBuilder.PartitionRoleRepo, serviceNamespaceRepo)
 	depBuilder.PageBusiness = business.NewPageBusiness(svc, depBuilder.PageRepo, depBuilder.PartitionRepo)
+	depBuilder.Profiles = NewProfileDirectory()
 	authContractBusiness, err := business.NewAuthContractBusiness(
 		cfg.GetOauth2AudienceBaseURL(),
 		eventsMan,
@@ -117,6 +122,8 @@ func BuildDeps(ctx context.Context, svc *frame.Service, server *handlers.Tenancy
 		authorizationPolicyRepo,
 		serviceNamespaceRepo,
 		authContractRepo,
+		depBuilder.AccessRepo,
+		depBuilder.Profiles,
 	)
 	if err != nil {
 		panic(err)

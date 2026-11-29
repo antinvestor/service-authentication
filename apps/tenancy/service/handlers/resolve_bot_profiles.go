@@ -18,36 +18,16 @@ import (
 	"context"
 	"strings"
 
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 )
 
 // staticServiceProfiles maps service account client_id values (as used in
-// the tenancy migrations) to the static profile IDs created by the profile
-// service's bootstrap migration (20260331_bootstrap_profiles.sql).
-//
-// This eliminates the need to call the profile service API at sync time.
-// When adding a new service, add its mapping here and in both migrations.
-var staticServiceProfiles = map[string]string{
-	"service-authentication": "d75qclkpf2t1uum8ij40",
-	"service-profile":        "d75qclkpf2t1uum8ij4g",
-	"service-tenancy":        "d75qclkpf2t1uum8ij50",
-	"service-notification":   "d75qclkpf2t1uum8ij5g",
-	"service-device":         "d75qclkpf2t1uum8ij60",
-	"service-settings":       "d75qclkpf2t1uum8ij6g",
-	"service-payment":        "d75qclkpf2t1uum8ij70",
-	"service-payment-jenga":  "d75qclkpf2t1uum8ij7g",
-	"service-ledger":         "d75qclkpf2t1uum8ij80",
-	"service-billing":        "d75qclkpf2t1uum8ij8g",
-	"service-files":          "d75qclkpf2t1uum8ij90",
-	"service-chat-drone":     "d75qclkpf2t1uum8ij9g",
-	"service-chat-gateway":   "d75qclkpf2t1uum8ija0",
-	"trustage":               "d75qclkpf2t1uum8ijbg",
-	"service-notification-integration-africastalking": "d75qclkpf2t1uum8ijc0",
-	"service-notification-integration-emailsmtp":      "d75qclkpf2t1uum8ijcg",
-	"service-notification-integration-whatsapp":       "daenc7kpf2t8pa1q04hg",
-}
+// the tenancy migrations) to the static bot profile IDs created by the
+// profile service's bootstrap migration. See business.PlatformServiceProfiles.
+var staticServiceProfiles = business.PlatformServiceProfiles
 
 type botProfileResolution struct {
 	Scanned    int

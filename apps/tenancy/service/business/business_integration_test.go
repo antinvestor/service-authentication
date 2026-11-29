@@ -18,8 +18,11 @@ import (
 	"context"
 	"testing"
 
+	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	tenancyv2 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v2"
+	"connectrpc.com/connect/v2"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
@@ -177,7 +180,7 @@ func (s *BusinessTestSuite) TestCreateServiceAccountV2SeparatesRecipientsAndGran
 
 	result, err := deps.AuthContractBusiness.CreateServiceAccount(ctx, &tenancyv2.CreateServiceAccountRequest{
 		PartitionId: partition.GetID(),
-		ProfileId:   util.IDString(),
+		ProfileId:   deps.Profiles.Add(profilev1.ProfileType_BOT),
 		Name:        "profile-reader",
 		Type:        "internal",
 		OauthClient: &tenancyv2.OAuthClientConfiguration{
@@ -216,7 +219,7 @@ func (s *BusinessTestSuite) TestCreateServiceAccountV2_RequiresIdentityFields() 
 	base := func() *tenancyv2.CreateServiceAccountRequest {
 		return &tenancyv2.CreateServiceAccountRequest{
 			PartitionId: partition.GetID(),
-			ProfileId:   util.IDString(),
+			ProfileId:   deps.Profiles.Add(profilev1.ProfileType_BOT),
 			Name:        "sa-name",
 			Type:        "internal",
 			OauthClient: &tenancyv2.OAuthClientConfiguration{
@@ -252,6 +255,231 @@ func (s *BusinessTestSuite) TestCreateServiceAccountV2_RequiresIdentityFields() 
 	_, err = deps.AuthContractBusiness.CreateServiceAccount(ctx, missingName)
 	s.Require().Error(err)
 	s.Contains(err.Error(), "name")
+}
+
+func serviceAccountRequest(partitionID, profileID, name string) *tenancyv2.CreateServiceAccountRequest {
+	return &tenancyv2.CreateServiceAccountRequest{
+		PartitionId: partitionID,
+		ProfileId:   profileID,
+		Name:        name,
+		Type:        "internal",
+		OauthClient: &tenancyv2.OAuthClientConfiguration{
+			GrantTypes:              []string{"client_credentials"},
+			ResourceRecipients:      []string{"https://api.example.test/profile"},
+			TokenEndpointAuthMethod: "client_secret_post",
+		},
+		AuthorizationPolicy: &tenancyv2.ServiceAuthorizationPolicyInput{
+			SchemaVersion: models.AuthorizationPolicySchemaVersion,
+			Grants: []*tenancyv2.ServiceAuthorizationGrant{{
+				Namespace:   "service_profile",
+				Permissions: []string{"profile_view"},
+				Scope:       tenancyv2.AuthorizationScope_AUTHORIZATION_SCOPE_PARTITION_ONLY,
+			}},
+		},
+	}
+}
+
+// A service account's profile_id becomes the subject of every token it mints,
+// so a tenant owner must only ever bind their own tenant's bot profiles.
+func (s *BusinessTestSuite) TestCreateServiceAccountV2_ProfileBinding() {
+	deps := s.SuiteDeps
+
+	// Tenant B: a person with access, and a bot already serving B.
+	victimPartition := s.setupTenantAndPartition()
+	victimCtx := s.WithAuthClaims(s.SuiteCtx, victimPartition.TenantID, victimPartition.GetID(), util.IDString())
+	victimPerson := deps.Profiles.Add(profilev1.ProfileType_PERSON)
+	s.Require().NoError(deps.AccessRepo.Create(victimCtx, &models.Access{
+		ProfileID: victimPerson,
+		BaseModel: data.BaseModel{TenantID: victimPartition.TenantID, PartitionID: victimPartition.GetID()},
+	}))
+	victimBot := deps.Profiles.Add(profilev1.ProfileType_BOT)
+	_, err := deps.AuthContractBusiness.CreateServiceAccount(victimCtx,
+		serviceAccountRequest(victimPartition.GetID(), victimBot, "victim-bot"))
+	s.Require().NoError(err)
+	victimMemberBot := deps.Profiles.Add(profilev1.ProfileType_BOT)
+	s.Require().NoError(deps.AccessRepo.Create(victimCtx, &models.Access{
+		ProfileID: victimMemberBot,
+		BaseModel: data.BaseModel{TenantID: victimPartition.TenantID, PartitionID: victimPartition.GetID()},
+	}))
+
+	testCases := []struct {
+		name     string
+		profile  func(*models.Partition) string
+		wantCode connect.Code
+		wantErr  error
+	}{
+		{
+			name:     "another tenant's person profile",
+			profile:  func(*models.Partition) string { return victimPerson },
+			wantCode: connect.CodeInvalidArgument,
+			wantErr:  business.ErrServiceAccountProfileNotBot,
+		},
+		{
+			name:     "own tenant person profile",
+			profile:  func(*models.Partition) string { return deps.Profiles.Add(profilev1.ProfileType_PERSON) },
+			wantCode: connect.CodeInvalidArgument,
+			wantErr:  business.ErrServiceAccountProfileNotBot,
+		},
+		{
+			name:     "institution profile",
+			profile:  func(*models.Partition) string { return deps.Profiles.Add(profilev1.ProfileType_INSTITUTION) },
+			wantCode: connect.CodeInvalidArgument,
+			wantErr:  business.ErrServiceAccountProfileNotBot,
+		},
+		{
+			name:     "unknown profile",
+			profile:  func(*models.Partition) string { return util.IDString() },
+			wantCode: connect.CodeInvalidArgument,
+			wantErr:  business.ErrServiceAccountProfileMissing,
+		},
+		{
+			name:     "bot bound to a service account in another tenant",
+			profile:  func(*models.Partition) string { return victimBot },
+			wantCode: connect.CodePermissionDenied,
+			wantErr:  business.ErrServiceAccountProfileForeignTenant,
+		},
+		{
+			name:     "bot with access in another tenant",
+			profile:  func(*models.Partition) string { return victimMemberBot },
+			wantCode: connect.CodePermissionDenied,
+			wantErr:  business.ErrServiceAccountProfileForeignTenant,
+		},
+		{
+			name: "platform service bot not yet bound in tenancy",
+			profile: func(*models.Partition) string {
+				platformBot := business.PlatformServiceProfiles["service-tenancy"]
+				deps.Profiles.Set(platformBot, profilev1.ProfileType_BOT)
+				return platformBot
+			},
+			wantCode: connect.CodePermissionDenied,
+			wantErr:  business.ErrServiceAccountProfileForeignTenant,
+		},
+		{
+			name:    "own unbound bot profile",
+			profile: func(*models.Partition) string { return deps.Profiles.Add(profilev1.ProfileType_BOT) },
+		},
+	}
+
+	for _, tc := range testCases {
+		s.Run(tc.name, func() {
+			partition := s.setupTenantAndPartition()
+			ownerCtx := s.WithAuthClaimsAndRoles(s.SuiteCtx, partition.TenantID, partition.GetID(), util.IDString(), []string{"owner"})
+			profileID := tc.profile(partition)
+
+			result, createErr := deps.AuthContractBusiness.CreateServiceAccount(ownerCtx,
+				serviceAccountRequest(partition.GetID(), profileID, "tenant-bot"))
+
+			accounts, listErr := deps.ServiceAccountRepo.ListByPartition(ownerCtx, partition.GetID())
+			s.Require().NoError(listErr)
+			if tc.wantErr != nil {
+				s.Require().Error(createErr)
+				s.Equal(tc.wantCode, connect.CodeOf(createErr), createErr.Error())
+				s.Require().ErrorIs(createErr, tc.wantErr)
+				s.Empty(accounts, "a refused binding must not persist a service account")
+				return
+			}
+			s.Require().NoError(createErr)
+			s.Equal(profileID, result.GetData().GetProfileId())
+			s.Require().Len(accounts, 1)
+			s.Equal(profileID, accounts[0].ProfileID)
+		})
+	}
+}
+
+func (s *BusinessTestSuite) TestCreateServiceAccountV2_ReusesOwnBotAcrossPartitions() {
+	deps := s.SuiteDeps
+	first := s.setupTenantAndPartition()
+	second := s.createTestPartition(first.TenantID)
+	ctx := s.WithAuthClaims(s.SuiteCtx, first.TenantID, first.GetID(), util.IDString())
+	bot := deps.Profiles.Add(profilev1.ProfileType_BOT)
+
+	_, err := deps.AuthContractBusiness.CreateServiceAccount(ctx, serviceAccountRequest(first.GetID(), bot, "bot-one"))
+	s.Require().NoError(err)
+	secondCtx := s.WithAuthClaims(s.SuiteCtx, second.TenantID, second.GetID(), util.IDString())
+	_, err = deps.AuthContractBusiness.CreateServiceAccount(secondCtx, serviceAccountRequest(second.GetID(), bot, "bot-two"))
+	s.Require().NoError(err, "a tenant may bind its own bot in each of its partitions")
+}
+
+func (s *BusinessTestSuite) TestCreateServiceAccountV2_FailsClosedWhenProfileServiceUnavailable() {
+	deps := s.SuiteDeps
+	partition := s.setupTenantAndPartition()
+	ctx := s.WithAuthClaims(s.SuiteCtx, partition.TenantID, partition.GetID(), util.IDString())
+	bot := deps.Profiles.Add(profilev1.ProfileType_BOT)
+
+	deps.Profiles.FailWith(connect.NewError(connect.CodeUnavailable, "profile service down"))
+	defer deps.Profiles.FailWith(nil)
+	_, err := deps.AuthContractBusiness.CreateServiceAccount(ctx, serviceAccountRequest(partition.GetID(), bot, "bot"))
+	s.Require().ErrorIs(err, business.ErrServiceAccountProfileCheckUnavailable)
+	s.Equal(connect.CodeUnavailable, connect.CodeOf(err))
+
+	withoutLookup, err := business.NewAuthContractBusiness(
+		"https://api.example.test", s.SuiteSvc.EventsManager(), deps.PartitionRepo, deps.ClientRepo,
+		deps.OAuthRecipientRepo, deps.ServiceAccountRepo, deps.AuthorizationPolicyRepo,
+		deps.ServiceNamespaceRepo, deps.AuthContractRepo, deps.AccessRepo, nil,
+	)
+	s.Require().NoError(err)
+	_, err = withoutLookup.CreateServiceAccount(ctx, serviceAccountRequest(partition.GetID(), bot, "bot"))
+	s.Require().ErrorIs(err, business.ErrServiceAccountProfileCheckUnavailable)
+
+	accounts, err := deps.ServiceAccountRepo.ListByPartition(ctx, partition.GetID())
+	s.Require().NoError(err)
+	s.Empty(accounts)
+}
+
+// Accounts created before creation-time validation (or seeded directly) may
+// carry any profile; the audit must surface each unsafe binding.
+func (s *BusinessTestSuite) TestAuditServiceAccountProfiles_ReportsUnsafeBindings() {
+	deps := s.SuiteDeps
+	tenantA := s.setupTenantAndPartition()
+	tenantB := s.setupTenantAndPartition()
+	ctxA := s.WithAuthClaims(s.SuiteCtx, tenantA.TenantID, tenantA.GetID(), util.IDString())
+	ctxB := s.WithAuthClaims(s.SuiteCtx, tenantB.TenantID, tenantB.GetID(), util.IDString())
+
+	plant := func(ctx context.Context, partition *models.Partition, profileID string) *models.ServiceAccount {
+		account := &models.ServiceAccount{
+			Name:      "legacy-" + util.RandomAlphaNumericString(6),
+			ProfileID: profileID,
+			ClientID:  util.IDString(),
+			Type:      "internal",
+			BaseModel: data.BaseModel{TenantID: partition.TenantID, PartitionID: partition.GetID()},
+		}
+		s.Require().NoError(deps.ServiceAccountRepo.Create(ctx, account))
+		return account
+	}
+
+	personBound := plant(ctxA, tenantA, deps.Profiles.Add(profilev1.ProfileType_PERSON))
+	missing := plant(ctxA, tenantA, util.IDString())
+	sharedBot := deps.Profiles.Add(profilev1.ProfileType_BOT)
+	sharedA := plant(ctxA, tenantA, sharedBot)
+	sharedB := plant(ctxB, tenantB, sharedBot)
+	healthy := plant(ctxA, tenantA, deps.Profiles.Add(profilev1.ProfileType_BOT))
+
+	audit, err := business.AuditServiceAccountProfiles(s.SuiteCtx, deps.ServiceAccountRepo, deps.Profiles)
+	s.Require().NoError(err)
+
+	reasons := map[string][]string{}
+	for _, finding := range audit.Findings {
+		reasons[finding.ServiceAccountID] = append(reasons[finding.ServiceAccountID], finding.Reason)
+	}
+	s.Equal([]string{business.ProfileFindingNotBot}, reasons[personBound.GetID()])
+	s.Equal([]string{business.ProfileFindingNotFound}, reasons[missing.GetID()])
+	s.Equal([]string{business.ProfileFindingSharedAcrossTenants}, reasons[sharedA.GetID()])
+	s.Equal([]string{business.ProfileFindingSharedAcrossTenants}, reasons[sharedB.GetID()])
+	s.NotContains(reasons, healthy.GetID())
+	s.GreaterOrEqual(audit.Scanned, 5)
+
+	deps.Profiles.FailWith(connect.NewError(connect.CodeUnavailable, "profile service down"))
+	defer deps.Profiles.FailWith(nil)
+	audit, err = business.AuditServiceAccountProfiles(s.SuiteCtx, deps.ServiceAccountRepo, deps.Profiles)
+	s.Require().NoError(err)
+	for _, finding := range audit.Findings {
+		if finding.ServiceAccountID == healthy.GetID() {
+			s.Equal(business.ProfileFindingLookupFailed, finding.Reason)
+		}
+	}
+
+	_, err = business.AuditServiceAccountProfiles(s.SuiteCtx, deps.ServiceAccountRepo, nil)
+	s.Require().ErrorIs(err, business.ErrServiceAccountProfileCheckUnavailable)
 }
 
 func (s *BusinessTestSuite) TestAuthorizationSchemaFailureRemainsPendingAndFailsReconciliation() {

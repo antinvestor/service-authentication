@@ -15,6 +15,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"math"
 	"net/http"
@@ -81,6 +82,16 @@ func (prtSrv *TenancyServer) executeSyncClients(rw http.ResponseWriter, req *htt
 		response["resolved_bot_profiles"] = botResolution.Resolved
 	}
 
+	// Report service accounts whose token subject is not a bot profile of
+	// their tenant. Counts only: this path is reachable by authenticated
+	// callers; per-account findings go to the logs and the internal report.
+	if audit, auditErr := prtSrv.auditServiceAccountProfiles(ctx); auditErr != nil {
+		log.WithError(auditErr).Warn("service account profile audit failed")
+		response["service_account_profile_audit_error"] = auditErr.Error()
+	} else {
+		response["service_account_profile_findings"] = len(audit.Findings)
+	}
+
 	syncQuery := func() *data.SearchQuery {
 		return data.NewSearchQuery(data.WithSearchLimit(limit))
 	}
@@ -129,6 +140,36 @@ func (prtSrv *TenancyServer) NewSecureRouterV1() *http.ServeMux {
 	userServeMux.HandleFunc(SyncClientsHTTPPath, prtSrv.SynchronizeSystemClients)
 
 	return userServeMux
+}
+
+// ServiceAccountProfileAuditPath is the cluster-internal, read-only report of
+// service accounts not bound to a bot profile of their own tenant.
+const ServiceAccountProfileAuditPath = "/_internal/audit/service-account-profiles"
+
+func (prtSrv *TenancyServer) auditServiceAccountProfiles(ctx context.Context) (*business.ServiceAccountProfileAudit, error) {
+	return business.AuditServiceAccountProfiles(
+		ctx, prtSrv.ServiceAccountRepo, business.NewProfileServiceTypeLookup(prtSrv.ProfileCli))
+}
+
+// NewServiceAccountProfileAuditHandler serves the profile-binding audit.
+// Like the internal sync endpoint it is only reachable inside the cluster.
+func (prtSrv *TenancyServer) NewServiceAccountProfileAuditHandler() http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodGet {
+			rw.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		audit, err := prtSrv.auditServiceAccountProfiles(req.Context())
+		rw.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			util.Log(req.Context()).WithError(err).Error("service account profile audit failed")
+			rw.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(rw).Encode(map[string]any{"error": err.Error()})
+			return
+		}
+		rw.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(rw).Encode(audit)
+	})
 }
 
 // NewInternalSyncHandler returns an http.Handler for the internal (unauthenticated)

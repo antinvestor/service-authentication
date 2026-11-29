@@ -676,3 +676,91 @@ func (suite *HandlersTestSuite) TestProviderEndpoints() {
 func TestHandlers(t *testing.T) {
 	suite.Run(t, new(HandlersTestSuite))
 }
+
+// A tenant service account bound to a person's profile would mint tokens whose
+// subject is that person. The token hook refuses it even if tenancy's
+// creation-time check was bypassed, and leaves legitimate bot accounts intact.
+func (suite *HandlersTestSuite) TestTokenEnrichmentServiceAccountProfileBinding() {
+	suite.WithTestDependancies(suite.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		testCtx, testCancel := context.WithTimeout(context.Background(), HandlerTestTimeout)
+		defer testCancel()
+
+		ctx, authServer, _ := suite.CreateService(t, dep)
+		server := httptest.NewServer(handlers2.RecoveryHandler(
+			handlers2.PrintRecoveryStack(true))(authServer.SetupRouterV1(ctx)))
+		defer server.Close()
+
+		opCtx, opCancel := context.WithTimeout(testCtx, HandlerOperationTimeout)
+		defer opCancel()
+
+		createProfile := func(profileType profilev1.ProfileType) string {
+			resp, err := authServer.ProfileCli().Create(opCtx, &profilev1.CreateRequest{
+				Type:    profileType,
+				Contact: util.RandomAlphaNumericString(10) + "@sa-binding.example.com",
+			})
+			require.NoError(t, err)
+			require.Equal(t, profileType, resp.GetData().GetType())
+			return resp.GetData().GetId()
+		}
+		personProfile := createProfile(profilev1.ProfileType_PERSON)
+		botProfile := createProfile(profilev1.ProfileType_BOT)
+
+		tenantID, partitionID := util.IDString(), util.IDString()
+		registerClient := func(profileID string) (string, string) {
+			clientID, serviceAccountID := "sa-binding-"+util.RandomAlphaNumericString(8), util.IDString()
+			require.NoError(t, tests.CreateHydraServiceClient(opCtx, authServer.Config().GetOauth2ServiceAdminURI(),
+				clientID, map[string]any{
+					"tenant_id":          tenantID,
+					"partition_id":       partitionID,
+					"profile_id":         profileID,
+					"type":               "internal",
+					"service_account_id": serviceAccountID,
+					"service_name":       "tenant-bot",
+				}))
+			return clientID, serviceAccountID
+		}
+
+		mint := func(clientID string) (int, map[string]any) {
+			body, err := json.Marshal(map[string]any{
+				"client_id":      clientID,
+				"grant_type":     "client_credentials",
+				"granted_scopes": []string{"openid", "internal"},
+				"session":        map[string]any{},
+			})
+			require.NoError(t, err)
+			req, err := http.NewRequestWithContext(opCtx, http.MethodPost,
+				server.URL+"/webhook/enrich/access-token", bytes.NewBuffer(body))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := (&http.Client{Timeout: HandlerOperationTimeout}).Do(req)
+			require.NoError(t, err)
+			defer util.CloseAndLogOnError(ctx, resp.Body)
+			if resp.StatusCode != http.StatusOK {
+				return resp.StatusCode, nil
+			}
+			var decoded map[string]any
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&decoded))
+			session, _ := decoded["session"].(map[string]any)
+			accessToken, _ := session["access_token"].(map[string]any)
+			return resp.StatusCode, accessToken
+		}
+
+		personClient, _ := registerClient(personProfile)
+		status, claims := mint(personClient)
+		require.Equal(t, http.StatusForbidden, status, "a person-bound service account must not mint a token")
+		require.Nil(t, claims)
+
+		ghostClient, _ := registerClient(util.IDString())
+		status, _ = mint(ghostClient)
+		require.Equal(t, http.StatusForbidden, status, "a service account bound to no profile must not mint a token")
+
+		botClient, botServiceAccountID := registerClient(botProfile)
+		status, claims = mint(botClient)
+		require.Equal(t, http.StatusOK, status)
+		require.Equal(t, botProfile, claims["profile_id"])
+		require.Equal(t, botServiceAccountID, claims["service_account_id"])
+		require.Equal(t, tenantID, claims["tenant_id"])
+		require.Equal(t, partitionID, claims["partition_id"])
+		require.Equal(t, []any{"internal"}, claims["roles"])
+	})
+}

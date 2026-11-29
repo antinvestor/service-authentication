@@ -339,6 +339,28 @@ func (bs *BaseTestSuite) CreateService(
 	return security.SkipTenancyChecksOnClaims(ctx), authServer, depsBuilder
 }
 
+// CreateHydraServiceClient registers a client_credentials client whose
+// metadata mirrors what tenancy client sync writes for a service account.
+func CreateHydraServiceClient(ctx context.Context, adminURL, clientID string, metadata map[string]any) error {
+	configuration := hydraclientgo.NewConfiguration()
+	configuration.HTTPClient = http.DefaultClient
+	configuration.Servers = []hydraclientgo.ServerConfiguration{{URL: adminURL}}
+
+	client := hydraclientgo.NewOAuth2Client()
+	client.SetClientId(clientID)
+	client.SetClientName("sa-" + clientID)
+	client.SetClientSecret(util.RandomAlphaNumericString(24))
+	client.SetGrantTypes([]string{"client_credentials"})
+	client.SetResponseTypes([]string{"token"})
+	client.SetScope("internal openid")
+	client.SetTokenEndpointAuthMethod(common.TokenEndpointAuthMethodClientSecretPost)
+	client.SetMetadata(metadata)
+
+	_, _, err := hydraclientgo.NewAPIClient(configuration).OAuth2API.
+		CreateOAuth2Client(ctx).OAuth2Client(*client).Execute()
+	return err
+}
+
 func ensureHydraServiceClients(ctx context.Context, adminURL string) error {
 	configuration := hydraclientgo.NewConfiguration()
 	configuration.HTTPClient = http.DefaultClient

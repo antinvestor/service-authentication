@@ -61,6 +61,7 @@ type authContractBusiness struct {
 	policyRepo           repository.ServiceAccountAuthorizationPolicyRepository
 	serviceNamespaceRepo repository.ServiceNamespaceRepository
 	authContractRepo     repository.AuthContractRepository
+	profileBinding       serviceAccountProfileBinding
 }
 
 func NewAuthContractBusiness(
@@ -73,6 +74,8 @@ func NewAuthContractBusiness(
 	policyRepo repository.ServiceAccountAuthorizationPolicyRepository,
 	serviceNamespaceRepo repository.ServiceNamespaceRepository,
 	authContractRepo repository.AuthContractRepository,
+	accessRepo repository.AccessRepository,
+	profiles ProfileTypeLookup,
 ) (AuthContractBusiness, error) {
 	normalizedAudienceBaseURL, err := normalizeAudienceBaseURL(audienceBaseURL)
 	if err != nil {
@@ -88,6 +91,11 @@ func NewAuthContractBusiness(
 		policyRepo:           policyRepo,
 		serviceNamespaceRepo: serviceNamespaceRepo,
 		authContractRepo:     authContractRepo,
+		profileBinding: serviceAccountProfileBinding{
+			profiles:           profiles,
+			serviceAccountRepo: serviceAccountRepo,
+			accessRepo:         accessRepo,
+		},
 	}, nil
 }
 
@@ -302,6 +310,10 @@ func (b *authContractBusiness) CreateServiceAccount(
 	if request.GetType() != "internal" && request.GetType() != "external" {
 		return nil, errors.New("service account type must be internal or external")
 	}
+	// The profile becomes the token subject; never trust the caller's id.
+	if err = b.profileBinding.verify(ctx, partition.TenantID, request.GetProfileId()); err != nil {
+		return nil, err
+	}
 	recipients, err := b.validateRecipients(request.GetOauthClient().GetResourceRecipients())
 	if err != nil {
 		return nil, err
@@ -345,7 +357,7 @@ func (b *authContractBusiness) CreateServiceAccount(
 	}
 	serviceAccount := &models.ServiceAccount{
 		Name:       strings.TrimSpace(request.GetName()),
-		ProfileID:  request.GetProfileId(),
+		ProfileID:  strings.TrimSpace(request.GetProfileId()),
 		ClientID:   clientID,
 		Type:       request.GetType(),
 		PublicKeys: protoStructToJSONMap(request.GetPublicKeys()),

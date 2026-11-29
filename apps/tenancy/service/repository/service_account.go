@@ -94,6 +94,20 @@ func (r *serviceAccountRepository) ListByPartition(
 	return accounts, nil
 }
 
+// ListByProfileID returns every service account bound to profileID. Callers
+// that must see bindings across tenants skip tenancy checks on ctx.
+func (r *serviceAccountRepository) ListByProfileID(
+	ctx context.Context,
+	profileID string,
+) ([]*models.ServiceAccount, error) {
+	var accounts []*models.ServiceAccount
+	err := r.Pool().DB(ctx, true).Where("profile_id = ?", profileID).Find(&accounts).Error
+	if err != nil {
+		return nil, err
+	}
+	return accounts, nil
+}
+
 func (r *serviceAccountRepository) ListAll(ctx context.Context) ([]*models.ServiceAccount, error) {
 	var accounts []*models.ServiceAccount
 	err := r.Pool().DB(ctx, true).Find(&accounts).Error

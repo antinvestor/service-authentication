@@ -84,6 +84,7 @@ type ServiceAccountRepository interface {
 	GetByClientID(ctx context.Context, clientID string) (*models.ServiceAccount, error)
 	GetByClientRef(ctx context.Context, clientRef string) (*models.ServiceAccount, error)
 	ListByPartition(ctx context.Context, partitionID string) ([]*models.ServiceAccount, error)
+	ListByProfileID(ctx context.Context, profileID string) ([]*models.ServiceAccount, error)
 	// ListAll returns every service account (used by authz bootstrap).
 	ListAll(ctx context.Context) ([]*models.ServiceAccount, error)
 	CountByPartitionID(ctx context.Context, partitionID string) (int64, error)
