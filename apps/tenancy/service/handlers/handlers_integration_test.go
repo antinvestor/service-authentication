@@ -248,12 +248,17 @@ func (s *HandlerTestSuite) TestCreatePartition_Success() {
 			ctx, svc, deps := s.CreateService(t, depOpts)
 
 			profileID := util.IDString()
-			tenantID := util.IDString()
-			ctx = s.seedOwner(ctx, svc, tenantID, tenantID, profileID)
-
 			tenant := &models.Tenant{Name: "T", Description: "D", Environment: tenantenv.Production}
 			err := deps.TenantRepo.Create(ctx, tenant)
 			s.Require().NoError(err)
+
+			// An internal caller owning the tenant's root partition may add
+			// top-level partitions to that tenant (tenant rows are platform
+			// owned, so only internal callers see them past RLS).
+			root := s.createTestPartition(ctx, deps, tenant.GetID(), "Root")
+			s.SeedTenantRole(ctx, svc, tenant.GetID(), root.GetID(), profileID, authz.RoleOwner)
+			s.SeedTenantAccess(ctx, svc, tenant.GetID(), root.GetID(), profileID)
+			ctx = s.WithAuthClaimsAndRoles(ctx, tenant.GetID(), root.GetID(), profileID, []string{"internal"})
 
 			req := &tenancyv1.CreatePartitionRequest{
 				TenantId: tenant.GetID(),

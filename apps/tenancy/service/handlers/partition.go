@@ -16,16 +16,19 @@ package handlers
 
 import (
 	"context"
+	"strings"
 
 	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
 	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/config"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/events"
+	"github.com/pitabwire/frame/v3/security"
 )
 
 type TenancyServer struct {
@@ -48,6 +51,8 @@ type TenancyServer struct {
 	TenantBusiness    business.TenantBusiness
 	AccessBusiness    business.AccessBusiness
 	PageBusiness      business.PageBusiness
+
+	partitionAuthz *partitionAuthorizer
 	tenancyv1connect.UnimplementedTenancyServiceHandler
 }
 
@@ -92,6 +97,7 @@ func NewTenancyServer(ctx context.Context, service *frame.Service, profileCli pr
 		TenantBusiness:          business.NewTenantBusiness(service, tenantRepo, partitionRepo),
 		AccessBusiness:          business.NewAccessBusiness(service, eventsMan, accessRepo, accessRoleRepo, partitionRepo, partitionRoleRepo, serviceNamespaceRepo),
 		PageBusiness:            business.NewPageBusiness(service, pageRepo, partitionRepo),
+		partitionAuthz:          newPartitionAuthorizer(service.SecurityManager().GetAuthorizer(ctx), partitionRepo),
 	}
 }
 
@@ -109,6 +115,11 @@ func (prtSrv *TenancyServer) ListPartition(
 func (prtSrv *TenancyServer) CreatePartition(
 	ctx context.Context,
 	req *tenancyv1.CreatePartitionRequest) (*tenancyv1.CreatePartitionResponse, error) {
+	if err := prtSrv.partitionAuthz.authorizeCreate(
+		ctx, strings.TrimSpace(req.GetTenantId()), strings.TrimSpace(req.GetParentId()),
+	); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	partition, err := prtSrv.PartitionBusiness.CreatePartition(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -139,6 +150,9 @@ func (prtSrv *TenancyServer) GetPartitionParents(
 func (prtSrv *TenancyServer) UpdatePartition(
 	ctx context.Context,
 	req *tenancyv1.UpdatePartitionRequest) (*tenancyv1.UpdatePartitionResponse, error) {
+	if err := prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionPartitionManage, req.GetId()); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	partition, err := prtSrv.PartitionBusiness.UpdatePartition(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -149,6 +163,9 @@ func (prtSrv *TenancyServer) UpdatePartition(
 func (prtSrv *TenancyServer) CreatePartitionRole(
 	ctx context.Context,
 	req *tenancyv1.CreatePartitionRoleRequest) (*tenancyv1.CreatePartitionRoleResponse, error) {
+	if err := prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionRolesManage, req.GetPartitionId()); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	partition, err := prtSrv.PartitionBusiness.CreatePartitionRole(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -160,6 +177,9 @@ func (prtSrv *TenancyServer) ListPartitionRole(
 	ctx context.Context,
 	req *tenancyv1.ListPartitionRoleRequest,
 	stream tenancyv1connect.TenancyServiceListPartitionRoleServerStream) error {
+	if err := prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionRolesManage, req.GetPartitionId()); err != nil {
+		return prtSrv.toAPIError(err)
+	}
 	resp, err := prtSrv.PartitionBusiness.ListPartitionRoles(ctx, req)
 	if err != nil {
 		return prtSrv.toAPIError(err)
@@ -170,6 +190,9 @@ func (prtSrv *TenancyServer) ListPartitionRole(
 func (prtSrv *TenancyServer) UpdatePartitionRole(
 	ctx context.Context,
 	req *tenancyv1.UpdatePartitionRoleRequest) (*tenancyv1.UpdatePartitionRoleResponse, error) {
+	if err := prtSrv.authorizePartitionRole(ctx, req.GetId()); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	role, err := prtSrv.PartitionBusiness.UpdatePartitionRole(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -180,6 +203,9 @@ func (prtSrv *TenancyServer) UpdatePartitionRole(
 func (prtSrv *TenancyServer) RemovePartition(
 	ctx context.Context,
 	req *tenancyv1.RemovePartitionRequest) (*tenancyv1.RemovePartitionResponse, error) {
+	if err := prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionPartitionManage, req.GetId()); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	err := prtSrv.PartitionBusiness.RemovePartition(ctx, req.GetId())
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -190,6 +216,9 @@ func (prtSrv *TenancyServer) RemovePartition(
 func (prtSrv *TenancyServer) RemovePartitionRole(
 	ctx context.Context,
 	req *tenancyv1.RemovePartitionRoleRequest) (*tenancyv1.RemovePartitionRoleResponse, error) {
+	if err := prtSrv.authorizePartitionRole(ctx, req.GetId()); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	err := prtSrv.PartitionBusiness.RemovePartitionRole(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -197,4 +226,14 @@ func (prtSrv *TenancyServer) RemovePartitionRole(
 	return &tenancyv1.RemovePartitionRoleResponse{
 		Succeeded: true,
 	}, nil
+}
+
+// authorizePartitionRole authorises role_manage over the partition that owns
+// roleID.
+func (prtSrv *TenancyServer) authorizePartitionRole(ctx context.Context, roleID string) error {
+	role, err := prtSrv.PartitionRoleRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), roleID)
+	if err != nil {
+		return err
+	}
+	return prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionRolesManage, role.PartitionID)
 }
