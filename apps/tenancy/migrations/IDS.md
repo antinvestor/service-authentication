@@ -978,3 +978,8 @@ configuration.
 | dc6gif3fukkkn6tbugc0 | service_ats SA permit calendar_booking_manage | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
 | dc6gif3fukkkn6tbugcg | service_ats SA permit notification_send (container descendants) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
 | dc6gif3fukkkn6tbugd0 | service_ats SA permit template_view (container descendants) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+
+## service_opportunities namespace (2026-11-30)
+| xid | purpose | file |
+|-----|---------|------|
+| dc6s8obfukklvq595lf0 | service_namespaces row service_opportunities (crawl_operate; owner, admin), owner SA opportunities_api | apps/tenancy/migrations/0001/20261130_02_service_opportunities_namespace.sql |
