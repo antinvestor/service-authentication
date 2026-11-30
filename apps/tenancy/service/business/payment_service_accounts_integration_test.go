@@ -162,6 +162,8 @@ func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
 			"%s keeps no bootstrap-written data access", clientID)
 	}
 
+	s.Zero(s.paymentNotificationAudiences(ctx), "no payment client keeps the notification audience")
+
 	generations := s.paymentPolicyGenerations(ctx)
 
 	// Re-running the migrations and the reconciliation changes nothing.
@@ -169,6 +171,7 @@ func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
 	s.Equal(generations, s.paymentPolicyGenerations(ctx), "a re-run bumps no policy")
 	s.reconcilePaymentAccounts(ctx, reconciler)
 	s.Equal(generations, s.paymentPolicyGenerations(ctx))
+	s.Zero(s.paymentNotificationAudiences(ctx))
 	s.assertPaymentAccountsLocked(ctx, auth, profiles, rootPath, otherPath)
 }
 
@@ -336,4 +339,18 @@ func (s *BusinessTestSuite) runPaymentAccountMigrations(ctx context.Context) {
 		_, err = conn.Exec(ctx, string(sql))
 		s.Require().NoError(err, name)
 	}
+}
+
+// paymentNotificationAudiences counts notification recipients left on the
+// payment clients.
+func (s *BusinessTestSuite) paymentNotificationAudiences(ctx context.Context) int {
+	conn, err := pgx.Connect(ctx, s.SuiteDeps.AdminDSN)
+	s.Require().NoError(err)
+	defer func() { _ = conn.Close(ctx) }()
+	var count int
+	s.Require().NoError(conn.QueryRow(ctx, `SELECT count(*) FROM oauth_client_recipients r
+		JOIN clients c ON c.id = r.client_ref
+		WHERE c.client_id = ANY($1) AND r.resource_audience = 'https://api.stawi.org/notification'`,
+		paymentClients()).Scan(&count))
+	return count
 }

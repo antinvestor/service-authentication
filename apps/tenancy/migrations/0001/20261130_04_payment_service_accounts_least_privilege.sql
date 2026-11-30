@@ -36,8 +36,19 @@
 --     settings Get               -> service_setting setting_view
 --   service-ledger (apps/ledger): calls no peer; it keeps no grants.
 --
--- No payment code calls the notification service or any tenancy RPC. The one
--- tenancy call every payment setup Job makes, POST
+-- Calls the code makes that were never granted, before or after this file,
+-- and so are refused today (left for a deliberate follow-up, not widened
+-- here): settings Get by airtel/jenga/mpesa/mtn/pawapay/polar
+-- (service_setting setting_view; they fall back to header/env credentials);
+-- polar -> billing SyncProviderSubscription (service_billing
+-- provider_subscription_sync); billing -> checkout Create/GetCheckoutSession
+-- (service_checkout) and -> Trustage workflows (service_trustage).
+--
+-- No payment code calls the notification service or any tenancy RPC, so the
+-- unused https://api.stawi.org/notification audience is dropped from these
+-- clients too (step 4; /tenancy stays: tenancy adds it to every internal
+-- client for permission registration). The one tenancy call every payment
+-- setup Job makes, POST
 -- /_internal/register/permissions, is authorised by namespace ownership, not
 -- by Keto. So service_notification and service_tenancy go entirely and
 -- access_manage / role_manage / permission_grant are held by no payment bot.
@@ -210,3 +221,24 @@ WHERE g.policy_id = p.id
   AND NOT EXISTS (
       SELECT 1 FROM service_account_authorization_permissions perm
       WHERE perm.grant_id = g.id);
+
+-- 4. The notification audience: no payment client calls notification. The
+-- client is marked unsynced so client sync rewrites its Hydra audiences.
+WITH dropped AS (
+    DELETE FROM oauth_client_recipients r
+    USING clients c
+    WHERE r.client_ref = c.id
+      AND c.deleted_at IS NULL
+      AND c.client_id IN (
+        'service-payment', 'service-payment-checkout', 'service-billing', 'service-ledger',
+        'service-payment-airtel', 'service-payment-jenga', 'service-payment-mpesa',
+        'service-payment-mtn', 'service-payment-polar', 'service-payment-pawapay',
+        'service-payment-fincra')
+      AND r.resource_audience = 'https://api.stawi.org/notification'
+    RETURNING r.client_ref
+)
+UPDATE clients c
+SET synced_at = NULL,
+    modified_at = NOW()
+FROM (SELECT DISTINCT client_ref FROM dropped) d
+WHERE c.id = d.client_ref;
