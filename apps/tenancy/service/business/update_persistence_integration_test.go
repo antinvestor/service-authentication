@@ -326,12 +326,12 @@ func (s *BusinessTestSuite) TestMigrations_ServiceATSMaySendNotifications() {
 	s.Equal(int64(2), audiences, "the ATS needs the notification and matching audiences")
 
 	rows, err := conn.Query(s.SuiteCtx, `
-		SELECT p.permission FROM service_account_authorization_permissions p
+		SELECT DISTINCT p.permission FROM service_account_authorization_permissions p
 		JOIN service_account_authorization_grants g ON g.id = p.grant_id
 		JOIN service_account_authorization_policies pol ON pol.id = g.policy_id
 		JOIN service_accounts sa ON sa.id = pol.service_account_id
 		WHERE sa.client_id = 'service-ats' AND g.namespace = 'service_notification'
-		  AND g.scope = 'partition_tree' AND p.deleted_at IS NULL
+		  AND p.deleted_at IS NULL
 		ORDER BY p.permission`)
 	s.Require().NoError(err)
 	permissions, err := pgx.CollectRows(rows, pgx.RowTo[string])
@@ -340,12 +340,18 @@ func (s *BusinessTestSuite) TestMigrations_ServiceATSMaySendNotifications() {
 		"the ATS sends mail and reads templates; it must not manage templates or read others' notifications")
 }
 
-// Replaying 20261129_03 is a no-op on the grant and its permissions (no
-// duplicate rows, no abort on the natural uniques) and requeues the policy.
+// Replaying 20261129_03 and then 20261129_04 converges on the same
+// notification grants (no duplicate rows, no abort on the natural uniques)
+// and requeues the policy each time. 20261129_03 alone would restore its
+// platform-root grant, which 20261129_04 removes again.
 func (s *BusinessTestSuite) TestServiceATSNotificationMigration_ReplayIsIdempotent() {
 	ctx := s.SuiteCtx
-	sqlFile, err := os.ReadFile("../../migrations/0001/20261129_03_service_ats_notification.sql")
-	s.Require().NoError(err)
+	var sqlFiles []string
+	for _, name := range []string{"20261129_03_service_ats_notification.sql", "20261129_04_service_ats_workspace_partitions.sql"} {
+		sqlFile, err := os.ReadFile("../../migrations/0001/" + name)
+		s.Require().NoError(err)
+		sqlFiles = append(sqlFiles, string(sqlFile))
+	}
 
 	conn := s.adminConn()
 	tx, err := conn.Begin(ctx)
@@ -359,22 +365,110 @@ func (s *BusinessTestSuite) TestServiceATSNotificationMigration_ReplayIsIdempote
 		JOIN service_accounts sa ON sa.id = pol.service_account_id
 		WHERE sa.client_id = 'service-ats'`).Scan(&policyID, &generation))
 
-	_, err = tx.Exec(ctx, string(sqlFile))
-	s.Require().NoError(err, "a replay must not abort")
+	for _, sqlFile := range sqlFiles {
+		_, err = tx.Exec(ctx, sqlFile)
+		s.Require().NoError(err, "a replay must not abort")
+	}
 
-	var grants, permissions int64
+	var rootGrants, grants, permissions int64
+	s.Require().NoError(tx.QueryRow(ctx, `SELECT count(*) FROM service_account_authorization_grants
+		WHERE policy_id = $1 AND namespace = 'service_notification' AND target_partition_id = ''`,
+		policyID).Scan(&rootGrants))
+	s.Zero(rootGrants, "no notification grant stays on the platform root")
 	s.Require().NoError(tx.QueryRow(ctx, `SELECT count(*) FROM service_account_authorization_grants
 		WHERE policy_id = $1 AND namespace = 'service_notification'`, policyID).Scan(&grants))
 	s.Require().NoError(tx.QueryRow(ctx, `SELECT count(*) FROM service_account_authorization_permissions p
 		JOIN service_account_authorization_grants g ON g.id = p.grant_id
 		WHERE g.policy_id = $1 AND g.namespace = 'service_notification'`, policyID).Scan(&permissions))
-	s.Equal(int64(1), grants)
-	s.Equal(int64(2), permissions)
+	// Container descendants and the user partition, prod and dev.
+	s.Equal(int64(4), grants)
+	s.Equal(int64(8), permissions)
 
 	var newGeneration int64
 	var status string
 	s.Require().NoError(tx.QueryRow(ctx, `SELECT generation, status FROM service_account_authorization_policies
 		WHERE id = $1`, policyID).Scan(&newGeneration, &status))
-	s.Equal(generation+1, newGeneration, "the reconciler re-applies the policy")
+	s.Equal(generation+2, newGeneration, "the reconciler re-applies the policy")
 	s.Equal("pending", status)
+}
+
+// service_ats's grants after 20261129_04: everything it does in the Stawi CV
+// tenants is anchored on the Stawi CV Hire container's descendants (never the
+// container itself) or the Stawi CV user partition, never on the platform
+// root tree, and nothing grants access, roles or permissions.
+func (s *BusinessTestSuite) TestMigrations_ServiceATSGrantsAreAnchoredInStawiCV() {
+	conn := s.adminConn()
+	type grantRow struct {
+		Namespace   string
+		Scope       string
+		Target      string
+		Permissions string
+	}
+	const grantsQuery = `
+		SELECT g.namespace, g.scope, g.target_partition_id, string_agg(p.permission, ',' ORDER BY p.permission)
+		FROM service_account_authorization_grants g
+		JOIN service_account_authorization_permissions p ON p.grant_id = g.id AND p.deleted_at IS NULL
+		JOIN service_account_authorization_policies pol ON pol.id = g.policy_id
+		JOIN service_accounts sa ON sa.id = pol.service_account_id
+		WHERE sa.client_id = 'service-ats' AND g.deleted_at IS NULL AND g.namespace <> 'service_ats'
+		GROUP BY g.namespace, g.scope, g.target_partition_id
+		ORDER BY g.namespace, g.scope, g.target_partition_id`
+	const (
+		hire       = "dc6fbhjfukkp5dr673hg"
+		stawiCV    = "d7gi6lkpf2t67dlsqreg"
+		devHire    = "dc6g9mbfukksmegu491g"
+		devStawiCV = "d7gi6lkpf2t67dlsqrhg"
+		calendar   = "calendar_availability_manage,calendar_booking_manage," +
+			"calendar_booking_view,calendar_resource_manage,calendar_resource_view,calendar_slot_view"
+	)
+	// Sorted by namespace, scope, target (…reg before …rhg, dc6f… before dc6g…).
+	want := []grantRow{
+		{"service_calendar", "partition_descendants", hire, calendar},
+		{"service_calendar", "partition_descendants", devHire, calendar},
+		{"service_notification", "partition_descendants", hire, "notification_send,template_view"},
+		{"service_notification", "partition_descendants", devHire, "notification_send,template_view"},
+		{"service_notification", "partition_only", stawiCV, "notification_send,template_view"},
+		{"service_notification", "partition_only", devStawiCV, "notification_send,template_view"},
+		{"service_profile", "partition_only", stawiCV, "profile_view"},
+		{"service_profile", "partition_only", devStawiCV, "profile_view"},
+		{"service_tenancy", "partition_descendants", hire, "partition_manage"},
+		{"service_tenancy", "partition_descendants", devHire, "partition_manage"},
+	}
+	rows, err := conn.Query(s.SuiteCtx, grantsQuery)
+	s.Require().NoError(err)
+	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[grantRow])
+	s.Require().NoError(err)
+	s.Equal(want, got)
+
+	for container, wantTenant := range map[string]string{
+		hire:    "d7gi6lkpf2t67dlsqre0",
+		devHire: "d7gi6lkpf2t67dlsqrh0",
+	} {
+		var tenantID, parentID string
+		var allowAutoAccess bool
+		s.Require().NoError(conn.QueryRow(s.SuiteCtx,
+			`SELECT tenant_id, parent_id, allow_auto_access FROM partitions WHERE id = $1`, container,
+		).Scan(&tenantID, &parentID, &allowAutoAccess))
+		s.Equal(wantTenant, tenantID, container)
+		s.Empty(parentID, "the container inherits no membership")
+		s.False(allowAutoAccess, container)
+
+		var members int64
+		s.Require().NoError(conn.QueryRow(s.SuiteCtx,
+			`SELECT count(*) FROM accesses WHERE partition_id = $1`, container).Scan(&members))
+		s.Zero(members, "the container has no members")
+	}
+
+	sqlFile, err := os.ReadFile("../../migrations/0001/20261129_04_service_ats_workspace_partitions.sql")
+	s.Require().NoError(err)
+	tx, err := conn.Begin(s.SuiteCtx)
+	s.Require().NoError(err)
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	_, err = tx.Exec(s.SuiteCtx, string(sqlFile))
+	s.Require().NoError(err, "a replay must not abort")
+	rows, err = tx.Query(s.SuiteCtx, grantsQuery)
+	s.Require().NoError(err)
+	got, err = pgx.CollectRows(rows, pgx.RowToStructByPos[grantRow])
+	s.Require().NoError(err)
+	s.Equal(want, got, "the replay adds nothing")
 }

@@ -78,6 +78,20 @@ func (pr *partitionRepository) ListAll(ctx context.Context) ([]*models.Partition
 	return partitions, err
 }
 
+func (pr *partitionRepository) GetTenantRoot(ctx context.Context, tenantID string) (*models.Partition, error) {
+	var partition models.Partition
+	err := pr.Pool().DB(ctx, true).
+		Joins("LEFT JOIN partitions AS parent ON parent.id = partitions.parent_id AND parent.deleted_at IS NULL").
+		Where("partitions.tenant_id = ?", tenantID).
+		Where("partitions.parent_id IS NULL OR partitions.parent_id = '' OR parent.id IS NULL OR parent.tenant_id <> partitions.tenant_id").
+		Order("partitions.created_at, partitions.id").
+		First(&partition).Error
+	if err != nil {
+		return nil, err
+	}
+	return &partition, nil
+}
+
 func (pr *partitionRepository) Delete(ctx context.Context, id string) error {
 	var partition models.Partition
 	if err := pr.Pool().DB(ctx, true).First(&partition, "id = ?", id).Error; err != nil {

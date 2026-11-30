@@ -17,9 +17,9 @@ package repository
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
+	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/datastore"
@@ -48,7 +48,7 @@ func (r *serviceAccountAuthorizationPolicyRepository) GetByServiceAccountID(
 	var grants []*models.ServiceAccountAuthorizationGrant
 	if err := r.pool.DB(ctx, false).
 		Where("policy_id = ?", policy.ID).
-		Order("namespace, scope").
+		Order("namespace, scope, target_partition_id").
 		Find(&grants).Error; err != nil {
 		return nil, err
 	}
@@ -67,9 +67,10 @@ func (r *serviceAccountAuthorizationPolicyRepository) GetByServiceAccountID(
 			values = append(values, permission.Permission)
 		}
 		state.Grants = append(state.Grants, AuthorizationGrant{
-			Namespace:   grant.Namespace,
-			Scope:       grant.Scope,
-			Permissions: values,
+			Namespace:         grant.Namespace,
+			Scope:             grant.Scope,
+			Permissions:       values,
+			TargetPartitionID: grant.TargetPartitionID,
 		})
 	}
 	return state, nil
@@ -103,6 +104,58 @@ func (r *serviceAccountAuthorizationPolicyRepository) ListByNamespace(
 		return nil, fmt.Errorf("list authorization policies by namespace: %w", err)
 	}
 	return policies, nil
+}
+
+func (r *serviceAccountAuthorizationPolicyRepository) ListByTreeAnchors(
+	ctx context.Context,
+	partitionIDs []string,
+) ([]*models.ServiceAccountAuthorizationPolicy, error) {
+	if len(partitionIDs) == 0 {
+		return nil, nil
+	}
+	var policies []*models.ServiceAccountAuthorizationPolicy
+	err := r.pool.DB(ctx, false).
+		Table("service_account_authorization_policies AS policies").
+		Select("DISTINCT policies.*").
+		Joins("JOIN service_account_authorization_grants AS grants ON grants.policy_id = policies.id").
+		Joins("JOIN service_accounts AS accounts ON accounts.id = policies.service_account_id").
+		Where("grants.scope IN ?", []string{
+			models.AuthorizationScopePartitionTree, models.AuthorizationScopePartitionDescendants,
+		}).
+		Where("COALESCE(NULLIF(grants.target_partition_id, ''), accounts.partition_id) IN ?", partitionIDs).
+		Where("policies.deleted_at IS NULL AND grants.deleted_at IS NULL AND accounts.deleted_at IS NULL").
+		Order("policies.service_account_id").
+		Find(&policies).Error
+	if err != nil {
+		return nil, fmt.Errorf("list partition_tree authorization policies by anchor: %w", err)
+	}
+	return policies, nil
+}
+
+func (r *serviceAccountAuthorizationPolicyRepository) HasDescendantsGrant(
+	ctx context.Context,
+	profileID, namespace, permission, anchorPartitionID string,
+) (bool, error) {
+	if profileID == "" || anchorPartitionID == "" {
+		return false, nil
+	}
+	var count int64
+	err := r.pool.DB(ctx, false).
+		Table("service_account_authorization_permissions AS permissions").
+		Joins("JOIN service_account_authorization_grants AS grants ON grants.id = permissions.grant_id").
+		Joins("JOIN service_account_authorization_policies AS policies ON policies.id = grants.policy_id").
+		Joins("JOIN service_accounts AS accounts ON accounts.id = policies.service_account_id").
+		Where("accounts.profile_id = ? AND accounts.state IS DISTINCT FROM ?", profileID, int32(commonv1.STATE_DELETED)).
+		Where("grants.namespace = ? AND grants.scope = ?", namespace, models.AuthorizationScopePartitionDescendants).
+		Where("COALESCE(NULLIF(grants.target_partition_id, ''), accounts.partition_id) = ?", anchorPartitionID).
+		Where("permissions.permission = ?", permission).
+		Where("permissions.deleted_at IS NULL AND grants.deleted_at IS NULL").
+		Where("policies.deleted_at IS NULL AND accounts.deleted_at IS NULL").
+		Count(&count).Error
+	if err != nil {
+		return false, fmt.Errorf("check descendants grant: %w", err)
+	}
+	return count > 0, nil
 }
 
 func (r *serviceAccountAuthorizationPolicyRepository) Replace(
@@ -156,57 +209,12 @@ func (r *serviceAccountAuthorizationPolicyRepository) Replace(
 			return updateErr
 		}
 
-		var oldGrants []*models.ServiceAccountAuthorizationGrant
-		if queryErr := tx.Where("policy_id = ?", policy.ID).Find(&oldGrants).Error; queryErr != nil {
-			return queryErr
-		}
-		for _, oldGrant := range oldGrants {
-			if deleteErr := tx.Unscoped().Where("grant_id = ?", oldGrant.ID).
-				Delete(&models.ServiceAccountAuthorizationPermission{}).Error; deleteErr != nil {
-				return deleteErr
-			}
-		}
-		if deleteErr := tx.Unscoped().Where("policy_id = ?", policy.ID).
-			Delete(&models.ServiceAccountAuthorizationGrant{}).Error; deleteErr != nil {
+		if deleteErr := deleteAPIManagedGrants(tx, policy.ID); deleteErr != nil {
 			return deleteErr
 		}
 
-		grants = slices.Clone(grants)
-		slices.SortFunc(grants, func(left, right AuthorizationGrant) int {
-			if left.Namespace == right.Namespace {
-				return compareStrings(left.Scope, right.Scope)
-			}
-			return compareStrings(left.Namespace, right.Namespace)
-		})
-		for _, input := range grants {
-			grant := &models.ServiceAccountAuthorizationGrant{
-				PolicyID:  policy.ID,
-				Namespace: input.Namespace,
-				Scope:     input.Scope,
-				BaseModel: data.BaseModel{
-					TenantID:    serviceAccount.TenantID,
-					PartitionID: serviceAccount.PartitionID,
-				},
-			}
-			if createErr := tx.Create(grant).Error; createErr != nil {
-				return createErr
-			}
-			permissions := slices.Clone(input.Permissions)
-			slices.Sort(permissions)
-			permissions = slices.Compact(permissions)
-			for _, value := range permissions {
-				permission := &models.ServiceAccountAuthorizationPermission{
-					GrantID:    grant.ID,
-					Permission: value,
-					BaseModel: data.BaseModel{
-						TenantID:    serviceAccount.TenantID,
-						PartitionID: serviceAccount.PartitionID,
-					},
-				}
-				if createErr := tx.Create(permission).Error; createErr != nil {
-					return createErr
-				}
-			}
+		if createErr := createAuthorizationGrants(tx, serviceAccount, policy, grants); createErr != nil {
+			return createErr
 		}
 
 		result = policy

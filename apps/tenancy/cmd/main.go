@@ -160,7 +160,6 @@ func main() {
 			),
 			events.NewAuthzPartitionSyncEventHandler(
 				partSrv.PartitionRepo,
-				partSrv.ServiceAccountRepo,
 				partSrv.ServiceNamespaceRepo,
 				partSrv.AuthorizationPolicyRepo,
 				svc.EventsManager(),
@@ -209,7 +208,9 @@ func setupConnectServer(
 	tenancyAccessInterceptor := connectInterceptors.NewTenancyAccessInterceptor(tenancyAccessChecker)
 
 	sd := tenancyv1.File_tenancy_v1_tenancy_proto.Services().ByName("TenancyService")
-	procMap := permissions.BuildProcedureMap(sd)
+	// Partition-mutating RPCs are authorised on their target partition by the
+	// handlers instead of on the caller's own tenancy path.
+	procMap := handlers.FunctionAccessProcedures(permissions.BuildProcedureMap(sd))
 	svcPerms := permissions.ForService(sd)
 	functionChecker := authorizer.NewFunctionChecker(auth, svcPerms.Namespace)
 	functionAccessInterceptor := connectInterceptors.NewFunctionAccessInterceptor(functionChecker, procMap)

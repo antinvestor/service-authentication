@@ -34,6 +34,9 @@ type PartitionRepository interface {
 	CountByTenantID(ctx context.Context, tenantID string) (int64, error)
 	// ListAll returns every partition (used by authz bootstrap).
 	ListAll(ctx context.Context) ([]*models.Partition, error)
+	// GetTenantRoot returns the tenant's root partition: its oldest top-level
+	// partition (no parent, or a parent in another tenant).
+	GetTenantRoot(ctx context.Context, tenantID string) (*models.Partition, error)
 }
 type PartitionRoleRepository interface {
 	datastore.BaseRepository[*models.PartitionRole]
@@ -94,6 +97,16 @@ type AuthorizationGrant struct {
 	Namespace   string
 	Scope       string
 	Permissions []string
+	// TargetPartitionID anchors the grant on a partition other than the
+	// service account's home partition (empty = home partition).
+	TargetPartitionID string
+}
+
+// PlatformManaged reports whether the grant is outside what the v2 API can
+// express: a grant anchored on a partition other than the home partition, or
+// a descendants-scoped grant.
+func (g AuthorizationGrant) PlatformManaged() bool {
+	return g.TargetPartitionID != "" || g.Scope == models.AuthorizationScopePartitionDescendants
 }
 
 type AuthorizationPolicyState struct {
@@ -106,6 +119,14 @@ type ServiceAccountAuthorizationPolicyRepository interface {
 	GetByServiceAccountID(ctx context.Context, serviceAccountID string) (*AuthorizationPolicyState, error)
 	ListPending(ctx context.Context) ([]*models.ServiceAccountAuthorizationPolicy, error)
 	ListByNamespace(ctx context.Context, namespace string) ([]*models.ServiceAccountAuthorizationPolicy, error)
+	// ListByTreeAnchors returns the policies holding a partition_tree or
+	// partition_descendants grant anchored (on the home partition or a target
+	// partition) on any of partitionIDs.
+	ListByTreeAnchors(ctx context.Context, partitionIDs []string) ([]*models.ServiceAccountAuthorizationPolicy, error)
+	// HasDescendantsGrant reports whether a live service account bound to
+	// profileID holds permission in namespace through a partition_descendants
+	// grant anchored on anchorPartitionID.
+	HasDescendantsGrant(ctx context.Context, profileID, namespace, permission, anchorPartitionID string) (bool, error)
 	Replace(ctx context.Context, serviceAccount *models.ServiceAccount, grants []AuthorizationGrant) (*models.ServiceAccountAuthorizationPolicy, error)
 	RecordFailure(ctx context.Context, policyID string, generation int64, code, message string, nextAttempt time.Time) error
 	ListAppliedTuples(ctx context.Context, policyID string) ([]*models.ServiceAccountAppliedTuple, error)

@@ -25,6 +25,10 @@ const (
 
 	AuthorizationScopePartitionOnly = "partition_only"
 	AuthorizationScopePartitionTree = "partition_tree"
+	// AuthorizationScopePartitionDescendants covers the anchor's descendants
+	// but not the anchor itself; for service_tenancy it also lets the holder
+	// create children of the anchor. Platform-managed: the v2 API cannot set it.
+	AuthorizationScopePartitionDescendants = "partition_descendants"
 
 	AuthorizationPolicyPending = "pending"
 	AuthorizationPolicyApplied = "applied"
@@ -62,11 +66,23 @@ func (*ServiceAccountAuthorizationPolicy) TableName() string {
 	return "service_account_authorization_policies"
 }
 
+// ServiceAccountAuthorizationGrant applies permissions of one namespace to
+// the partitions its scope selects around an anchor partition. The anchor is
+// the service account's home partition unless TargetPartitionID names
+// another. A targeted or descendants-scoped grant is platform-managed: only
+// migrations write it, and v2 API policy replacement leaves it untouched.
 type ServiceAccountAuthorizationGrant struct {
 	data.BaseModel
-	PolicyID  string `gorm:"type:varchar(50);not null;uniqueIndex:idx_authorization_grant,priority:1;index"`
-	Namespace string `gorm:"type:varchar(100);not null;uniqueIndex:idx_authorization_grant,priority:2"`
-	Scope     string `gorm:"type:varchar(30);not null;uniqueIndex:idx_authorization_grant,priority:3"`
+	PolicyID          string `gorm:"type:varchar(50);not null;uniqueIndex:idx_authorization_grant_target,priority:1;index"`
+	Namespace         string `gorm:"type:varchar(100);not null;uniqueIndex:idx_authorization_grant_target,priority:2"`
+	Scope             string `gorm:"type:varchar(30);not null;uniqueIndex:idx_authorization_grant_target,priority:3"`
+	TargetPartitionID string `gorm:"type:varchar(50);not null;default:'';uniqueIndex:idx_authorization_grant_target,priority:4"`
+}
+
+// PlatformManaged reports whether the grant is outside what the v2 API can
+// express, so API policy replacement must keep it.
+func (g *ServiceAccountAuthorizationGrant) PlatformManaged() bool {
+	return g.TargetPartitionID != "" || g.Scope == AuthorizationScopePartitionDescendants
 }
 
 func (*ServiceAccountAuthorizationGrant) TableName() string {

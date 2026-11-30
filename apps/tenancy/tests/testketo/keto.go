@@ -114,6 +114,10 @@ func renderOPLNamespaces() string {
 
 func testPermissionCatalog() map[string][]string {
 	return map[string][]string{
+		"service_calendar": {
+			"calendar_availability_manage", "calendar_booking_manage", "calendar_booking_view",
+			"calendar_resource_manage", "calendar_resource_view", "calendar_slot_view",
+		},
 		"service_notification": {
 			"notification_release", "notification_search", "notification_send", "notification_status_update",
 			"notification_status_view", "template_manage", "template_view",
