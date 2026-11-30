@@ -97,7 +97,9 @@ func NewTenancyServer(ctx context.Context, service *frame.Service, profileCli pr
 		TenantBusiness:          business.NewTenantBusiness(service, tenantRepo, partitionRepo),
 		AccessBusiness:          business.NewAccessBusiness(service, eventsMan, accessRepo, accessRoleRepo, partitionRepo, partitionRoleRepo, serviceNamespaceRepo),
 		PageBusiness:            business.NewPageBusiness(service, pageRepo, partitionRepo),
-		partitionAuthz:          newPartitionAuthorizer(service.SecurityManager().GetAuthorizer(ctx), partitionRepo),
+		partitionAuthz: newPartitionAuthorizer(
+			service.SecurityManager().GetAuthorizer(ctx), partitionRepo, authorizationPolicyRepo,
+		),
 	}
 }
 

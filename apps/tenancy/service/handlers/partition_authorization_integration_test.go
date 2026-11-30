@@ -41,6 +41,7 @@ const (
 	stawiCVTenantID     = "d7gi6lkpf2t67dlsqre0"
 	stawiCVPartitionID  = "d7gi6lkpf2t67dlsqreg"
 	hireContainerID     = "dc6fbhjfukkp5dr673hg"
+	devHireContainerID  = "dc6g9mbfukksmegu491g"
 )
 
 // PartitionAuthorizationTestSuite runs the partition RPCs against real
@@ -57,7 +58,12 @@ func TestPartitionAuthorizationTestSuite(t *testing.T) {
 func (s *PartitionAuthorizationTestSuite) SetupSuite() {
 	s.BaseTestSuite.SetupSuite()
 	s.CreateSuiteService()
+	applyATSPolicy(&s.BaseTestSuite)
+}
 
+// applyATSPolicy registers the peer namespaces service_ats is granted in and
+// applies its seeded policy synchronously, as the setup Job would.
+func applyATSPolicy(s *tests.BaseTestSuite) {
 	ctx := security.SkipTenancyChecksOnClaims(s.SuiteCtx)
 	deps := s.SuiteDeps
 	now := time.Now().UTC()
@@ -76,23 +82,44 @@ func (s *PartitionAuthorizationTestSuite) SetupSuite() {
 		}, "test-service-account")
 		s.Require().NoError(err)
 	}
+	s.Require().NoError(reconcileATSPolicy(s))
+}
 
-	// Apply service_ats's seeded policy as the setup Job would.
+func reconcileATSPolicy(s *tests.BaseTestSuite) error {
+	ctx := security.SkipTenancyChecksOnClaims(s.SuiteCtx)
+	deps := s.SuiteDeps
 	state, err := deps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, atsServiceAccountID)
-	s.Require().NoError(err)
+	if err != nil {
+		return err
+	}
 	reconciler := events.NewAuthzServiceAccountSyncEventHandler(
 		deps.ServiceAccountRepo, deps.PartitionRepo, deps.AuthorizationPolicyRepo,
 		deps.ServiceNamespaceRepo, deps.AuthContractRepo, s.SuiteSvc.EventsManager(),
 		s.SuiteSvc.SecurityManager().GetAuthorizer(ctx),
 	)
 	payload := map[string]any{"id": atsServiceAccountID, "generation": float64(state.Policy.Generation)}
-	s.Require().NoError(reconciler.Execute(ctx, &payload))
+	return reconciler.Execute(ctx, &payload)
 }
 
-// atsCtx is the ATS service account calling with the hire container as its
-// tenancy (X-Tenant-Id / X-Partition-Id on the wire).
+// atsAllowed checks a permission for the service_ats profile in Keto.
+func atsAllowed(s *tests.BaseTestSuite, namespace, tenantID, partitionID, permission string) bool {
+	result, err := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx).Check(s.SuiteCtx, security.CheckRequest{
+		Object:     security.ObjectRef{Namespace: namespace, ID: fmt.Sprintf("%s/%s", tenantID, partitionID)},
+		Permission: permission,
+		Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: atsProfileID},
+	})
+	s.Require().NoError(err)
+	return result.Allowed
+}
+
+// atsClaims is the ATS service account calling with its own token tenancy
+// (the platform root): partition RPCs need no tenancy headers.
+func atsClaims(s *tests.BaseTestSuite) context.Context {
+	return s.WithAuthClaimsAndRoles(s.SuiteCtx, authz.RootTenantID, authz.RootPartitionID, atsProfileID, []string{"internal"})
+}
+
 func (s *PartitionAuthorizationTestSuite) atsCtx() context.Context {
-	return s.WithAuthClaimsAndRoles(s.SuiteCtx, stawiCVTenantID, hireContainerID, atsProfileID, []string{"internal"})
+	return atsClaims(&s.BaseTestSuite)
 }
 
 // tenantWithRoot creates a tenant and its root (parentless) partition.
@@ -123,13 +150,7 @@ func (s *PartitionAuthorizationTestSuite) reload(id string) *models.Partition {
 }
 
 func (s *PartitionAuthorizationTestSuite) allowed(namespace, tenantID, partitionID, permission string) bool {
-	result, err := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx).Check(s.SuiteCtx, security.CheckRequest{
-		Object:     security.ObjectRef{Namespace: namespace, ID: fmt.Sprintf("%s/%s", tenantID, partitionID)},
-		Permission: permission,
-		Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: atsProfileID},
-	})
-	s.Require().NoError(err)
-	return result.Allowed
+	return atsAllowed(&s.BaseTestSuite, namespace, tenantID, partitionID, permission)
 }
 
 func (s *PartitionAuthorizationTestSuite) createWorkspace(ctx context.Context) *tenancyv1.PartitionObject {
@@ -154,7 +175,10 @@ func (s *PartitionAuthorizationTestSuite) TestServiceATS_ManagesWorkspacesUnderH
 	s.Require().Eventually(func() bool {
 		return s.allowed(authz.NamespaceTenancy, stawiCVTenantID, workspace.GetId(), authz.PermissionPartitionManage)
 	}, 30*time.Second, 200*time.Millisecond)
-	_, err := s.SuiteDeps.Server.RemovePartition(ctx, &tenancyv1.RemovePartitionRequest{Id: workspace.GetId()})
+	_, err := s.SuiteDeps.Server.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{
+		Id: workspace.GetId(), Name: "Acme hiring (renamed)"})
+	s.Require().NoError(err, "a workspace below the container is the ATS's to manage")
+	_, err = s.SuiteDeps.Server.RemovePartition(ctx, &tenancyv1.RemovePartitionRequest{Id: workspace.GetId()})
 	s.Require().NoError(err)
 	_, err = s.SuiteDeps.PartitionRepo.GetByID(security.SkipTenancyChecksOnClaims(s.SuiteCtx), workspace.GetId())
 	s.True(data.ErrorIsNoRows(err), "the orphan workspace is removed")
@@ -215,6 +239,15 @@ func (s *PartitionAuthorizationTestSuite) TestServiceATS_DeniedOutsideHireContai
 			_, callErr := s.SuiteDeps.Server.RemovePartition(ctx, &tenancyv1.RemovePartitionRequest{Id: strayTopLevel.GetID()})
 			return callErr
 		},
+		"update the Stawi CV Hire container": func() error {
+			_, callErr := s.SuiteDeps.Server.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{
+				Id: hireContainerID, Name: "renamed", Properties: autoAccessOn})
+			return callErr
+		},
+		"remove the (empty) dev Stawi CV Hire container": func() error {
+			_, callErr := s.SuiteDeps.Server.RemovePartition(ctx, &tenancyv1.RemovePartitionRequest{Id: devHireContainerID})
+			return callErr
+		},
 		"create a role in another tenant's partition": func() error {
 			_, callErr := s.SuiteDeps.Server.CreatePartitionRole(ctx, &tenancyv1.CreatePartitionRoleRequest{
 				PartitionId: otherRoot.GetID(), Name: "x"})
@@ -231,6 +264,10 @@ func (s *PartitionAuthorizationTestSuite) TestServiceATS_DeniedOutsideHireContai
 	s.Equal(stawiCVAutoAccess, s.reload(stawiCVPartitionID).AutoAccessAllowed(), "the Stawi CV partition is unchanged")
 	s.False(s.reload(otherChild.GetID()).AutoAccessAllowed(), "another tenant's partition keeps allow_auto_access=false")
 	s.reload(strayTopLevel.GetID()) // still present
+	s.reload(devHireContainerID)    // still present
+	container := s.reload(hireContainerID)
+	s.Equal("Stawi CV Hire", container.Name)
+	s.False(container.AutoAccessAllowed(), "the container keeps allow_auto_access=false")
 }
 
 func (s *PartitionAuthorizationTestSuite) TestServiceATS_PeerGrantsCoverWorkspacesCreatedLater() {
@@ -264,6 +301,9 @@ func (s *PartitionAuthorizationTestSuite) TestServiceATS_PeerGrantsCoverWorkspac
 		{namespace: "service_profile", tenantID: otherTenant.GetID(), partitionID: otherRoot.GetID(), permission: "profile_view"},
 		{namespace: "service_profile", tenantID: stawiCVTenantID, partitionID: workspace.GetId(), permission: "profile_view"},
 		{namespace: authz.NamespaceTenancy, tenantID: stawiCVTenantID, partitionID: stawiCVPartitionID, permission: authz.PermissionPartitionManage},
+		{namespace: authz.NamespaceTenancy, tenantID: stawiCVTenantID, partitionID: hireContainerID, permission: authz.PermissionPartitionManage},
+		{namespace: "service_calendar", tenantID: stawiCVTenantID, partitionID: hireContainerID, permission: "calendar_booking_manage"},
+		{namespace: "service_notification", tenantID: stawiCVTenantID, partitionID: hireContainerID, permission: "notification_send"},
 		{namespace: authz.NamespaceTenancy, tenantID: authz.RootTenantID, partitionID: authz.RootPartitionID, permission: authz.PermissionPartitionManage},
 	} {
 		s.False(s.allowed(check.namespace, check.tenantID, check.partitionID, check.permission),

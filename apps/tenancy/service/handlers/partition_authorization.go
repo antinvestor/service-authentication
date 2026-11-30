@@ -17,7 +17,9 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"maps"
 
+	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
 	"connectrpc.com/connect/v2"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
@@ -41,13 +43,24 @@ import (
 //     (parentless) partition other than the root: whoever may create
 //     top-level partitions in a tenant may manage them;
 //   - the platform root partition (platform administrators).
+//
+// Creating a child of a partition is also allowed to a service account whose
+// policy grants partition_manage on that partition's descendants
+// (partition_descendants): it manages what is below the anchor, new children
+// included, but not the anchor itself. The policy store is authoritative for
+// that grant (Keto holds no tuple on the anchor for it).
 type partitionAuthorizer struct {
 	authorizer    security.Authorizer
 	partitionRepo repository.PartitionRepository
+	policyRepo    repository.ServiceAccountAuthorizationPolicyRepository
 }
 
-func newPartitionAuthorizer(auth security.Authorizer, partitionRepo repository.PartitionRepository) *partitionAuthorizer {
-	return &partitionAuthorizer{authorizer: auth, partitionRepo: partitionRepo}
+func newPartitionAuthorizer(
+	auth security.Authorizer,
+	partitionRepo repository.PartitionRepository,
+	policyRepo repository.ServiceAccountAuthorizationPolicyRepository,
+) *partitionAuthorizer {
+	return &partitionAuthorizer{authorizer: auth, partitionRepo: partitionRepo, policyRepo: policyRepo}
 }
 
 // authorizeCreate authorises creating a partition in tenantID. With a parent
@@ -62,6 +75,16 @@ func (a *partitionAuthorizer) authorizeCreate(ctx context.Context, tenantID, par
 		}
 		if parent.TenantID != tenantID {
 			return connect.NewError(connect.CodeInvalidArgument, "parent partition must belong to the same tenant")
+		}
+		managesChildren, err := a.policyRepo.HasDescendantsGrant(
+			security.SkipTenancyChecksOnClaims(ctx), callerProfileID(ctx),
+			authz.NamespaceTenancy, authz.PermissionPartitionManage, parent.GetID(),
+		)
+		if err != nil {
+			return err
+		}
+		if managesChildren {
+			return nil
 		}
 		return a.authorize(ctx, authz.PermissionPartitionManage, parent)
 	}
@@ -159,4 +182,28 @@ func callerProfileID(ctx context.Context) string {
 
 func tenancyPath(tenantID, partitionID string) string {
 	return fmt.Sprintf("%s/%s", tenantID, partitionID)
+}
+
+// targetAuthorizedProcedures are authorised by partitionAuthorizer on the
+// partition they act on, so the function-access interceptor (which checks the
+// caller's own tenancy path) must not gate them: a caller may legitimately hold
+// the permission only on the target.
+var targetAuthorizedProcedures = []string{
+	tenancyv1connect.TenancyServiceCreatePartitionProcedure,
+	tenancyv1connect.TenancyServiceUpdatePartitionProcedure,
+	tenancyv1connect.TenancyServiceRemovePartitionProcedure,
+	tenancyv1connect.TenancyServiceCreatePartitionRoleProcedure,
+	tenancyv1connect.TenancyServiceListPartitionRoleProcedure,
+	tenancyv1connect.TenancyServiceUpdatePartitionRoleProcedure,
+	tenancyv1connect.TenancyServiceRemovePartitionRoleProcedure,
+}
+
+// FunctionAccessProcedures removes the target-authorised procedures from a
+// TenancyService procedure→permissions map built from the proto annotations.
+func FunctionAccessProcedures(procedures map[string][]string) map[string][]string {
+	filtered := maps.Clone(procedures)
+	for _, procedure := range targetAuthorizedProcedures {
+		delete(filtered, procedure)
+	}
+	return filtered
 }

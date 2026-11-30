@@ -518,9 +518,9 @@ var errUnresolvedGrants = errors.New("invalid authorization policy grant")
 
 // grantTargetResolver selects the partitions a grant applies to. A grant is
 // anchored on the service account's home partition unless it names a target
-// partition; its scope then selects the anchor alone (partition_only) or the
-// anchor and its descendants (partition_tree). Lookups are cached per
-// reconciliation.
+// partition; its scope then selects the anchor alone (partition_only), the
+// anchor and its descendants (partition_tree), or the descendants alone
+// (partition_descendants). Lookups are cached per reconciliation.
 type grantTargetResolver struct {
 	partitionRepo repository.PartitionRepository
 	home          *models.Partition
@@ -558,6 +558,20 @@ func (r *grantTargetResolver) resolve(
 		}
 		r.trees[anchor.ID] = tree
 		return tree, nil
+	case models.AuthorizationScopePartitionDescendants:
+		tree, treeErr := r.resolve(ctx, repository.AuthorizationGrant{
+			Scope: models.AuthorizationScopePartitionTree, TargetPartitionID: grant.TargetPartitionID,
+		})
+		if treeErr != nil {
+			return nil, treeErr
+		}
+		descendants := make([]*models.Partition, 0, len(tree))
+		for _, partition := range tree {
+			if partition.ID != anchor.ID {
+				descendants = append(descendants, partition)
+			}
+		}
+		return descendants, nil
 	default:
 		return nil, fmt.Errorf("unsupported authorization scope %q", grant.Scope)
 	}
