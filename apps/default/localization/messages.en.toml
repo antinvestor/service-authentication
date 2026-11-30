@@ -240,3 +240,6 @@ one = "We could not confirm that you are human. Please complete the security che
 
 [error_turnstile_unavailable]
 one = "The security check is temporarily unavailable. Please try again in a moment."
+
+[error_account_not_allowed]
+one = "This account cannot log in through the web interface."

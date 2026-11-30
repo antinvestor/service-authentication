@@ -25,8 +25,9 @@
 // A missing, oversized or rejected token always fails closed. When siteverify
 // itself cannot be reached (transport error, client timeout, HTTP 429 or 5xx)
 // the verifier fails OPEN by default, but only for a request that carries a
-// token, i.e. a browser that completed the widget, which Cloudflare served.
-// Reasoning: every public request to the login page already transits
+// non-empty token. That token is NOT validated in that case: during a
+// siteverify outage any client that fills the field passes, and the per-IP
+// login rate limit is the remaining control. Reasoning: every public request to the login page already transits
 // Cloudflare, so the widget script and siteverify share Cloudflare's fate;
 // a siteverify-only outage would otherwise block every email/phone sign-in,
 // and an attacker cannot cause our egress to siteverify to fail. The
@@ -52,6 +53,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/pitabwire/util"
 )
 
@@ -318,7 +320,7 @@ func (v *Verifier) siteverify(ctx context.Context, token, remoteIP string) (*sit
 	}
 	// The HTTP client retries transient failures; an idempotency key makes
 	// a retried validation of the same single-use token safe.
-	form.Set("idempotency_key", util.IDString())
+	form.Set("idempotency_key", uuid.NewString())
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, v.endpoint, strings.NewReader(form.Encode()))
 	if err != nil {

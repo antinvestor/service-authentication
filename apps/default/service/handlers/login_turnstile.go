@@ -30,6 +30,7 @@ import (
 const (
 	loginErrorContactRequired      = "contact_required"
 	loginErrorRateLimited          = "rate_limited"
+	loginErrorAccountNotAllowed    = "account_not_allowed"
 	loginErrorTurnstileFailed      = "turnstile_failed"
 	loginErrorTurnstileUnavailable = "turnstile_unavailable"
 )
@@ -39,6 +40,7 @@ const (
 var loginErrorMessages = map[string][2]string{
 	loginErrorContactRequired:      {"error_contact_required", "Please enter your email or phone number"},
 	loginErrorRateLimited:          {"error_rate_limit", "Too many login attempts. Please try again later."},
+	loginErrorAccountNotAllowed:    {"error_account_not_allowed", "This account cannot log in through the web interface."},
 	loginErrorTurnstileFailed:      {"error_turnstile_failed", "We could not confirm that you are human. Please complete the security check and try again."},
 	loginErrorTurnstileUnavailable: {"error_turnstile_unavailable", "The security check is temporarily unavailable. Please try again in a moment."},
 }

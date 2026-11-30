@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/antinvestor/service-authentication/apps/default/service/turnstile"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -231,7 +232,8 @@ func TestCheckSiteverify(t *testing.T) {
 				form := fake.form()
 				require.Equal(t, tt.secret, form.Get("secret"))
 				require.Equal(t, strings.TrimSpace(tt.token), form.Get("response"))
-				require.NotEmpty(t, form.Get("idempotency_key"))
+				_, uerr := uuid.Parse(form.Get("idempotency_key"))
+				require.NoError(t, uerr, "idempotency_key must be a UUID")
 			}
 		})
 	}
