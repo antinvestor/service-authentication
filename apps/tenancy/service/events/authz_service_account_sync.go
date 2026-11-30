@@ -297,6 +297,9 @@ func (e *AuthzServiceAccountSyncEvent) Execute(ictx context.Context, payload any
 		return e.handleFailure(ctx, policyState.Policy, reason, unresolvedGrantsError(unresolved))
 	}
 	if sa.State == int32(commonv1.STATE_DELETED) {
+		if err = e.withdrawServiceAccess(ctx, sa); err != nil {
+			return e.handleFailure(ctx, policyState.Policy, reason, err)
+		}
 		clientID, finalizeErr := e.authContractRepo.FinalizeServiceAccountRemoval(ctx, sa.ID)
 		if finalizeErr != nil {
 			return finalizeErr
@@ -394,6 +397,46 @@ func (e *AuthzServiceAccountSyncEvent) acquire(ctx context.Context) error {
 
 func (e *AuthzServiceAccountSyncEvent) release() {
 	<-e.concurrency
+}
+
+// withdrawServiceAccess deletes the removed account's Plane-1
+// tenancy_access#service tuples on every partition. The service bot bootstrap
+// writes them for every account on every partition outside the applied-tuple
+// ledger, so the policy diff alone cannot withdraw them. A bot profile still
+// bound to another live account keeps its access.
+func (e *AuthzServiceAccountSyncEvent) withdrawServiceAccess(ctx context.Context, sa *models.ServiceAccount) error {
+	profileID := strings.TrimSpace(sa.ProfileID)
+	if profileID == "" {
+		return nil
+	}
+	bound, err := e.serviceAccountRepo.ListByProfileID(ctx, profileID)
+	if err != nil {
+		return fmt.Errorf("list service accounts of profile %s: %w", profileID, err)
+	}
+	for _, other := range bound {
+		if other.ID != sa.ID && other.State != int32(commonv1.STATE_DELETED) {
+			return nil
+		}
+	}
+	partitions, err := e.partitionRepo.ListAll(ctx)
+	if err != nil {
+		return fmt.Errorf("list partitions: %w", err)
+	}
+	paths := map[string]struct{}{fmt.Sprintf("%s/%s", authz.RootTenantID, authz.RootPartitionID): {}}
+	if sa.TenantID != "" && sa.PartitionID != "" {
+		paths[fmt.Sprintf("%s/%s", sa.TenantID, sa.PartitionID)] = struct{}{}
+	}
+	for _, partition := range partitions {
+		if partition != nil && partition.ID != "" && partition.TenantID != "" {
+			paths[fmt.Sprintf("%s/%s", partition.TenantID, partition.ID)] = struct{}{}
+		}
+	}
+	tuples := make([]security.RelationTuple, 0, len(paths))
+	for path := range paths {
+		tuples = append(tuples, authz.BuildServiceAccessTuple(path, profileID))
+	}
+	authz.SortRelationTuples(tuples)
+	return writeTupleChunks(ctx, e.Name()+".withdraw_access", tuples, e.authorizer.DeleteTuples)
 }
 
 func (e *AuthzServiceAccountSyncEvent) desiredTuples(

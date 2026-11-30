@@ -1,0 +1,339 @@
+// Copyright 2023-2026 Ant Investor Ltd
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package business_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
+	"github.com/jackc/pgx/v5"
+	"github.com/pitabwire/frame/v3/data"
+	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/util"
+)
+
+// paymentAccountMigrations are the data migrations that retire the Stripe and
+// Flutterwave accounts and narrow the remaining payment accounts.
+var paymentAccountMigrations = []string{
+	"20261130_03_retire_payment_stripe_flutterwave.sql",
+	"20261130_04_payment_service_accounts_least_privilege.sql",
+}
+
+var retiredPaymentClients = []string{"service-payment-stripe", "service-payment-flutterwave"}
+
+// paymentAccountFlows lists, per payment client, the permission checks its
+// code makes on peers. They must keep passing on any tenant's partition.
+var paymentAccountFlows = map[string][]security.CheckRequest{
+	"service-payment": {
+		{Object: security.ObjectRef{Namespace: "service_ledger"}, Permission: "account_manage"},
+		{Object: security.ObjectRef{Namespace: "service_ledger"}, Permission: "account_view"},
+		{Object: security.ObjectRef{Namespace: "service_ledger"}, Permission: "transaction_manage"},
+		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_view"},
+	},
+	"service-payment-checkout": {
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "prompt_initiate"},
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
+		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_view"},
+		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_update"},
+	},
+	"service-billing": {
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "prompt_initiate"},
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
+		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_view"},
+	},
+	"service-ledger": nil,
+	"service-payment-airtel": {
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
+	},
+	"service-payment-jenga": {
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
+	},
+	"service-payment-mpesa": {
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
+	},
+	"service-payment-mtn": {
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
+	},
+	"service-payment-polar": {
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
+	},
+	"service-payment-pawapay": {
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
+	},
+}
+
+// tenancyEscalations are the service_tenancy permissions that let a holder
+// make anyone an admin of a partition. No payment account may hold them.
+var tenancyEscalations = []string{"access_manage", "role_manage", "permission_grant"}
+
+// TestPaymentServiceAccountsLeastPrivilege starts from the state production
+// holds before the migrations (every payment bot with root partition_tree
+// service_tenancy and service_notification tuples applied in Keto), runs
+// tenancy's setup reconciliation, and checks that the retired accounts are
+// gone with their tuples, that no payment account can escalate on another
+// tenant's partition, and that every check the payment code makes still
+// passes. Re-running the migrations and the reconciliation changes nothing.
+func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
+	ctx := security.SkipTenancyChecksOnClaims(s.SuiteCtx)
+	deps := s.SuiteDeps
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(ctx)
+	// A tenant partition under the platform root, as production's are: the
+	// payment bots' partition_tree grants reach it.
+	other := s.createTestPartition(s.createTestTenant("payment-tenant").GetID())
+	other.ParentID = authz.RootPartitionID
+	_, err := deps.PartitionRepo.Update(ctx, other, "parent_id")
+	s.Require().NoError(err)
+	otherPath := other.TenantID + "/" + other.GetID()
+	rootPath := authz.RootTenantID + "/" + authz.RootPartitionID
+
+	s.registerPaymentNamespaces(ctx)
+
+	// Profiles of every account involved, read before removal finalises.
+	profiles := map[string]string{}
+	for _, clientID := range append(append([]string{}, retiredPaymentClients...), paymentClients()...) {
+		sa, err := deps.ServiceAccountRepo.GetByClientID(ctx, clientID)
+		s.Require().NoError(err, clientID)
+		profiles[clientID] = sa.ProfileID
+	}
+
+	// The retired accounts are on their way out: deleted state, no grants,
+	// a pending generation.
+	for _, clientID := range retiredPaymentClients {
+		sa, err := deps.ServiceAccountRepo.GetByClientID(ctx, clientID)
+		s.Require().NoError(err)
+		s.Equal(int32(4), sa.State, clientID)
+		state, err := deps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, sa.ID)
+		s.Require().NoError(err)
+		s.Empty(state.Grants, clientID)
+	}
+
+	// Production before the change: the broad tuples applied under an earlier
+	// generation, in Keto and in the applied-tuple ledger.
+	for clientID, profileID := range profiles {
+		s.seedBroadAppliedTuples(ctx, clientID, profileID, []string{rootPath, otherPath})
+	}
+	for clientID, profileID := range profiles {
+		for _, permission := range tenancyEscalations {
+			s.True(s.allowed(ctx, auth, "service_tenancy", otherPath, permission, profileID),
+				"%s holds %s before the reconciliation", clientID, permission)
+		}
+	}
+
+	// The service bot bootstrap also wrote Plane-1 access for every account on
+	// every partition, outside the applied-tuple ledger.
+	bootstrapped := s.setupTenantAndPartition()
+	bootstrappedPath := bootstrapped.TenantID + "/" + bootstrapped.GetID()
+	for _, clientID := range retiredPaymentClients {
+		s.Require().NoError(auth.WriteTuples(ctx, []security.RelationTuple{
+			authz.BuildServiceAccessTuple(bootstrappedPath, profiles[clientID]),
+		}))
+	}
+
+	reconciler := events.NewAuthzServiceAccountSyncEventHandler(
+		deps.ServiceAccountRepo, deps.PartitionRepo, deps.AuthorizationPolicyRepo,
+		deps.ServiceNamespaceRepo, deps.AuthContractRepo, s.SuiteSvc.EventsManager(), auth,
+	)
+	s.reconcilePaymentAccounts(ctx, reconciler)
+	s.assertPaymentAccountsLocked(ctx, auth, profiles, rootPath, otherPath)
+	for _, clientID := range retiredPaymentClients {
+		s.False(s.allowedRelation(ctx, auth, "tenancy_access", bootstrappedPath, "service", profiles[clientID]),
+			"%s keeps no bootstrap-written data access", clientID)
+	}
+
+	generations := s.paymentPolicyGenerations(ctx)
+
+	// Re-running the migrations and the reconciliation changes nothing.
+	s.runPaymentAccountMigrations(ctx)
+	s.Equal(generations, s.paymentPolicyGenerations(ctx), "a re-run bumps no policy")
+	s.reconcilePaymentAccounts(ctx, reconciler)
+	s.Equal(generations, s.paymentPolicyGenerations(ctx))
+	s.assertPaymentAccountsLocked(ctx, auth, profiles, rootPath, otherPath)
+}
+
+func paymentClients() []string {
+	clients := make([]string, 0, len(paymentAccountFlows))
+	for clientID := range paymentAccountFlows {
+		clients = append(clients, clientID)
+	}
+	return clients
+}
+
+func (s *BusinessTestSuite) registerPaymentNamespaces(ctx context.Context) {
+	now := time.Now().UTC()
+	for namespace, permissions := range map[string][]string{
+		"service_payment":      {"payment_status_update", "payment_status_view", "prompt_initiate"},
+		"service_ledger":       {"account_manage", "account_view", "transaction_manage"},
+		"service_notification": {"notification_send"},
+	} {
+		_, err := s.SuiteDeps.ServiceNamespaceRepo.RegisterOwned(ctx, &models.ServiceNamespace{
+			Namespace:    namespace,
+			Permissions:  data.JSONMap{"values": permissions},
+			RoleBindings: data.JSONMap{"owner": permissions},
+			RegisteredAt: &now,
+		}, "test-service-account")
+		s.Require().NoError(err, namespace)
+	}
+}
+
+// seedBroadAppliedTuples writes the tuples the seeded grants materialised in
+// production and records them as applied, the way an earlier reconciliation
+// left them.
+func (s *BusinessTestSuite) seedBroadAppliedTuples(ctx context.Context, clientID, profileID string, paths []string) {
+	sa, err := s.SuiteDeps.ServiceAccountRepo.GetByClientID(ctx, clientID)
+	s.Require().NoError(err)
+	state, err := s.SuiteDeps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, sa.ID)
+	s.Require().NoError(err)
+
+	var tuples []security.RelationTuple
+	for _, path := range paths {
+		tuples = append(tuples, authz.BuildServiceAccessTuple(path, profileID))
+		tuples = append(tuples, authz.BuildServicePermissionTuples(path, profileID, "service_tenancy", tenancyEscalations)...)
+		tuples = append(tuples, authz.BuildServicePermissionTuples(path, profileID, "service_notification", []string{"notification_send"})...)
+		for _, check := range paymentAccountFlows[clientID] {
+			tuples = append(tuples, authz.BuildServicePermissionTuples(path, profileID, check.Object.Namespace, []string{check.Permission})...)
+		}
+	}
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(ctx)
+	s.Require().NoError(auth.WriteTuples(ctx, tuples))
+
+	conn, err := pgx.Connect(ctx, s.SuiteDeps.AdminDSN)
+	s.Require().NoError(err)
+	defer func() { _ = conn.Close(ctx) }()
+	for _, tuple := range tuples {
+		_, err = conn.Exec(ctx, `INSERT INTO service_account_applied_tuples
+			(id, created_at, modified_at, tenant_id, partition_id, policy_id, applied_generation,
+			 namespace, object, relation, subject_namespace, subject_object, subject_relation)
+			VALUES ($1, NOW(), NOW(), $2, $3, $4, 0, $5, $6, $7, $8, $9, $10)
+			ON CONFLICT DO NOTHING`,
+			util.IDString(), sa.TenantID, sa.PartitionID, state.Policy.ID,
+			tuple.Object.Namespace, tuple.Object.ID, tuple.Relation,
+			tuple.Subject.Namespace, tuple.Subject.ID, tuple.Subject.Relation)
+		s.Require().NoError(err)
+	}
+}
+
+// reconcilePaymentAccounts runs the setup Job's reconciliation for every
+// pending payment policy (the retired accounts included).
+func (s *BusinessTestSuite) reconcilePaymentAccounts(ctx context.Context, reconciler *events.AuthzServiceAccountSyncEvent) {
+	for _, clientID := range append(append([]string{}, retiredPaymentClients...), paymentClients()...) {
+		sa, err := s.SuiteDeps.ServiceAccountRepo.GetByClientID(ctx, clientID)
+		if err != nil {
+			continue // finalised on an earlier pass
+		}
+		state, err := s.SuiteDeps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, sa.ID)
+		s.Require().NoError(err)
+		if state.Policy.Status == models.AuthorizationPolicyApplied &&
+			state.Policy.AppliedGeneration == state.Policy.Generation {
+			continue
+		}
+		payload := map[string]any{"id": sa.ID, "generation": float64(state.Policy.Generation), "reason": "startup_reconciliation"}
+		s.Require().NoError(reconciler.Execute(ctx, &payload), clientID)
+	}
+}
+
+func (s *BusinessTestSuite) assertPaymentAccountsLocked(
+	ctx context.Context,
+	auth security.Authorizer,
+	profiles map[string]string,
+	rootPath, otherPath string,
+) {
+	deps := s.SuiteDeps
+	for _, clientID := range retiredPaymentClients {
+		_, err := deps.ServiceAccountRepo.GetByClientID(ctx, clientID)
+		s.Error(err, "%s service account no longer exists", clientID)
+		_, err = deps.ClientRepo.GetByClientID(ctx, clientID)
+		s.Error(err, "%s OAuth client no longer exists", clientID)
+		profileID := profiles[clientID]
+		for _, path := range []string{rootPath, otherPath} {
+			s.False(s.allowedRelation(ctx, auth, "tenancy_access", path, "service", profileID),
+				"%s keeps no data access on %s", clientID, path)
+			s.False(s.allowed(ctx, auth, "service_notification", path, "notification_send", profileID), clientID)
+			for _, permission := range tenancyEscalations {
+				s.False(s.allowed(ctx, auth, "service_tenancy", path, permission, profileID), "%s %s", clientID, permission)
+			}
+		}
+	}
+
+	for clientID, checks := range paymentAccountFlows {
+		profileID := profiles[clientID]
+		sa, err := deps.ServiceAccountRepo.GetByClientID(ctx, clientID)
+		s.Require().NoError(err, clientID)
+		state, err := deps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, sa.ID)
+		s.Require().NoError(err)
+		s.Equal(models.AuthorizationPolicyApplied, state.Policy.Status, "%s: %s", clientID, state.Policy.LastError)
+		s.Equal(state.Policy.Generation, state.Policy.AppliedGeneration, clientID)
+
+		for _, path := range []string{rootPath, otherPath} {
+			for _, permission := range tenancyEscalations {
+				s.False(s.allowed(ctx, auth, "service_tenancy", path, permission, profileID),
+					"%s is refused %s on %s", clientID, permission, path)
+			}
+			s.False(s.allowed(ctx, auth, "service_notification", path, "notification_send", profileID),
+				"%s sends no notifications", clientID)
+		}
+		for _, check := range checks {
+			s.True(s.allowed(ctx, auth, check.Object.Namespace, otherPath, check.Permission, profileID),
+				"%s still passes %s/%s on a tenant partition", clientID, check.Object.Namespace, check.Permission)
+		}
+	}
+}
+
+func (s *BusinessTestSuite) allowed(ctx context.Context, auth security.Authorizer, namespace, path, permission, profileID string) bool {
+	return s.allowedRelation(ctx, auth, namespace, path, permission, profileID)
+}
+
+func (s *BusinessTestSuite) allowedRelation(ctx context.Context, auth security.Authorizer, namespace, path, relation, profileID string) bool {
+	result, err := auth.Check(ctx, security.CheckRequest{
+		Object:     security.ObjectRef{Namespace: namespace, ID: path},
+		Permission: relation,
+		Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: profileID},
+	})
+	s.Require().NoError(err)
+	return result.Allowed
+}
+
+func (s *BusinessTestSuite) paymentPolicyGenerations(ctx context.Context) map[string]int64 {
+	out := map[string]int64{}
+	for _, clientID := range paymentClients() {
+		sa, err := s.SuiteDeps.ServiceAccountRepo.GetByClientID(ctx, clientID)
+		s.Require().NoError(err)
+		state, err := s.SuiteDeps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, sa.ID)
+		s.Require().NoError(err)
+		out[clientID] = state.Policy.Generation
+	}
+	return out
+}
+
+func (s *BusinessTestSuite) runPaymentAccountMigrations(ctx context.Context) {
+	conn, err := pgx.Connect(ctx, s.SuiteDeps.AdminDSN)
+	s.Require().NoError(err)
+	defer func() { _ = conn.Close(ctx) }()
+	for _, name := range paymentAccountMigrations {
+		sql, readErr := os.ReadFile(filepath.Join("..", "..", "migrations", "0001", name))
+		s.Require().NoError(readErr)
+		_, err = conn.Exec(ctx, string(sql))
+		s.Require().NoError(err, name)
+	}
+}

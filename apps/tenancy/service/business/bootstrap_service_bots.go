@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"strings"
 
+	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
@@ -129,7 +130,9 @@ func collectServiceBotProfilesAndPaths(
 
 	profiles = make(map[string]struct{}, len(accounts))
 	for _, sa := range accounts {
-		if sa == nil {
+		// A removed account is on its way out: its Plane-1 access is withdrawn
+		// when its removal is reconciled, so it must not be written back here.
+		if sa == nil || sa.State == int32(commonv1.STATE_DELETED) {
 			continue
 		}
 		// Keto actor is always the bot profile — never client_id.

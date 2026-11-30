@@ -145,6 +145,8 @@ func testPermissionCatalog() map[string][]string {
 			"notification_release", "notification_search", "notification_send", "notification_status_update",
 			"notification_status_view", "template_manage", "template_view",
 		},
+		"service_ledger":  {"account_manage", "account_view", "transaction_manage"},
+		"service_payment": {"payment_status_update", "payment_status_view", "prompt_initiate"},
 		"service_profile": {"profile_update", "profile_view"},
 		"service_tenancy": {
 			"access_manage", "access_view", "client_manage", "client_view", "page_manage", "page_view",

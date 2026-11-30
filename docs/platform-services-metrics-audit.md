@@ -329,7 +329,7 @@ Multi-tenant e-commerce backend — shop management, product catalogue with vari
 ## 7. service-payment
 
 ### Purpose
-Payment orchestration platform — outbound/inbound payment routing, payment prompts (STK push), payment links, double-entry ledger, usage-based billing engine. Six payment provider integrations (M-Pesa, Airtel, MTN, Stripe, Polar, Jenga).
+Payment orchestration platform — outbound/inbound payment routing, payment prompts (STK push), payment links, double-entry ledger, usage-based billing engine. Payment provider integrations (M-Pesa, Airtel, MTN, Polar, Jenga, pawaPay, Fincra).
 
 ### Sub-Applications
 
@@ -341,7 +341,6 @@ Payment orchestration platform — outbound/inbound payment routing, payment pro
 | `apps/integrations/mpesa` | mpesa-worker | Queue + HTTP | M-Pesa integration |
 | `apps/integrations/airtel` | airtel-worker | Queue + HTTP | Airtel Money integration |
 | `apps/integrations/mtn` | mtn-worker | Queue + HTTP | MTN MoMo integration |
-| `apps/integrations/stripe` | stripe-worker | Queue + HTTP | Stripe integration |
 | `apps/integrations/polar` | polar-worker | Queue + HTTP | Polar integration |
 | `apps/integrations/jenga-api` | jenga-worker | Queue + HTTP | Jenga API integration |
 
@@ -353,7 +352,7 @@ Payment orchestration platform — outbound/inbound payment routing, payment pro
 
 **BillingService** (24 RPCs): Catalog/plan/component/tier CRUD, subscriptions, usage event ingestion, billing runs, invoicing, credit grants, discounts
 
-**Integration Webhooks**: M-Pesa (5 endpoints), Airtel (2), MTN (2), Stripe (1), Polar (1), Jenga (2)
+**Integration Webhooks**: M-Pesa (5 endpoints), Airtel (2), MTN (2), Polar (1), Jenga (2)
 
 ### Current Metrics: **None** (billing has `otelconnect` interceptor only)
 
