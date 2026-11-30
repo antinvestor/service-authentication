@@ -938,3 +938,15 @@ configuration.
 | dc5cf8bfukkv1p615240 | operations_formstore SA /files audience | apps/tenancy/migrations/0001/20261128_02_formstore_files_upload.sql |
 | dc5cf8bfukkv1p61524g | operations_formstore SA grant service_file partition_tree | apps/tenancy/migrations/0001/20261128_02_formstore_files_upload.sql |
 | dc5cf8bfukkv1p615250 | operations_formstore SA permit content_upload | apps/tenancy/migrations/0001/20261128_02_formstore_files_upload.sql |
+
+## service_ats Stawi CV Hire workspaces (2026-11-29)
+| xid | purpose | file |
+|-----|---------|------|
+| dc6fbhjfukkp5dr673hg | Stawi CV Hire container partition (tenant d7gi6lkpf2t67dlsqre0, no parent) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6fbhjfukkp5dr673i0 | service_ats SA grant service_tenancy partition_tree @ Stawi CV Hire | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6fbhjfukkp5dr673ig | service_ats SA permit partition_manage | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6fbhjfukkp5dr673j0 | service_ats SA grant service_profile partition_only @ d7gi6lkpf2t67dlsqreg | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6fbhjfukkp5dr673jg | service_ats SA permit profile_view | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6fbhjfukkp5dr673k0 | service_ats SA grant service_notification partition_only @ d7gi6lkpf2t67dlsqreg | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6fbhjfukkp5dr673kg | service_ats SA permit notification_send | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6fbhjfukkp5dr673l0 | service_ats SA permit template_view | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
