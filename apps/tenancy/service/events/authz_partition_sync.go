@@ -25,7 +25,6 @@ import (
 	fevents "github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
-	"gorm.io/gorm"
 )
 
 const EventKeyAuthzPartitionSync = "authorization.partition.sync"
@@ -39,7 +38,6 @@ const EventKeyAuthzPartitionSync = "authorization.partition.sync"
 // manifest registry.
 type AuthzPartitionSyncEvent struct {
 	partitionRepo        repository.PartitionRepository
-	serviceAccountRepo   repository.ServiceAccountRepository
 	serviceNamespaceRepo repository.ServiceNamespaceRepository
 	policyRepo           repository.ServiceAccountAuthorizationPolicyRepository
 	eventsMan            fevents.Manager
@@ -48,7 +46,6 @@ type AuthzPartitionSyncEvent struct {
 
 func NewAuthzPartitionSyncEventHandler(
 	partitionRepo repository.PartitionRepository,
-	serviceAccountRepo repository.ServiceAccountRepository,
 	serviceNamespaceRepo repository.ServiceNamespaceRepository,
 	policyRepo repository.ServiceAccountAuthorizationPolicyRepository,
 	eventsMan fevents.Manager,
@@ -56,7 +53,6 @@ func NewAuthzPartitionSyncEventHandler(
 ) fevents.EventI {
 	return &AuthzPartitionSyncEvent{
 		partitionRepo:        partitionRepo,
-		serviceAccountRepo:   serviceAccountRepo,
 		serviceNamespaceRepo: serviceNamespaceRepo,
 		policyRepo:           policyRepo,
 		eventsMan:            eventsMan,
@@ -187,36 +183,23 @@ func (e *AuthzPartitionSyncEvent) requeueAncestorServiceAccountPolicies(
 	if err != nil {
 		return fmt.Errorf("load partition ancestors for policy reconciliation: %w", err)
 	}
+	ancestorIDs := make([]string, 0, len(ancestors))
 	for _, ancestor := range ancestors {
-		serviceAccounts, listErr := e.serviceAccountRepo.ListByPartition(ctx, ancestor.GetID())
-		if listErr != nil {
-			return fmt.Errorf("list service accounts for ancestor %s: %w", ancestor.GetID(), listErr)
-		}
-		for _, serviceAccount := range serviceAccounts {
-			policyState, policyErr := e.policyRepo.GetByServiceAccountID(ctx, serviceAccount.GetID())
-			if policyErr != nil {
-				if errors.Is(policyErr, gorm.ErrRecordNotFound) {
-					continue // no policy, nothing to re-queue
-				}
-				return fmt.Errorf("load policy for service account %s: %w", serviceAccount.GetID(), policyErr)
-			}
-			usesPartitionTree := false
-			for _, grant := range policyState.Grants {
-				if grant.Scope == "partition_tree" {
-					usesPartitionTree = true
-					break
-				}
-			}
-			if !usesPartitionTree {
-				continue
-			}
-			if emitErr := e.eventsMan.Emit(ctx, EventKeyAuthzServiceAccountSync, data.JSONMap{
-				"id":         serviceAccount.GetID(),
-				"generation": policyState.Policy.Generation,
-				"reason":     "partition_topology_changed",
-			}); emitErr != nil {
-				return fmt.Errorf("enqueue service account %s policy: %w", serviceAccount.GetID(), emitErr)
-			}
+		ancestorIDs = append(ancestorIDs, ancestor.GetID())
+	}
+	// Policies whose partition_tree grants are anchored on an ancestor, on the
+	// service account's home partition or on a grant target partition.
+	policies, err := e.policyRepo.ListByTreeAnchors(ctx, ancestorIDs)
+	if err != nil {
+		return err
+	}
+	for _, policy := range policies {
+		if emitErr := e.eventsMan.Emit(ctx, EventKeyAuthzServiceAccountSync, data.JSONMap{
+			"id":         policy.ServiceAccountID,
+			"generation": policy.Generation,
+			"reason":     "partition_topology_changed",
+		}); emitErr != nil {
+			return fmt.Errorf("enqueue service account %s policy: %w", policy.ServiceAccountID, emitErr)
 		}
 	}
 	return nil

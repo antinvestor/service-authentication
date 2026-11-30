@@ -143,32 +143,32 @@ func (suite *EventsTestSuite) TestTupleDeleteEvent_Validate_EmptyTuples() {
 }
 
 func (suite *EventsTestSuite) TestAuthzPartitionSyncEvent_Name() {
-	e := NewAuthzPartitionSyncEventHandler(nil, nil, nil, nil, nil, nil)
+	e := NewAuthzPartitionSyncEventHandler(nil, nil, nil, nil, nil)
 	assert.Equal(suite.T(), EventKeyAuthzPartitionSync, e.Name())
 }
 
 func (suite *EventsTestSuite) TestAuthzPartitionSyncEvent_PayloadType() {
-	_, ok := NewAuthzPartitionSyncEventHandler(nil, nil, nil, nil, nil, nil).PayloadType().(*map[string]any)
+	_, ok := NewAuthzPartitionSyncEventHandler(nil, nil, nil, nil, nil).PayloadType().(*map[string]any)
 	assert.True(suite.T(), ok)
 }
 
 func (suite *EventsTestSuite) TestAuthzPartitionSyncEvent_Validate_Valid() {
 	payload := map[string]any{"id": "partition123"}
-	assert.NoError(suite.T(), NewAuthzPartitionSyncEventHandler(nil, nil, nil, nil, nil, nil).
+	assert.NoError(suite.T(), NewAuthzPartitionSyncEventHandler(nil, nil, nil, nil, nil).
 		Validate(context.Background(), &payload))
 }
 
 func (suite *EventsTestSuite) TestAuthzPartitionSyncEvent_Validate_MissingID() {
 	t := suite.T()
 	payload := map[string]any{"other": "value"}
-	err := NewAuthzPartitionSyncEventHandler(nil, nil, nil, nil, nil, nil).
+	err := NewAuthzPartitionSyncEventHandler(nil, nil, nil, nil, nil).
 		Validate(context.Background(), &payload)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "partition id is required")
 }
 
 func (suite *EventsTestSuite) TestAuthzPartitionSyncEvent_Validate_WrongType() {
-	assert.Error(suite.T(), NewAuthzPartitionSyncEventHandler(nil, nil, nil, nil, nil, nil).
+	assert.Error(suite.T(), NewAuthzPartitionSyncEventHandler(nil, nil, nil, nil, nil).
 		Validate(context.Background(), "invalid"))
 }
 

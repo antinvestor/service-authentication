@@ -242,18 +242,7 @@ func (r *authContractRepository) UpdateServiceAccount(
 			return nil
 		}
 
-		var oldGrants []*models.ServiceAccountAuthorizationGrant
-		if err := tx.Where("policy_id = ?", policy.ID).Find(&oldGrants).Error; err != nil {
-			return err
-		}
-		for _, oldGrant := range oldGrants {
-			if err := tx.Unscoped().Where("grant_id = ?", oldGrant.ID).
-				Delete(&models.ServiceAccountAuthorizationPermission{}).Error; err != nil {
-				return err
-			}
-		}
-		if err := tx.Unscoped().Where("policy_id = ?", policy.ID).
-			Delete(&models.ServiceAccountAuthorizationGrant{}).Error; err != nil {
+		if err := deleteAPIManagedGrants(tx, policy.ID); err != nil {
 			return err
 		}
 
@@ -323,6 +312,31 @@ func createOAuthRecipients(tx *gorm.DB, client *models.Client, recipients []stri
 	return nil
 }
 
+// deleteAPIManagedGrants removes the policy's grants that the v2 API owns
+// (home-anchored partition_only/partition_tree) with their permissions.
+// Platform-managed grants (targeted or tenant-scoped, written by migrations)
+// are kept, since an API caller cannot express or restore them.
+func deleteAPIManagedGrants(tx *gorm.DB, policyID string) error {
+	var oldGrants []*models.ServiceAccountAuthorizationGrant
+	if err := tx.Where("policy_id = ?", policyID).Find(&oldGrants).Error; err != nil {
+		return fmt.Errorf("load authorization grants: %w", err)
+	}
+	for _, oldGrant := range oldGrants {
+		if oldGrant.PlatformManaged() {
+			continue
+		}
+		if err := tx.Unscoped().Where("grant_id = ?", oldGrant.ID).
+			Delete(&models.ServiceAccountAuthorizationPermission{}).Error; err != nil {
+			return fmt.Errorf("delete authorization permissions: %w", err)
+		}
+		if err := tx.Unscoped().Where("id = ?", oldGrant.ID).
+			Delete(&models.ServiceAccountAuthorizationGrant{}).Error; err != nil {
+			return fmt.Errorf("delete authorization grant: %w", err)
+		}
+	}
+	return nil
+}
+
 func createAuthorizationGrants(
 	tx *gorm.DB,
 	serviceAccount *models.ServiceAccount,
@@ -338,9 +352,10 @@ func createAuthorizationGrants(
 	})
 	for _, input := range grants {
 		grant := &models.ServiceAccountAuthorizationGrant{
-			PolicyID:  policy.ID,
-			Namespace: input.Namespace,
-			Scope:     input.Scope,
+			PolicyID:          policy.ID,
+			Namespace:         input.Namespace,
+			Scope:             input.Scope,
+			TargetPartitionID: input.TargetPartitionID,
 			BaseModel: data.BaseModel{
 				TenantID:    serviceAccount.TenantID,
 				PartitionID: serviceAccount.PartitionID,

@@ -868,6 +868,12 @@ func policyObject(state *repository.AuthorizationPolicyState) *tenancyv2.Service
 	}
 	grants := make([]*tenancyv2.ServiceAuthorizationGrant, 0, len(state.Grants))
 	for _, grant := range state.Grants {
+		// Platform-managed grants cannot be expressed in the v2 contract and
+		// survive an API policy replacement, so the API neither shows nor
+		// round-trips them.
+		if grant.PlatformManaged() {
+			continue
+		}
 		scope := tenancyv2.AuthorizationScope_AUTHORIZATION_SCOPE_UNSPECIFIED
 		switch grant.Scope {
 		case models.AuthorizationScopePartitionOnly:

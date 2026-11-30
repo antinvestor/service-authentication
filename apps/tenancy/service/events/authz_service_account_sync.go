@@ -413,12 +413,8 @@ func (e *AuthzServiceAccountSyncEvent) desiredTuples(
 		return nil, nil, fmt.Errorf("load service account partition %s: %w", sa.PartitionID, err)
 	}
 
-	tree, err := e.partitionTree(ctx, basePartition)
-	if err != nil {
-		return nil, nil, err
-	}
-	partitionsByID := make(map[string]*models.Partition, len(tree))
-	partitionsByID[basePartition.ID] = basePartition
+	targets := newGrantTargetResolver(e.partitionRepo, basePartition)
+	partitionsByID := map[string]*models.Partition{basePartition.ID: basePartition}
 
 	// Actor for all Keto grants is the service account's bot profile.
 	// client_id identifies the OAuth client / partition at token issuance only.
@@ -440,16 +436,12 @@ func (e *AuthzServiceAccountSyncEvent) desiredTuples(
 			continue
 		}
 
-		targets := []*models.Partition{basePartition}
-		switch grant.Scope {
-		case models.AuthorizationScopePartitionOnly:
-		case models.AuthorizationScopePartitionTree:
-			targets = tree
-		default:
-			return nil, nil, fmt.Errorf("unsupported authorization scope %q", grant.Scope)
+		grantPartitions, targetErr := targets.resolve(ctx, grant)
+		if targetErr != nil {
+			return nil, nil, targetErr
 		}
 
-		for _, partition := range targets {
+		for _, partition := range grantPartitions {
 			partitionsByID[partition.ID] = partition
 			tenancyPath := fmt.Sprintf("%s/%s", partition.TenantID, partition.ID)
 			desiredRelations = append(desiredRelations, authz.BuildServicePermissionTuples(
@@ -524,11 +516,66 @@ func unresolvedGrantsError(unresolved map[string]error) error {
 // namespace or permission is not registered yet.
 var errUnresolvedGrants = errors.New("invalid authorization policy grant")
 
-func (e *AuthzServiceAccountSyncEvent) partitionTree(
+// grantTargetResolver selects the partitions a grant applies to. A grant is
+// anchored on the service account's home partition unless it names a target
+// partition; its scope then selects the anchor alone (partition_only) or the
+// anchor and its descendants (partition_tree). Lookups are cached per
+// reconciliation.
+type grantTargetResolver struct {
+	partitionRepo repository.PartitionRepository
+	home          *models.Partition
+	anchors       map[string]*models.Partition
+	trees         map[string][]*models.Partition
+}
+
+func newGrantTargetResolver(partitionRepo repository.PartitionRepository, home *models.Partition) *grantTargetResolver {
+	return &grantTargetResolver{
+		partitionRepo: partitionRepo,
+		home:          home,
+		anchors:       map[string]*models.Partition{home.ID: home},
+		trees:         map[string][]*models.Partition{},
+	}
+}
+
+func (r *grantTargetResolver) resolve(
 	ctx context.Context,
-	root *models.Partition,
+	grant repository.AuthorizationGrant,
 ) ([]*models.Partition, error) {
-	return buildPartitionTree(ctx, root, e.partitionRepo.GetChildren)
+	anchor, err := r.anchor(ctx, grant.TargetPartitionID)
+	if err != nil {
+		return nil, err
+	}
+	switch grant.Scope {
+	case models.AuthorizationScopePartitionOnly:
+		return []*models.Partition{anchor}, nil
+	case models.AuthorizationScopePartitionTree:
+		if tree, ok := r.trees[anchor.ID]; ok {
+			return tree, nil
+		}
+		tree, treeErr := buildPartitionTree(ctx, anchor, r.partitionRepo.GetChildren)
+		if treeErr != nil {
+			return nil, treeErr
+		}
+		r.trees[anchor.ID] = tree
+		return tree, nil
+	default:
+		return nil, fmt.Errorf("unsupported authorization scope %q", grant.Scope)
+	}
+}
+
+func (r *grantTargetResolver) anchor(ctx context.Context, targetPartitionID string) (*models.Partition, error) {
+	if targetPartitionID == "" {
+		return r.home, nil
+	}
+	if anchor, ok := r.anchors[targetPartitionID]; ok {
+		return anchor, nil
+	}
+	anchor, err := r.partitionRepo.GetByID(ctx, targetPartitionID)
+	if err != nil {
+		return nil, fmt.Errorf("load grant target partition %s: %w", targetPartitionID, err)
+	}
+	r.anchors[targetPartitionID] = anchor
+	return anchor, nil
 }
 
 func buildPartitionTree(

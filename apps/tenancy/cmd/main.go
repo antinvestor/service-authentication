@@ -160,7 +160,6 @@ func main() {
 			),
 			events.NewAuthzPartitionSyncEventHandler(
 				partSrv.PartitionRepo,
-				partSrv.ServiceAccountRepo,
 				partSrv.ServiceNamespaceRepo,
 				partSrv.AuthorizationPolicyRepo,
 				svc.EventsManager(),
