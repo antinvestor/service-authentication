@@ -137,6 +137,11 @@ func (prtSrv *TenancyServer) CreatePartition(
 	); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	if err := prtSrv.partitionAuthz.authorizeBoundaryChange(
+		ctx, req.GetProperties().AsMap(), nil, req.GetTenantId(), req.GetParentId(),
+	); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	partition, err := prtSrv.PartitionBusiness.CreatePartition(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -181,6 +186,17 @@ func (prtSrv *TenancyServer) UpdatePartition(
 	req *tenancyv1.UpdatePartitionRequest) (*tenancyv1.UpdatePartitionResponse, error) {
 	if err := prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionPartitionManage, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
+	}
+	if req.GetProperties() != nil {
+		current, err := prtSrv.PartitionRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), req.GetId())
+		if err != nil {
+			return nil, prtSrv.toAPIError(err)
+		}
+		if err = prtSrv.partitionAuthz.authorizeBoundaryChange(
+			ctx, req.GetProperties().AsMap(), current.Properties, current.TenantID, current.GetID(),
+		); err != nil {
+			return nil, prtSrv.toAPIError(err)
+		}
 	}
 	partition, err := prtSrv.PartitionBusiness.UpdatePartition(ctx, req)
 	if err != nil {

@@ -8,5 +8,6 @@
 -- unaffected; platform authority still applies.
 UPDATE public.partitions
 SET properties = COALESCE(properties, '{}'::jsonb) || '{"authority_boundary": true}'::jsonb,
+    version = COALESCE(version, 0) + 1,
     modified_at = NOW()
 WHERE id IN ('dc6fbhjfukkp5dr673hg', 'dc6g9mbfukksmegu491g');

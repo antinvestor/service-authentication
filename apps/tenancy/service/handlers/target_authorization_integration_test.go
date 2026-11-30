@@ -26,12 +26,14 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/handlers"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/tests"
+	"github.com/antinvestor/service-authentication/pkg/partitionpolicy"
 	"github.com/antinvestor/service-authentication/pkg/tenantenv"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // TargetAuthorizationTestSuite checks the access, access-role, page,
@@ -520,4 +522,80 @@ func (s *TargetAuthorizationTestSuite) TestAncestorAuthority_ReachesDescendantsO
 			}
 		}
 	}
+}
+
+// Only platform authority may set or clear authority_boundary: otherwise a
+// partition manager could lock fellow managers out of a subtree, or unmark a
+// protected one.
+func (s *TargetAuthorizationTestSuite) TestAuthorityBoundary_OnlyPlatformMaySetOrClear() {
+	f := s.newTenant()
+	ownerA, ownerB := s.ownerOf(f), s.ownerOf(f)
+	childOwner := s.ownerOn(f.tenant.GetID(), f.child.GetID())
+	srv := s.SuiteDeps.Server
+	props := func(value any) *structpb.Struct {
+		st, err := structpb.NewStruct(map[string]any{partitionpolicy.PropertyAuthorityBoundary: value})
+		s.Require().NoError(err)
+		return st
+	}
+	update := func(ctx context.Context, value any) error {
+		_, err := srv.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{Id: f.child.GetID(), Properties: props(value)})
+		return err
+	}
+	denied := func(err error, msg string) {
+		s.Require().Error(err, msg)
+		s.Equal(connect.CodePermissionDenied, connect.CodeOf(err), msg)
+	}
+	boundary := func() bool {
+		partition, err := s.SuiteDeps.PartitionRepo.GetByID(s.skip(), f.child.GetID())
+		s.Require().NoError(err)
+		return partitionpolicy.AuthorityBoundary(partition.Properties)
+	}
+
+	// A root owner can neither create a boundary child nor mark one, so a
+	// fellow root owner is never locked out.
+	_, err := srv.CreatePartition(ownerA, &tenancyv1.CreatePartitionRequest{
+		TenantId: f.tenant.GetID(), ParentId: f.root.GetID(), Name: "walled", Properties: props(true)})
+	denied(err, "create with a boundary")
+	_, err = srv.CreatePartition(ownerA, &tenancyv1.CreatePartitionRequest{
+		TenantId: f.tenant.GetID(), ParentId: f.root.GetID(), Name: "open", Properties: props(false)})
+	s.Require().NoError(err, "stating no boundary changes nothing")
+	denied(update(ownerA, true), "mark by a root owner")
+	s.False(boundary())
+	_, err = srv.UpdatePartition(ownerB, &tenancyv1.UpdatePartitionRequest{Id: f.child.GetID(), Name: "still mine"})
+	s.Require().NoError(err, "the other root owner is not locked out")
+
+	// Platform authority marks it; the root owners lose the child.
+	admin := s.platformAdmin()
+	s.Require().NoError(update(admin, true))
+	s.True(boundary())
+	_, err = srv.GetPartition(ownerB, &tenancyv1.GetPartitionRequest{Id: f.child.GetID()})
+	denied(err, "authority above the boundary stops")
+
+	// The child's own owner manages it but cannot clear the boundary, even by
+	// sending a non-boolean; restating it is fine.
+	denied(update(childOwner, false), "clear by the child's owner")
+	denied(update(childOwner, "no"), "clear with a non-boolean")
+	s.Require().NoError(update(childOwner, true), "restating the boundary")
+	s.True(boundary())
+
+	// Platform authority clears it; the root owners are back.
+	s.Require().NoError(update(admin, false))
+	s.False(boundary())
+	_, err = srv.GetPartition(ownerB, &tenancyv1.GetPartitionRequest{Id: f.child.GetID()})
+	s.Require().NoError(err)
+}
+
+// A top-level partition whose parent sits in another tenant (as the seeded
+// tenant roots do) is still covered by its own tenant root, matching
+// GetTenantRoot, and not by the parent tenant's owners.
+func (s *TargetAuthorizationTestSuite) TestTenantRootAuthority_CoversCrossTenantParentedPartitions() {
+	f, other := s.newTenant(), s.newTenant()
+	crossParented := s.newPartition(f.tenant.GetID(), other.root.GetID())
+
+	_, err := s.SuiteDeps.Server.GetPartition(s.ownerOf(f), &tenancyv1.GetPartitionRequest{Id: crossParented.GetID()})
+	s.Require().NoError(err)
+
+	_, err = s.SuiteDeps.Server.GetPartition(s.ownerOf(other), &tenancyv1.GetPartitionRequest{Id: crossParented.GetID()})
+	s.Require().Error(err)
+	s.Equal(connect.CodePermissionDenied, connect.CodeOf(err))
 }

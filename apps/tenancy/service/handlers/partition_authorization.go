@@ -184,12 +184,19 @@ func (a *partitionAuthorizer) authorityPartitions(
 	chain := []*models.Partition{target}
 	seen := map[string]struct{}{target.GetID(): {}}
 	current := target
+	// topLevel: the walk ended at a partition GetTenantRoot would count as
+	// top-level (no parent, itself as parent, or a parent outside the tenant).
+	topLevel := false
 	for range maxAuthorityDepth {
-		if partitionpolicy.AuthorityBoundary(current.Properties) || current.ParentID == "" {
+		if partitionpolicy.AuthorityBoundary(current.Properties) {
+			break
+		}
+		if current.ParentID == "" || current.ParentID == current.GetID() {
+			topLevel = true
 			break
 		}
 		if _, loop := seen[current.ParentID]; loop {
-			break // a partition listed as its own ancestor
+			break // a longer ancestor cycle: no tenant-root fallback
 		}
 		seen[current.ParentID] = struct{}{}
 		parent, err := a.cachedPartition(ctx, current.ParentID, cache)
@@ -197,12 +204,13 @@ func (a *partitionAuthorizer) authorityPartitions(
 			return nil, err
 		}
 		if parent == nil || parent.TenantID != target.TenantID {
+			topLevel = true
 			break
 		}
 		chain = append(chain, parent)
 		current = parent
 	}
-	if current.ParentID != "" || partitionpolicy.AuthorityBoundary(current.Properties) {
+	if !topLevel {
 		return chain, nil
 	}
 	root, err := a.tenantRoot(ctx, target.TenantID)
@@ -399,4 +407,23 @@ func FunctionAccessProcedures(procedures map[string][]string) map[string][]strin
 		delete(filtered, procedure)
 	}
 	return filtered
+}
+
+// authorizeBoundaryChange refuses a request that would set or clear a
+// partition's authority boundary unless the caller has platform authority.
+// A boundary removes authority from everyone above it, so a partition
+// manager could otherwise lock fellow managers out of a subtree (by marking
+// it) or reach into a protected one (by unmarking it). Only the effective
+// value counts: restating the current value, or sending a non-boolean (which
+// reads as "no boundary") where there is none, changes nothing.
+func (a *partitionAuthorizer) authorizeBoundaryChange(
+	ctx context.Context, requested, current map[string]any, tenantID, partitionID string,
+) error {
+	if _, present := requested[partitionpolicy.PropertyAuthorityBoundary]; !present {
+		return nil
+	}
+	if partitionpolicy.AuthorityBoundary(requested) == partitionpolicy.AuthorityBoundary(current) {
+		return nil
+	}
+	return a.authorizePath(ctx, authz.PermissionPartitionManage, tenantID, partitionID)
 }
