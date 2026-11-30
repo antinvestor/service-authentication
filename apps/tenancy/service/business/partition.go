@@ -260,12 +260,18 @@ func (pb *partitionBusiness) CreatePartition(
 		return nil, err
 	}
 
-	// Emit authz partition sync to write inheritance tuples for partitions with parents.
+	// Emit authz partition sync: inheritance tuples, and a re-queue of the
+	// service-account policies whose tree grants cover the new partition. The
+	// partition is already committed, so an emit failure is not returned (a
+	// retrying caller would create a duplicate); the periodic repair
+	// (/_system/sync/clients) re-syncs every partition and re-applies every
+	// policy from the database, so the grants still arrive.
 	if emitErr := pb.eventsMan.Emit(ctx, events.EventKeyAuthzPartitionSync, data.JSONMap{
 		"id":     partition.GetID(),
 		"reason": "partition_created",
 	}); emitErr != nil {
-		util.Log(ctx).WithError(emitErr).Warn("failed to emit authz partition sync event")
+		util.Log(ctx).WithError(emitErr).WithField("partition_id", partition.GetID()).
+			Error("failed to emit authz partition sync event; grants wait for the periodic repair")
 	}
 
 	return partition.ToAPI(), nil
