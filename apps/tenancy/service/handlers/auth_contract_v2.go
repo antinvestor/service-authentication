@@ -17,6 +17,8 @@ package handlers
 import (
 	"context"
 
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
+
 	tenancyv2connect "buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v2/tenancyv2connect"
 	tenancyv2 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v2"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
@@ -52,6 +54,9 @@ func (s *AuthContractServer) CreateOAuthClient(
 	ctx context.Context,
 	request *tenancyv2.CreateOAuthClientRequest,
 ) (*tenancyv2.CreateOAuthClientResponse, error) {
+	if err := s.parent.authorizeOnPartition(ctx, authz.PermissionClientManage, request.GetPartitionId(), "partition_id"); err != nil {
+		return nil, s.parent.toAPIError(err)
+	}
 	response, err := s.business.CreateOAuthClient(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -63,6 +68,9 @@ func (s *AuthContractServer) GetOAuthClient(
 	ctx context.Context,
 	request *tenancyv2.GetOAuthClientRequest,
 ) (*tenancyv2.GetOAuthClientResponse, error) {
+	if err := s.parent.authorizeOnClient(ctx, authz.PermissionClientView, request.GetId(), request.GetClientId()); err != nil {
+		return nil, s.parent.toAPIError(err)
+	}
 	client, err := s.business.GetOAuthClient(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -74,6 +82,15 @@ func (s *AuthContractServer) ListOAuthClients(
 	ctx context.Context,
 	request *tenancyv2.ListOAuthClientsRequest,
 ) (*tenancyv2.ListOAuthClientsResponse, error) {
+	var authzErr error
+	if request.GetPartitionId() != "" {
+		authzErr = s.parent.authorizeOnPartition(ctx, authz.PermissionClientView, request.GetPartitionId(), "partition_id")
+	} else {
+		authzErr = s.parent.authorizeOnServiceAccount(ctx, authz.PermissionClientView, request.GetServiceAccountId(), "")
+	}
+	if authzErr != nil {
+		return nil, s.parent.toAPIError(authzErr)
+	}
 	clients, err := s.business.ListOAuthClients(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -85,6 +102,9 @@ func (s *AuthContractServer) UpdateOAuthClient(
 	ctx context.Context,
 	request *tenancyv2.UpdateOAuthClientRequest,
 ) (*tenancyv2.UpdateOAuthClientResponse, error) {
+	if err := s.parent.authorizeOnClient(ctx, authz.PermissionClientManage, request.GetId(), ""); err != nil {
+		return nil, s.parent.toAPIError(err)
+	}
 	client, err := s.business.UpdateOAuthClient(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -96,6 +116,9 @@ func (s *AuthContractServer) RemoveOAuthClient(
 	ctx context.Context,
 	request *tenancyv2.RemoveOAuthClientRequest,
 ) (*tenancyv2.RemoveOAuthClientResponse, error) {
+	if err := s.parent.authorizeOnClient(ctx, authz.PermissionClientManage, request.GetId(), ""); err != nil {
+		return nil, s.parent.toAPIError(err)
+	}
 	if err := s.business.RemoveOAuthClient(ctx, request.GetId()); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
@@ -106,6 +129,9 @@ func (s *AuthContractServer) CreateServiceAccount(
 	ctx context.Context,
 	request *tenancyv2.CreateServiceAccountRequest,
 ) (*tenancyv2.CreateServiceAccountResponse, error) {
+	if err := s.parent.authorizeOnPartition(ctx, authz.PermissionServiceAccountManage, request.GetPartitionId(), "partition_id"); err != nil {
+		return nil, s.parent.toAPIError(err)
+	}
 	response, err := s.business.CreateServiceAccount(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -117,6 +143,9 @@ func (s *AuthContractServer) GetServiceAccount(
 	ctx context.Context,
 	request *tenancyv2.GetServiceAccountRequest,
 ) (*tenancyv2.GetServiceAccountResponse, error) {
+	if err := s.parent.authorizeOnServiceAccount(ctx, authz.PermissionServiceAccountView, request.GetId(), request.GetClientId()); err != nil {
+		return nil, s.parent.toAPIError(err)
+	}
 	serviceAccount, err := s.business.GetServiceAccount(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -128,6 +157,9 @@ func (s *AuthContractServer) ListServiceAccounts(
 	ctx context.Context,
 	request *tenancyv2.ListServiceAccountsRequest,
 ) (*tenancyv2.ListServiceAccountsResponse, error) {
+	if err := s.parent.authorizeOnPartition(ctx, authz.PermissionServiceAccountView, request.GetPartitionId(), "partition_id"); err != nil {
+		return nil, s.parent.toAPIError(err)
+	}
 	serviceAccounts, err := s.business.ListServiceAccounts(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -139,6 +171,9 @@ func (s *AuthContractServer) UpdateServiceAccount(
 	ctx context.Context,
 	request *tenancyv2.UpdateServiceAccountRequest,
 ) (*tenancyv2.UpdateServiceAccountResponse, error) {
+	if err := s.parent.authorizeOnServiceAccount(ctx, authz.PermissionServiceAccountManage, request.GetId(), ""); err != nil {
+		return nil, s.parent.toAPIError(err)
+	}
 	serviceAccount, err := s.business.UpdateServiceAccount(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -150,6 +185,9 @@ func (s *AuthContractServer) RemoveServiceAccount(
 	ctx context.Context,
 	request *tenancyv2.RemoveServiceAccountRequest,
 ) (*tenancyv2.RemoveServiceAccountResponse, error) {
+	if err := s.parent.authorizeOnServiceAccount(ctx, authz.PermissionServiceAccountManage, request.GetId(), ""); err != nil {
+		return nil, s.parent.toAPIError(err)
+	}
 	if err := s.business.RemoveServiceAccount(ctx, request.GetId()); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
@@ -160,6 +198,9 @@ func (s *AuthContractServer) ReconcileServiceAccountAuthorization(
 	ctx context.Context,
 	request *tenancyv2.ReconcileServiceAccountAuthorizationRequest,
 ) (*tenancyv2.ReconcileServiceAccountAuthorizationResponse, error) {
+	if err := s.parent.authorizeOnServiceAccount(ctx, authz.PermissionServiceAccountManage, request.GetId(), ""); err != nil {
+		return nil, s.parent.toAPIError(err)
+	}
 	generation, err := s.business.ReconcileServiceAccountAuthorization(ctx, request.GetId())
 	if err != nil {
 		return nil, s.parent.toAPIError(err)

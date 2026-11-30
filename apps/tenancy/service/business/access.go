@@ -28,6 +28,7 @@ import (
 	fevents "github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
+	"gorm.io/gorm"
 )
 
 type AccessBusiness interface {
@@ -408,6 +409,12 @@ func (ab *accessBusiness) CreateAccessRole(
 	partitionRoles, err := ab.partitionRoleRepo.GetRolesByID(ctx, request.GetPartitionRoleId())
 	if err != nil {
 		return nil, err
+	}
+	if len(partitionRoles) == 0 {
+		return nil, fmt.Errorf("partition role %q: %w", request.GetPartitionRoleId(), gorm.ErrRecordNotFound)
+	}
+	if partitionRoles[0].PartitionID != access.PartitionID {
+		return nil, fmt.Errorf("partition role %q does not belong to the access's partition", request.GetPartitionRoleId())
 	}
 
 	accessRole := &models.AccessRole{

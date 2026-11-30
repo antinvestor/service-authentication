@@ -50,6 +50,26 @@ func (s *HandlerTestSuite) seedOwner(
 	return s.WithAuthClaims(ctx, tenantID, partitionID, profileID)
 }
 
+// seedPlatformAdmin makes profileID an owner of the platform root partition
+// and returns its (internal) claims: platform authority over every tenant.
+func (s *HandlerTestSuite) seedPlatformAdmin(ctx context.Context, svc *frame.Service, profileID string) context.Context {
+	s.SeedTenantRole(ctx, svc, authz.RootTenantID, authz.RootPartitionID, profileID, authz.RoleOwner)
+	s.SeedTenantAccess(ctx, svc, authz.RootTenantID, authz.RootPartitionID, profileID)
+	return s.WithAuthClaimsAndRoles(ctx, authz.RootTenantID, authz.RootPartitionID, profileID, []string{"internal"})
+}
+
+// seedTenantRootOwner gives tenantID a root partition owned by profileID and
+// returns that owner's internal claims (tenant rows are platform-owned, so
+// only internal callers read them past RLS).
+func (s *HandlerTestSuite) seedTenantRootOwner(
+	ctx context.Context, svc *frame.Service, deps *tests.DepsBuilder, tenantID, profileID string,
+) context.Context {
+	root := s.createTestPartition(security.SkipTenancyChecksOnClaims(ctx), deps, tenantID, "Root")
+	s.SeedTenantRole(ctx, svc, tenantID, root.GetID(), profileID, authz.RoleOwner)
+	s.SeedTenantAccess(ctx, svc, tenantID, root.GetID(), profileID)
+	return s.WithAuthClaimsAndRoles(ctx, tenantID, root.GetID(), profileID, []string{"internal"})
+}
+
 // createTestPartition creates a partition with self-referencing PartitionID = ID,
 // matching the production migration pattern. Must be called BEFORE seedOwner/claims
 // so GenID does not override the explicit BaseModel fields.
@@ -86,6 +106,8 @@ func (s *HandlerTestSuite) TestGetTenant_Success() {
 			err := deps.TenantRepo.Create(ctx, tenant)
 			s.Require().NoError(err)
 
+			ctx = s.seedTenantRootOwner(ctx, svc, deps, tenant.GetID(), profileID)
+
 			req := &tenancyv1.GetTenantRequest{Id: tenant.GetID()}
 			resp, err := deps.Server.GetTenant(ctx, req)
 
@@ -101,9 +123,9 @@ func (s *HandlerTestSuite) TestGetTenant_NotFound() {
 		s.WithTestDependancies(t, func(t *testing.T, depOpts *definition.DependencyOption) {
 			ctx, svc, deps := s.CreateService(t, depOpts)
 
-			profileID := util.IDString()
-			tenantID := util.IDString()
-			ctx = s.seedOwner(ctx, svc, tenantID, tenantID, profileID)
+			// A platform admin learns the tenant does not exist; anyone else is
+			// refused before the lookup.
+			ctx = s.seedPlatformAdmin(ctx, svc, util.IDString())
 
 			req := &tenancyv1.GetTenantRequest{Id: "nonexistent"}
 			resp, err := deps.Server.GetTenant(ctx, req)
@@ -138,9 +160,8 @@ func (s *HandlerTestSuite) TestCreateTenant_Success() {
 		s.WithTestDependancies(t, func(t *testing.T, depOpts *definition.DependencyOption) {
 			ctx, svc, deps := s.CreateService(t, depOpts)
 
-			profileID := util.IDString()
-			tenantID := util.IDString()
-			ctx = s.seedOwner(ctx, svc, tenantID, tenantID, profileID)
+			// Creating a tenant takes platform authority.
+			ctx = s.seedPlatformAdmin(ctx, svc, util.IDString())
 
 			req := &tenancyv1.CreateTenantRequest{
 				Name:        "New Tenant",
@@ -185,6 +206,8 @@ func (s *HandlerTestSuite) TestUpdateTenant_Success() {
 			tenant := &models.Tenant{Name: "Original", Description: "Desc", Environment: tenantenv.Production}
 			err := deps.TenantRepo.Create(ctx, tenant)
 			s.Require().NoError(err)
+
+			ctx = s.seedTenantRootOwner(ctx, svc, deps, tenant.GetID(), profileID)
 
 			req := &tenancyv1.UpdateTenantRequest{
 				Id:   tenant.GetID(),
@@ -412,6 +435,9 @@ func (s *HandlerTestSuite) TestGetPartitionParents_Success() {
 			s.Require().NoError(err)
 
 			ctx = s.seedOwner(ctx, svc, tenantID, parent.GetID(), profileID)
+			// The parent's roles reach the child through the inheritance tuples
+			// partition sync writes; the child here is created directly.
+			s.SeedTenantRole(ctx, svc, tenantID, child.GetID(), profileID, authz.RoleOwner)
 
 			req := &tenancyv1.GetPartitionParentsRequest{Id: child.GetID()}
 			resp, err := deps.Server.GetPartitionParents(ctx, req)

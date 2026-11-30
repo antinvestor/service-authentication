@@ -21,6 +21,7 @@ import (
 	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"connectrpc.com/connect/v2"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/security/authorizer"
@@ -60,6 +61,9 @@ func (prtSrv *TenancyServer) CreateAccess(
 	ctx context.Context,
 	req *tenancyv1.CreateAccessRequest,
 ) (*tenancyv1.CreateAccessResponse, error) {
+	if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionAccessManage, req.GetPartitionId(), "partition_id"); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	access, err := prtSrv.AccessBusiness.CreateAccess(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -71,6 +75,15 @@ func (prtSrv *TenancyServer) GetAccess(
 	ctx context.Context,
 	req *tenancyv1.GetAccessRequest,
 ) (*tenancyv1.GetAccessResponse, error) {
+	var authzErr error
+	if req.GetAccessId() != "" {
+		authzErr = prtSrv.authorizeOnAccess(ctx, authz.PermissionAccessView, req.GetAccessId())
+	} else {
+		authzErr = prtSrv.authorizeOnPartition(ctx, authz.PermissionAccessView, req.GetPartitionId(), "access_id or partition_id")
+	}
+	if authzErr != nil {
+		return nil, prtSrv.toAPIError(authzErr)
+	}
 	access, err := prtSrv.AccessBusiness.GetAccess(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -82,6 +95,9 @@ func (prtSrv *TenancyServer) RemoveAccess(
 	ctx context.Context,
 	req *tenancyv1.RemoveAccessRequest,
 ) (*tenancyv1.RemoveAccessResponse, error) {
+	if err := prtSrv.authorizeOnAccess(ctx, authz.PermissionAccessManage, req.GetId()); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	err := prtSrv.AccessBusiness.RemoveAccess(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -96,17 +112,45 @@ func (prtSrv *TenancyServer) ListAccess(
 	req *tenancyv1.ListAccessRequest,
 	stream tenancyv1connect.TenancyServiceListAccessServerStream,
 ) error {
-	accesses, err := prtSrv.AccessBusiness.ListAccess(ctx, req)
+	response, err := prtSrv.listAccess(ctx, req)
 	if err != nil {
 		return prtSrv.toAPIError(err)
 	}
-	return stream.Send(&tenancyv1.ListAccessResponse{Data: accesses})
+	return stream.Send(&tenancyv1.ListAccessResponse{Data: response})
+}
+
+// listAccess authorises and loads what ListAccess streams.
+func (prtSrv *TenancyServer) listAccess(
+	ctx context.Context,
+	req *tenancyv1.ListAccessRequest,
+) ([]*tenancyv1.AccessObject, error) {
+	if req.GetPartitionId() != "" {
+		if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionAccessView, req.GetPartitionId(), "partition_id"); err != nil {
+			return nil, err
+		}
+	}
+	accesses, err := prtSrv.AccessBusiness.ListAccess(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	// Listing by profile spans partitions: a caller sees its own accesses, and
+	// another profile's only in partitions it may view access in.
+	if req.GetPartitionId() == "" && req.GetProfileId() != callerProfileID(ctx) {
+		accesses, err = prtSrv.visibleAccesses(ctx, accesses)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return accesses, nil
 }
 
 func (prtSrv *TenancyServer) CreateAccessRole(
 	ctx context.Context,
 	req *tenancyv1.CreateAccessRoleRequest,
 ) (*tenancyv1.CreateAccessRoleResponse, error) {
+	if err := prtSrv.authorizeAccessRoleGrant(ctx, req.GetAccessId(), req.GetPartitionRoleId()); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	accessRole, err := prtSrv.AccessBusiness.CreateAccessRole(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -119,17 +163,35 @@ func (prtSrv *TenancyServer) ListAccessRole(
 	req *tenancyv1.ListAccessRoleRequest,
 	stream tenancyv1connect.TenancyServiceListAccessRoleServerStream,
 ) error {
-	accessRoleList, err := prtSrv.AccessBusiness.ListAccessRoles(ctx, req)
+	response, err := prtSrv.listAccessRole(ctx, req)
 	if err != nil {
 		return prtSrv.toAPIError(err)
 	}
-	return stream.Send(accessRoleList)
+	return stream.Send(response)
+}
+
+// listAccessRole authorises and loads what ListAccessRole streams.
+func (prtSrv *TenancyServer) listAccessRole(
+	ctx context.Context,
+	req *tenancyv1.ListAccessRoleRequest,
+) (*tenancyv1.ListAccessRoleResponse, error) {
+	if err := prtSrv.authorizeOnAccess(ctx, authz.PermissionAccessView, req.GetAccessId()); err != nil {
+		return nil, err
+	}
+	accessRoleList, err := prtSrv.AccessBusiness.ListAccessRoles(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return accessRoleList, nil
 }
 
 func (prtSrv *TenancyServer) RemoveAccessRole(
 	ctx context.Context,
 	req *tenancyv1.RemoveAccessRoleRequest,
 ) (*tenancyv1.RemoveAccessRoleResponse, error) {
+	if err := prtSrv.authorizeOnAccessRole(ctx, authz.PermissionPermissionGrant, req.GetId()); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	err := prtSrv.AccessBusiness.RemoveAccessRole(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -137,4 +199,25 @@ func (prtSrv *TenancyServer) RemoveAccessRole(
 	return &tenancyv1.RemoveAccessRoleResponse{
 		Succeeded: true,
 	}, nil
+}
+
+func (prtSrv *TenancyServer) visibleAccesses(
+	ctx context.Context,
+	accesses []*tenancyv1.AccessObject,
+) ([]*tenancyv1.AccessObject, error) {
+	filter, err := prtSrv.partitionAuthz.filter(ctx, authz.PermissionAccessView)
+	if err != nil {
+		return nil, err
+	}
+	visible := make([]*tenancyv1.AccessObject, 0, len(accesses))
+	for _, access := range accesses {
+		allowed, allowErr := filter.allows(ctx, access.GetPartition().GetId())
+		if allowErr != nil {
+			return nil, allowErr
+		}
+		if allowed {
+			visible = append(visible, access)
+		}
+	}
+	return visible, nil
 }
