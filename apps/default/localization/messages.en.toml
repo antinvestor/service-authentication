@@ -234,3 +234,9 @@ one = "Could not create profile by contact provided"
 
 [CouldNotCreateLoginDetails]
 one = "Could not create login details"
+
+[error_turnstile_failed]
+one = "We could not confirm that you are human. Please complete the security check and try again."
+
+[error_turnstile_unavailable]
+one = "The security check is temporarily unavailable. Please try again in a moment."

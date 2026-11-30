@@ -23,6 +23,7 @@ import (
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	"github.com/antinvestor/service-authentication/apps/default/service/models"
+	"github.com/antinvestor/service-authentication/apps/default/service/turnstile"
 	"github.com/antinvestor/service-authentication/apps/default/utils"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/data"
@@ -54,7 +55,7 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 	contactDetail := req.FormValue("contactDetail")
 	if contactDetail == "" {
 		log.Warn("empty contact detail submitted")
-		http.Redirect(rw, req, "/s/login?login_challenge="+url.QueryEscape(loginEvt.LoginChallengeID)+"&error=contact_required", http.StatusSeeOther)
+		http.Redirect(rw, req, "/s/login?login_challenge="+url.QueryEscape(loginEvt.LoginChallengeID)+"&error="+loginErrorContactRequired, http.StatusSeeOther)
 		return nil
 	}
 
@@ -67,7 +68,7 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 	internalRedirectLinkToSignIn := "/s/login?login_challenge=" + url.QueryEscape(loginEvt.LoginChallengeID)
 
 	// Step 2.5: Check rate limits for IP
-	ipAddr := util.GetIP(req)
+	ipAddr := turnstile.ClientIP(req)
 	rateLimitResult := h.CheckLoginRateLimit(parent, ipAddr)
 	if !rateLimitResult.Allowed {
 		log.WithFields(map[string]any{
@@ -75,8 +76,15 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 			"retry_after_sec": rateLimitResult.RetryAfterSec,
 		}).Warn("login rate limit exceeded")
 
-		errorMsg := url.QueryEscape("Too many login attempts. Please try again later.")
-		http.Redirect(rw, req, internalRedirectLinkToSignIn+"&error="+errorMsg, http.StatusSeeOther)
+		http.Redirect(rw, req, internalRedirectLinkToSignIn+"&error="+loginErrorRateLimited, http.StatusSeeOther)
+		return nil
+	}
+
+	// Step 2.6: Cloudflare Turnstile (no-op unless configured). Runs before
+	// any profile lookup or code is sent. The bypass, if presented, must be
+	// bound to this login event.
+	if code := h.checkTurnstile(parent, req, turnstile.ActionLogin, loginEventID); code != "" {
+		http.Redirect(rw, req, internalRedirectLinkToSignIn+"&error="+code, http.StatusSeeOther)
 		return nil
 	}
 

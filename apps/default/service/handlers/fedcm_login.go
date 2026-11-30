@@ -41,6 +41,7 @@ import (
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	"github.com/antinvestor/service-authentication/apps/default/service/models"
+	"github.com/antinvestor/service-authentication/apps/default/service/turnstile"
 	"github.com/antinvestor/service-authentication/apps/default/utils"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/util"
@@ -54,6 +55,7 @@ const fedcmColdStartProperty = "fedcm_coldstart"
 func (h *AuthServer) FedCMLoginShow(rw http.ResponseWriter, req *http.Request) error {
 	payload := h.initTemplatePayloadWithI18n(req.Context(), req)
 	payload["error"] = ""
+	h.addTurnstilePayload(payload, turnstile.ActionFedCMLogin)
 	return fedcmLoginTmpl.Execute(rw, payload)
 }
 
@@ -75,6 +77,7 @@ func (h *AuthServer) FedCMLoginSubmit(rw http.ResponseWriter, req *http.Request)
 	renderError := func(msg string) error {
 		payload := h.initTemplatePayloadWithI18n(ctx, req)
 		payload["error"] = msg
+		h.addTurnstilePayload(payload, turnstile.ActionFedCMLogin)
 		return fedcmLoginTmpl.Execute(rw, payload)
 	}
 
@@ -88,9 +91,15 @@ func (h *AuthServer) FedCMLoginSubmit(rw http.ResponseWriter, req *http.Request)
 	}
 
 	// Rate-limit by IP (reuse existing limiter).
-	ipAddr := util.GetIP(req)
+	ipAddr := turnstile.ClientIP(req)
 	if result := h.CheckLoginRateLimit(ctx, ipAddr); !result.Allowed {
 		return renderError("Too many login attempts. Please try again later.")
+	}
+
+	// Cloudflare Turnstile (no-op unless configured). No bypass: the
+	// cold-start form has no login event yet and no automation uses it.
+	if code := h.checkTurnstile(ctx, req, turnstile.ActionFedCMLogin, ""); code != "" {
+		return renderError(h.loginErrorMessage(ctx, req, code))
 	}
 
 	contactID, profileID, profileName, err := h.fedcmResolveContact(ctx, contact)

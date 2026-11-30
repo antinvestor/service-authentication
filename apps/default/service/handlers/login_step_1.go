@@ -25,6 +25,7 @@ import (
 
 	"github.com/antinvestor/service-authentication/apps/default/service/hydra"
 	"github.com/antinvestor/service-authentication/apps/default/service/models"
+	"github.com/antinvestor/service-authentication/apps/default/service/turnstile"
 	"github.com/antinvestor/service-authentication/apps/default/utils"
 	client "github.com/ory/hydra-client-go/v25"
 	"github.com/pitabwire/frame/v3/data"
@@ -353,9 +354,10 @@ func (h *AuthServer) LoginEndpointShow(rw http.ResponseWriter, req *http.Request
 	payload["GoogleClientID"] = h.config.AuthProviderGoogleClientID
 	payload["PostHogAPIKey"] = h.config.PostHogAPIKey
 	payload["PostHogHost"] = h.config.PostHogHost
-	payload["error"] = ""
+	payload["error"] = h.loginErrorMessage(ctx, req, req.URL.Query().Get("error"))
 
 	maps.Copy(payload, h.loginOptions)
+	h.addTurnstilePayload(payload, turnstile.ActionLogin)
 
 	log.WithFields(map[string]any{
 		"login_event_id": loginEvent.GetID(),
