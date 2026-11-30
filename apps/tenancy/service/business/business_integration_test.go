@@ -687,6 +687,45 @@ func (s *BusinessTestSuite) TestAuthorizationSchemaFailureRemainsPendingAndFails
 	s.Equal(int32(2), failed.Policy.RetryCount)
 }
 
+// A grant anchored on a partition that no longer exists is skipped (and
+// logged); the account's other grants still apply and the policy is applied.
+func (s *BusinessTestSuite) TestPolicyReconciliation_SkipsGrantWithMissingAnchor() {
+	deps := s.SuiteDeps
+	partition := s.setupTenantAndPartition()
+	ctx := s.WithAuthClaims(s.SuiteCtx, partition.TenantID, partition.GetID(), util.IDString())
+	serviceAccount := &models.ServiceAccount{
+		Name: "anchor-test", ProfileID: util.IDString(), ClientID: util.IDString(), Type: "internal",
+		BaseModel: data.BaseModel{TenantID: partition.TenantID, PartitionID: partition.GetID()},
+	}
+	s.Require().NoError(deps.ServiceAccountRepo.Create(ctx, serviceAccount))
+	policy, err := deps.AuthorizationPolicyRepo.Replace(ctx, serviceAccount, []repository.AuthorizationGrant{
+		{Namespace: "service_profile", Scope: models.AuthorizationScopePartitionOnly, Permissions: []string{"profile_view"}},
+		{Namespace: "service_profile", Scope: models.AuthorizationScopePartitionTree, Permissions: []string{"profile_update"},
+			TargetPartitionID: util.IDString()},
+	})
+	s.Require().NoError(err)
+
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(ctx)
+	reconciler := events.NewAuthzServiceAccountSyncEventHandler(
+		deps.ServiceAccountRepo, deps.PartitionRepo, deps.AuthorizationPolicyRepo,
+		deps.ServiceNamespaceRepo, deps.AuthContractRepo, nil, auth,
+	)
+	payload := map[string]any{"id": serviceAccount.GetID(), "generation": float64(policy.Generation)}
+	s.Require().NoError(reconciler.Execute(ctx, &payload))
+
+	state, err := deps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, serviceAccount.GetID())
+	s.Require().NoError(err)
+	s.Equal(models.AuthorizationPolicyApplied, state.Policy.Status, state.Policy.LastError)
+	s.Equal(policy.Generation, state.Policy.AppliedGeneration)
+	result, err := auth.Check(ctx, security.CheckRequest{
+		Object:     security.ObjectRef{Namespace: "service_profile", ID: partition.TenantID + "/" + partition.GetID()},
+		Permission: "profile_view",
+		Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: serviceAccount.ProfileID},
+	})
+	s.Require().NoError(err)
+	s.True(result.Allowed, "the grant with a live anchor is applied")
+}
+
 // Tenant Business Tests
 // ========================
 
