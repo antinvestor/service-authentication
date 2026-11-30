@@ -950,3 +950,21 @@ configuration.
 | dc6fbhjfukkp5dr673k0 | service_ats SA grant service_notification partition_only @ d7gi6lkpf2t67dlsqreg | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
 | dc6fbhjfukkp5dr673kg | service_ats SA permit notification_send | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
 | dc6fbhjfukkp5dr673l0 | service_ats SA permit template_view | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu491g | Stawi CV Hire container partition, dev (tenant d7gi6lkpf2t67dlsqrh0, no parent) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu4920 | service_ats SA grant service_tenancy partition_tree @ dev Stawi CV Hire | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu492g | service_ats SA grant service_calendar partition_tree @ dev Stawi CV Hire | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu4930 | service_ats SA grant service_notification partition_tree @ dev Stawi CV Hire | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu493g | service_ats SA grant service_notification partition_only @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu4940 | service_ats SA grant service_profile partition_only @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu494g | service_ats SA permit partition_manage (dev) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu4950 | service_ats SA permit calendar_resource_view (dev) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu495g | service_ats SA permit calendar_resource_manage (dev) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu4960 | service_ats SA permit calendar_availability_manage (dev) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu496g | service_ats SA permit calendar_slot_view (dev) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu4970 | service_ats SA permit calendar_booking_view (dev) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu497g | service_ats SA permit calendar_booking_manage (dev) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu4980 | service_ats SA permit notification_send (dev container tree) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu498g | service_ats SA permit template_view (dev container tree) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu4990 | service_ats SA permit notification_send (dev user partition) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu499g | service_ats SA permit template_view (dev user partition) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |
+| dc6g9mbfukksmegu49a0 | service_ats SA permit profile_view (dev) | apps/tenancy/migrations/0001/20261129_04_service_ats_workspace_partitions.sql |

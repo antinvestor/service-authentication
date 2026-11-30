@@ -326,7 +326,7 @@ func (s *BusinessTestSuite) TestMigrations_ServiceATSMaySendNotifications() {
 	s.Equal(int64(2), audiences, "the ATS needs the notification and matching audiences")
 
 	rows, err := conn.Query(s.SuiteCtx, `
-		SELECT p.permission FROM service_account_authorization_permissions p
+		SELECT DISTINCT p.permission FROM service_account_authorization_permissions p
 		JOIN service_account_authorization_grants g ON g.id = p.grant_id
 		JOIN service_account_authorization_policies pol ON pol.id = g.policy_id
 		JOIN service_accounts sa ON sa.id = pol.service_account_id
@@ -368,11 +368,11 @@ func (s *BusinessTestSuite) TestServiceATSNotificationMigration_ReplayIsIdempote
 	s.Require().NoError(tx.QueryRow(ctx, `SELECT count(*) FROM service_account_authorization_permissions p
 		JOIN service_account_authorization_grants g ON g.id = p.grant_id
 		WHERE g.policy_id = $1 AND g.namespace = 'service_notification'`, policyID).Scan(&permissions))
-	// 20261129_04 later anchors the tree grant on the Stawi CV Hire container
-	// and adds a partition_only grant on the Stawi CV partition; the replay
-	// adds neither a third grant nor duplicate permissions.
-	s.Equal(int64(2), grants)
-	s.Equal(int64(4), permissions)
+	// 20261129_04 later anchors the tree grant on the Stawi CV Hire container,
+	// adds a partition_only grant on the Stawi CV partition and mirrors both
+	// for the development tenant; the replay adds no grant or permission.
+	s.Equal(int64(4), grants)
+	s.Equal(int64(8), permissions)
 
 	var newGeneration int64
 	var status string
@@ -403,15 +403,26 @@ func (s *BusinessTestSuite) TestMigrations_ServiceATSGrantsAreAnchoredInStawiCV(
 		WHERE sa.client_id = 'service-ats' AND g.deleted_at IS NULL AND g.namespace <> 'service_ats'
 		GROUP BY g.namespace, g.scope, g.target_partition_id
 		ORDER BY g.namespace, g.scope, g.target_partition_id`
-	const hire = "dc6fbhjfukkp5dr673hg"
-	const stawiCV = "d7gi6lkpf2t67dlsqreg"
+	const (
+		hire       = "dc6fbhjfukkp5dr673hg"
+		stawiCV    = "d7gi6lkpf2t67dlsqreg"
+		devHire    = "dc6g9mbfukksmegu491g"
+		devStawiCV = "d7gi6lkpf2t67dlsqrhg"
+		calendar   = "calendar_availability_manage,calendar_booking_manage," +
+			"calendar_booking_view,calendar_resource_manage,calendar_resource_view,calendar_slot_view"
+	)
+	// Sorted by namespace, scope, target (…reg before …rhg before dc6f… before dc6g…).
 	want := []grantRow{
-		{"service_calendar", "partition_tree", hire, "calendar_availability_manage,calendar_booking_manage," +
-			"calendar_booking_view,calendar_resource_manage,calendar_resource_view,calendar_slot_view"},
+		{"service_calendar", "partition_tree", hire, calendar},
+		{"service_calendar", "partition_tree", devHire, calendar},
 		{"service_notification", "partition_only", stawiCV, "notification_send,template_view"},
+		{"service_notification", "partition_only", devStawiCV, "notification_send,template_view"},
 		{"service_notification", "partition_tree", hire, "notification_send,template_view"},
+		{"service_notification", "partition_tree", devHire, "notification_send,template_view"},
 		{"service_profile", "partition_only", stawiCV, "profile_view"},
+		{"service_profile", "partition_only", devStawiCV, "profile_view"},
 		{"service_tenancy", "partition_tree", hire, "partition_manage"},
+		{"service_tenancy", "partition_tree", devHire, "partition_manage"},
 	}
 	rows, err := conn.Query(s.SuiteCtx, grantsQuery)
 	s.Require().NoError(err)
@@ -419,14 +430,24 @@ func (s *BusinessTestSuite) TestMigrations_ServiceATSGrantsAreAnchoredInStawiCV(
 	s.Require().NoError(err)
 	s.Equal(want, got)
 
-	var tenantID, parentID string
-	var allowAutoAccess bool
-	s.Require().NoError(conn.QueryRow(s.SuiteCtx,
-		`SELECT tenant_id, parent_id, allow_auto_access FROM partitions WHERE id = $1`, hire,
-	).Scan(&tenantID, &parentID, &allowAutoAccess))
-	s.Equal("d7gi6lkpf2t67dlsqre0", tenantID)
-	s.Empty(parentID, "the container inherits no membership")
-	s.False(allowAutoAccess)
+	for container, wantTenant := range map[string]string{
+		hire:    "d7gi6lkpf2t67dlsqre0",
+		devHire: "d7gi6lkpf2t67dlsqrh0",
+	} {
+		var tenantID, parentID string
+		var allowAutoAccess bool
+		s.Require().NoError(conn.QueryRow(s.SuiteCtx,
+			`SELECT tenant_id, parent_id, allow_auto_access FROM partitions WHERE id = $1`, container,
+		).Scan(&tenantID, &parentID, &allowAutoAccess))
+		s.Equal(wantTenant, tenantID, container)
+		s.Empty(parentID, "the container inherits no membership")
+		s.False(allowAutoAccess, container)
+
+		var members int64
+		s.Require().NoError(conn.QueryRow(s.SuiteCtx,
+			`SELECT count(*) FROM accesses WHERE partition_id = $1`, container).Scan(&members))
+		s.Zero(members, "the container has no members")
+	}
 
 	sqlFile, err := os.ReadFile("../../migrations/0001/20261129_04_service_ats_workspace_partitions.sql")
 	s.Require().NoError(err)

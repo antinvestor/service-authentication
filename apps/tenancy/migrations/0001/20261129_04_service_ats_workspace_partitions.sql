@@ -21,6 +21,10 @@
 --   service_profile      partition_only @ d7gi6lkpf2t67dlsqreg  profile_view
 --                        (invite acceptance reads the accepting Stawi CV
 --                        user's profile)
+--
+-- The Stawi Opportunities Development tenant (d7gi6lkpf2t67dlsqrh0) gets the
+-- same shape: container dc6g9mbfukksmegu491g, and the partition_only grants
+-- on its user partition d7gi6lkpf2t67dlsqrhg.
 
 -- Grants are now unique per (policy, namespace, scope, target). AutoMigrate
 -- created idx_authorization_grant_target; the old index without the target
@@ -32,6 +36,10 @@ INSERT INTO public.partitions (
   name, description, parent_id, allow_auto_access, properties
 ) VALUES (
   'dc6fbhjfukkp5dr673hg', NOW(), NOW(), 1, 'd7gi6lkpf2t67dlsqre0', 'dc6fbhjfukkp5dr673hg',
+  'Stawi CV Hire', 'Container of Stawi CV Hire employer workspaces (managed by the opportunities ATS)',
+  '', false, '{"kind": "hire_workspaces", "allow_auto_access": false}'
+), (
+  'dc6g9mbfukksmegu491g', NOW(), NOW(), 1, 'd7gi6lkpf2t67dlsqrh0', 'dc6g9mbfukksmegu491g',
   'Stawi CV Hire', 'Container of Stawi CV Hire employer workspaces (managed by the opportunities ATS)',
   '', false, '{"kind": "hire_workspaces", "allow_auto_access": false}'
 ) ON CONFLICT (id) DO NOTHING;
@@ -58,7 +66,12 @@ JOIN public.service_accounts sa ON sa.id = pol.service_account_id
 CROSS JOIN (VALUES
   ('dc6fbhjfukkp5dr673i0', 'service_tenancy', 'partition_tree', 'dc6fbhjfukkp5dr673hg'),
   ('dc6fbhjfukkp5dr673j0', 'service_profile', 'partition_only', 'd7gi6lkpf2t67dlsqreg'),
-  ('dc6fbhjfukkp5dr673k0', 'service_notification', 'partition_only', 'd7gi6lkpf2t67dlsqreg')
+  ('dc6fbhjfukkp5dr673k0', 'service_notification', 'partition_only', 'd7gi6lkpf2t67dlsqreg'),
+  ('dc6g9mbfukksmegu4920', 'service_tenancy', 'partition_tree', 'dc6g9mbfukksmegu491g'),
+  ('dc6g9mbfukksmegu492g', 'service_calendar', 'partition_tree', 'dc6g9mbfukksmegu491g'),
+  ('dc6g9mbfukksmegu4930', 'service_notification', 'partition_tree', 'dc6g9mbfukksmegu491g'),
+  ('dc6g9mbfukksmegu493g', 'service_notification', 'partition_only', 'd7gi6lkpf2t67dlsqrhg'),
+  ('dc6g9mbfukksmegu4940', 'service_profile', 'partition_only', 'd7gi6lkpf2t67dlsqrhg')
 ) AS v(id, namespace, scope, target)
 WHERE sa.client_id = 'service-ats'
   AND NOT EXISTS (
@@ -78,7 +91,19 @@ JOIN (VALUES
   ('dc6fbhjfukkp5dr673ig', 'service_tenancy', 'partition_tree', 'dc6fbhjfukkp5dr673hg', 'partition_manage'),
   ('dc6fbhjfukkp5dr673jg', 'service_profile', 'partition_only', 'd7gi6lkpf2t67dlsqreg', 'profile_view'),
   ('dc6fbhjfukkp5dr673kg', 'service_notification', 'partition_only', 'd7gi6lkpf2t67dlsqreg', 'notification_send'),
-  ('dc6fbhjfukkp5dr673l0', 'service_notification', 'partition_only', 'd7gi6lkpf2t67dlsqreg', 'template_view')
+  ('dc6fbhjfukkp5dr673l0', 'service_notification', 'partition_only', 'd7gi6lkpf2t67dlsqreg', 'template_view'),
+  ('dc6g9mbfukksmegu494g', 'service_tenancy', 'partition_tree', 'dc6g9mbfukksmegu491g', 'partition_manage'),
+  ('dc6g9mbfukksmegu4950', 'service_calendar', 'partition_tree', 'dc6g9mbfukksmegu491g', 'calendar_resource_view'),
+  ('dc6g9mbfukksmegu495g', 'service_calendar', 'partition_tree', 'dc6g9mbfukksmegu491g', 'calendar_resource_manage'),
+  ('dc6g9mbfukksmegu4960', 'service_calendar', 'partition_tree', 'dc6g9mbfukksmegu491g', 'calendar_availability_manage'),
+  ('dc6g9mbfukksmegu496g', 'service_calendar', 'partition_tree', 'dc6g9mbfukksmegu491g', 'calendar_slot_view'),
+  ('dc6g9mbfukksmegu4970', 'service_calendar', 'partition_tree', 'dc6g9mbfukksmegu491g', 'calendar_booking_view'),
+  ('dc6g9mbfukksmegu497g', 'service_calendar', 'partition_tree', 'dc6g9mbfukksmegu491g', 'calendar_booking_manage'),
+  ('dc6g9mbfukksmegu4980', 'service_notification', 'partition_tree', 'dc6g9mbfukksmegu491g', 'notification_send'),
+  ('dc6g9mbfukksmegu498g', 'service_notification', 'partition_tree', 'dc6g9mbfukksmegu491g', 'template_view'),
+  ('dc6g9mbfukksmegu4990', 'service_notification', 'partition_only', 'd7gi6lkpf2t67dlsqrhg', 'notification_send'),
+  ('dc6g9mbfukksmegu499g', 'service_notification', 'partition_only', 'd7gi6lkpf2t67dlsqrhg', 'template_view'),
+  ('dc6g9mbfukksmegu49a0', 'service_profile', 'partition_only', 'd7gi6lkpf2t67dlsqrhg', 'profile_view')
 ) AS v(id, namespace, scope, target, permission)
   ON g.namespace = v.namespace AND g.scope = v.scope AND g.target_partition_id = v.target
 WHERE sa.client_id = 'service-ats'
