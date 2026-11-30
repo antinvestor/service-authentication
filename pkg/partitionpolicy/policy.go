@@ -22,7 +22,21 @@ const (
 	PropertyAccessRequestURI      = "access_request_uri"
 	PropertyAccessInstructionsURI = "access_instructions_uri"
 	PropertySupportContacts       = "support_contacts"
+
+	// PropertyAuthorityBoundary marks a partition that authority held above it
+	// does not reach: neither a role on an ancestor nor on the tenant root
+	// grants anything on it or its descendants (platform authority still
+	// does). The Stawi CV Hire containers carry it, so Stawi CV tenant admins
+	// cannot manage the containers or the employer workspaces below them.
+	PropertyAuthorityBoundary = "authority_boundary"
 )
+
+// AuthorityBoundary reports whether the partition properties mark an
+// authority boundary.
+func AuthorityBoundary(properties map[string]any) bool {
+	boundary, ok := boolProperty(properties, PropertyAuthorityBoundary)
+	return ok && boundary
+}
 
 func AllowAutoAccess(properties map[string]any, defaultValue bool) bool {
 	if len(properties) == 0 {

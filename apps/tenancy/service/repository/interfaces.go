@@ -35,7 +35,7 @@ type PartitionRepository interface {
 	// ListAll returns every partition (used by authz bootstrap).
 	ListAll(ctx context.Context) ([]*models.Partition, error)
 	// GetTenantRoot returns the tenant's root partition: its oldest top-level
-	// partition (no parent, or a parent in another tenant).
+	// partition (no parent, itself as parent, or a parent in another tenant).
 	GetTenantRoot(ctx context.Context, tenantID string) (*models.Partition, error)
 }
 type PartitionRoleRepository interface {

@@ -545,6 +545,17 @@ func (r *grantTargetResolver) resolve(
 	if err != nil {
 		return nil, err
 	}
+	if anchor == nil {
+		// The anchor partition is gone (removed, or never seeded here): the
+		// grant covers nothing. Skip it rather than fail the account's other
+		// grants; its previously applied tuples are withdrawn.
+		util.Log(ctx).WithFields(map[string]any{
+			"namespace":           grant.Namespace,
+			"scope":               grant.Scope,
+			"target_partition_id": grant.TargetPartitionID,
+		}).Error("authorization grant anchor partition not found; grant skipped")
+		return nil, nil
+	}
 	switch grant.Scope {
 	case models.AuthorizationScopePartitionOnly:
 		return []*models.Partition{anchor}, nil
@@ -586,6 +597,10 @@ func (r *grantTargetResolver) anchor(ctx context.Context, targetPartitionID stri
 	}
 	anchor, err := r.partitionRepo.GetByID(ctx, targetPartitionID)
 	if err != nil {
+		if data.ErrorIsNoRows(err) {
+			r.anchors[targetPartitionID] = nil
+			return nil, nil
+		}
 		return nil, fmt.Errorf("load grant target partition %s: %w", targetPartitionID, err)
 	}
 	r.anchors[targetPartitionID] = anchor

@@ -45,6 +45,7 @@ type TenancyServer struct {
 	AccessRepo              repository.AccessRepository
 	AccessRoleRepo          repository.AccessRoleRepository
 	PartitionRoleRepo       repository.PartitionRoleRepository
+	PageRepo                repository.PageRepository
 	ServiceNamespaceRepo    repository.ServiceNamespaceRepository
 
 	PartitionBusiness business.PartitionBusiness
@@ -92,6 +93,7 @@ func NewTenancyServer(ctx context.Context, service *frame.Service, profileCli pr
 		AccessRepo:              accessRepo,
 		AccessRoleRepo:          accessRoleRepo,
 		PartitionRoleRepo:       partitionRoleRepo,
+		PageRepo:                pageRepo,
 		ServiceNamespaceRepo:    serviceNamespaceRepo,
 		PartitionBusiness:       business.NewPartitionBusiness(*cfg, eventsMan, tenantRepo, partitionRepo, partitionRoleRepo, accessRepo, clientRepo, serviceAccountRepo),
 		TenantBusiness:          business.NewTenantBusiness(service, tenantRepo, partitionRepo),
@@ -106,12 +108,25 @@ func NewTenancyServer(ctx context.Context, service *frame.Service, profileCli pr
 func (prtSrv *TenancyServer) ListPartition(
 	ctx context.Context,
 	req *tenancyv1.ListPartitionRequest,
-	stream tenancyv1connect.TenancyServiceListPartitionServerStream) error {
-	partitions, err := prtSrv.PartitionBusiness.ListPartition(ctx, req)
+	stream tenancyv1connect.TenancyServiceListPartitionServerStream,
+) error {
+	response, err := prtSrv.listPartition(ctx, req)
 	if err != nil {
 		return prtSrv.toAPIError(err)
 	}
-	return stream.Send(&tenancyv1.ListPartitionResponse{Data: partitions})
+	return stream.Send(&tenancyv1.ListPartitionResponse{Data: response})
+}
+
+// listPartition authorises and loads what ListPartition streams.
+func (prtSrv *TenancyServer) listPartition(
+	ctx context.Context,
+	req *tenancyv1.ListPartitionRequest,
+) ([]*tenancyv1.PartitionObject, error) {
+	partitions, err := prtSrv.PartitionBusiness.ListPartition(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return prtSrv.visiblePartitions(ctx, partitions)
 }
 
 func (prtSrv *TenancyServer) CreatePartition(
@@ -119,6 +134,11 @@ func (prtSrv *TenancyServer) CreatePartition(
 	req *tenancyv1.CreatePartitionRequest) (*tenancyv1.CreatePartitionResponse, error) {
 	if err := prtSrv.partitionAuthz.authorizeCreate(
 		ctx, strings.TrimSpace(req.GetTenantId()), strings.TrimSpace(req.GetParentId()),
+	); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	if err := prtSrv.partitionAuthz.authorizeBoundaryChange(
+		ctx, req.GetProperties().AsMap(), nil, req.GetTenantId(), req.GetParentId(),
 	); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
@@ -132,6 +152,9 @@ func (prtSrv *TenancyServer) CreatePartition(
 func (prtSrv *TenancyServer) GetPartition(
 	ctx context.Context,
 	req *tenancyv1.GetPartitionRequest) (*tenancyv1.GetPartitionResponse, error) {
+	if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionPartitionView, req.GetId(), "id"); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	partition, err := prtSrv.PartitionBusiness.GetPartition(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -142,11 +165,20 @@ func (prtSrv *TenancyServer) GetPartition(
 func (prtSrv *TenancyServer) GetPartitionParents(
 	ctx context.Context,
 	req *tenancyv1.GetPartitionParentsRequest) (*tenancyv1.GetPartitionParentsResponse, error) {
-	partition, err := prtSrv.PartitionBusiness.GetPartitionParents(ctx, req)
+	if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionPartitionView, req.GetId(), "id"); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	parents, err := prtSrv.PartitionBusiness.GetPartitionParents(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
-	return &tenancyv1.GetPartitionParentsResponse{Data: partition}, nil
+	// Ancestors may sit outside what the caller may see (a tenant root's
+	// parent is the platform root); return only those it may view.
+	visible, err := prtSrv.visiblePartitions(ctx, parents)
+	if err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	return &tenancyv1.GetPartitionParentsResponse{Data: visible}, nil
 }
 
 func (prtSrv *TenancyServer) UpdatePartition(
@@ -154,6 +186,17 @@ func (prtSrv *TenancyServer) UpdatePartition(
 	req *tenancyv1.UpdatePartitionRequest) (*tenancyv1.UpdatePartitionResponse, error) {
 	if err := prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionPartitionManage, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
+	}
+	if req.GetProperties() != nil {
+		current, err := prtSrv.PartitionRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), req.GetId())
+		if err != nil {
+			return nil, prtSrv.toAPIError(err)
+		}
+		if err = prtSrv.partitionAuthz.authorizeBoundaryChange(
+			ctx, req.GetProperties().AsMap(), current.Properties, current.TenantID, current.GetID(),
+		); err != nil {
+			return nil, prtSrv.toAPIError(err)
+		}
 	}
 	partition, err := prtSrv.PartitionBusiness.UpdatePartition(ctx, req)
 	if err != nil {
@@ -238,4 +281,26 @@ func (prtSrv *TenancyServer) authorizePartitionRole(ctx context.Context, roleID 
 		return err
 	}
 	return prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionRolesManage, role.PartitionID)
+}
+
+// visiblePartitions keeps the partitions the caller holds partition_view over.
+func (prtSrv *TenancyServer) visiblePartitions(
+	ctx context.Context,
+	partitions []*tenancyv1.PartitionObject,
+) ([]*tenancyv1.PartitionObject, error) {
+	filter, err := prtSrv.partitionAuthz.filter(ctx, authz.PermissionPartitionView)
+	if err != nil {
+		return nil, err
+	}
+	visible := make([]*tenancyv1.PartitionObject, 0, len(partitions))
+	for _, partition := range partitions {
+		allowed, allowErr := filter.allows(ctx, partition.GetId())
+		if allowErr != nil {
+			return nil, allowErr
+		}
+		if allowed {
+			visible = append(visible, partition)
+		}
+	}
+	return visible, nil
 }
