@@ -189,8 +189,9 @@ Environment variables (see `apps/default/config/config.go`):
 | `AUTH_PROVIDER_GOOGLE_*` | - | Google OAuth2 configuration |
 | `AUTH_PROVIDER_META_*` | - | Facebook OAuth2 configuration |
 | `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | empty | Cloudflare Turnstile on `/s/login` and `/s/fedcm/login`; on only when both are set (one alone refuses to start) |
-| `TURNSTILE_FAIL_OPEN` | `true` | Admit token-bearing requests when siteverify is unreachable (see `apps/default/service/turnstile`) |
-| `TURNSTILE_BYPASS_KEY` | empty | HMAC key (>= 32 bytes) for the in-cluster automated sign-in bypass; honoured only off Cloudflare |
+| `TURNSTILE_FAIL_OPEN` / `TURNSTILE_FAIL_OPEN_MAX_PER_MINUTE` | `true` / `30` | Admit token-bearing requests unvalidated when siteverify is unreachable, at most N per minute per process (see `apps/default/service/turnstile`) |
+| `TURNSTILE_HOSTNAMES` | host of `FEDCM_PUBLIC_ORIGIN` | Hostnames a siteverify success must report |
+| `TURNSTILE_BYPASS_KEY` | empty | HMAC key (>= 32 bytes) for the automated sign-in bypass: event-bound, <= 10 min, single-use; refused through Cloudflare (defence in depth) |
 
 ## Testing
 

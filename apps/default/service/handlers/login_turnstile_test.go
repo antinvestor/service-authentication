@@ -64,7 +64,9 @@ func siteverifyTestStub(t *testing.T, calls *atomic.Int32) string {
 		calls.Add(1)
 		_ = r.ParseForm()
 		ok := r.PostForm.Get("secret") == itTurnstileSecretPass && r.PostForm.Get("response") != ""
-		resp := map[string]any{"success": ok, "error-codes": []string{}}
+		// The service's expected hostname is FEDCM_PUBLIC_ORIGIN's host
+		// (default accounts.stawi.org).
+		resp := map[string]any{"success": ok, "error-codes": []string{}, "hostname": "accounts.stawi.org", "action": "login"}
 		if !ok {
 			resp["error-codes"] = []string{"invalid-input-response"}
 		}
@@ -262,9 +264,15 @@ func (suite *LoginTurnstileTestSuite) TestBypassOnlyInClusterAndBound() {
 		// In-cluster, bound to this event, unexpired: admitted without siteverify.
 		before := calls.Load()
 		_, eventID = flow.loginPage(t, "")
+		token := turnstile.SignBypass(key, eventID, exp)
 		requireVerificationRedirect(t, flow.submit(t, eventID, contactFor("bypass"), "", map[string]string{
-			turnstile.BypassHeader: turnstile.SignBypass(key, eventID, exp),
+			turnstile.BypassHeader: token,
 		}), eventID)
 		require.Equal(t, before, calls.Load())
+
+		// The same token again (single use) is refused.
+		requireTurnstileRefused(t, flow.submit(t, eventID, contactFor("replay"), "", map[string]string{
+			turnstile.BypassHeader: token,
+		}))
 	})
 }

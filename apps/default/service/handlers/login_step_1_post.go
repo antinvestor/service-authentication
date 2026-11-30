@@ -68,7 +68,7 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 	internalRedirectLinkToSignIn := "/s/login?login_challenge=" + url.QueryEscape(loginEvt.LoginChallengeID)
 
 	// Step 2.5: Check rate limits for IP
-	ipAddr := turnstile.ClientIP(req)
+	ipAddr := rateLimitIP(req)
 	rateLimitResult := h.CheckLoginRateLimit(parent, ipAddr)
 	if !rateLimitResult.Allowed {
 		log.WithFields(map[string]any{

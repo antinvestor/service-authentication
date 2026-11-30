@@ -19,8 +19,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net"
+	"net/http"
+	"strings"
 	"time"
 
+	"github.com/antinvestor/service-authentication/apps/default/service/turnstile"
 	"github.com/pitabwire/frame/v3/cache"
 	"github.com/pitabwire/util"
 )
@@ -200,4 +204,25 @@ func (h *AuthServer) ResetLoginRateLimit(ctx context.Context, key string) {
 func (h *AuthServer) ResetAllLoginRateLimits() {
 	// Cache entries expire naturally based on TTL / window id rotation.
 	// For testing, reset individual keys via ResetLoginRateLimit.
+}
+
+// rateLimitIP is the login rate-limit key for a request's client: the
+// Cloudflare-reported address when present (turnstile.ClientIP), with IPv6
+// addresses reduced to their /64, because one subscriber line or host
+// routinely holds a whole /64 and could otherwise rotate through unlimited
+// keys. IPv4 addresses are used whole (/32). Unparseable values are used
+// as-is.
+func rateLimitIP(r *http.Request) string {
+	return rateLimitAddressKey(turnstile.ClientIP(r))
+}
+
+func rateLimitAddressKey(addr string) string {
+	ip := net.ParseIP(strings.TrimSpace(addr))
+	if ip == nil {
+		return addr
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }

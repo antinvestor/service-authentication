@@ -91,7 +91,7 @@ func (h *AuthServer) FedCMLoginSubmit(rw http.ResponseWriter, req *http.Request)
 	}
 
 	// Rate-limit by IP (reuse existing limiter).
-	ipAddr := turnstile.ClientIP(req)
+	ipAddr := rateLimitIP(req)
 	if result := h.CheckLoginRateLimit(ctx, ipAddr); !result.Allowed {
 		return renderError("Too many login attempts. Please try again later.")
 	}

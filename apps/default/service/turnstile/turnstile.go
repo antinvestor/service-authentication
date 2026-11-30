@@ -13,32 +13,41 @@
 // limitations under the License.
 
 // Package turnstile verifies Cloudflare Turnstile tokens submitted with the
-// login forms that send a one-time code (OTP), and the signed in-cluster
-// bypass used by the platform's automated sign-in.
+// login forms that send a one-time code (OTP), and the signed bypass used by
+// the platform's in-cluster automated sign-in.
 //
 // Turnstile is enabled only when both a site key and a secret are configured;
 // otherwise Check reports OutcomeDisabled and callers behave exactly as they
 // did without it.
 //
+// # Validation
+//
+// The token is checked at siteverify (one attempt, no client retries: a
+// retry multiplies outbound calls per attacker request and a single-use
+// token cannot be re-validated anyway). A success must also carry one of the
+// configured hostnames and, when Cloudflare reports an action, the action of
+// the form that was submitted.
+//
 // # Failure policy
 //
 // A missing, oversized or rejected token always fails closed. When siteverify
 // itself cannot be reached (transport error, client timeout, HTTP 429 or 5xx)
-// the verifier fails OPEN by default, but only for a request that carries a
-// non-empty token. That token is NOT validated in that case: during a
-// siteverify outage any client that fills the field passes, and the per-IP
-// login rate limit is the remaining control. Reasoning: every public request to the login page already transits
-// Cloudflare, so the widget script and siteverify share Cloudflare's fate;
-// a siteverify-only outage would otherwise block every email/phone sign-in,
-// and an attacker cannot cause our egress to siteverify to fail. The
-// per-IP login rate limit still applies on that path. Each fail-open is
-// logged at error level (turnstile_fail_open=true). Operators can switch to
-// fail-closed with TURNSTILE_FAIL_OPEN=false, e.g. during an active attack.
+// the verifier may fail OPEN for a request that carries a non-empty token.
+// That token is NOT validated then: any client that fills the field passes,
+// so fail-open admissions are capped process-wide (FailOpenMaxPerMinute; once
+// spent, the rest of the minute fails closed), each one is logged at error
+// level and counted (metric turnstile_fail_open_admissions_total), and the
+// per-address login rate limit still applies. Reasoning: every public request
+// to the login page already transits Cloudflare, so the widget and siteverify
+// share Cloudflare's fate; failing closed would turn a siteverify-only
+// incident into "nobody can sign in by email or phone". Set FailOpen false
+// (TURNSTILE_FAIL_OPEN=false) to fail closed always, e.g. during an attack.
 //
 // # Automated sign-in bypass
 //
-// See bypass.go: an HMAC-signed, login-event-bound, short-lived token that is
-// honoured only on requests that did not traverse Cloudflare.
+// See bypass.go: an HMAC-signed, login-event-bound, short-lived, single-use
+// token. The HMAC is the guard; refusing it on requests that came through
+// Cloudflare is defence in depth.
 package turnstile
 
 import (
@@ -51,6 +60,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -69,6 +79,8 @@ const (
 	maxTokenLength = 2048
 	// maxSiteverifyBody bounds how much of a siteverify response is read.
 	maxSiteverifyBody = 64 << 10
+	// failOpenWindow is the period FailOpenMaxPerMinute is counted over.
+	failOpenWindow = time.Minute
 
 	// Actions bind a token to the form that obtained it.
 	ActionLogin      = "login"
@@ -134,8 +146,16 @@ type Config struct {
 	SecretKey string
 	// BypassKey enables the in-cluster bypass when non-empty (>= 32 bytes).
 	BypassKey string
-	// FailOpen admits token-bearing requests when siteverify is unreachable.
-	FailOpen bool
+	// FailOpen admits token-bearing requests when siteverify is unreachable,
+	// at most FailOpenMaxPerMinute of them per minute in this process
+	// (<= 0 admits none, i.e. fail closed).
+	FailOpen             bool
+	FailOpenMaxPerMinute int
+	// Hostnames a siteverify success must report (the pages that render
+	// the widget). Required when enabled.
+	Hostnames []string
+	// ReplayGuard makes bypass tokens single-use. Required with BypassKey.
+	ReplayGuard ReplayGuard
 	// SiteverifyURL defaults to DefaultSiteverifyURL.
 	SiteverifyURL string
 	// HTTPClient must carry its own timeout (set at construction).
@@ -151,6 +171,9 @@ type Verifier struct {
 	secretKey string
 	bypassKey []byte
 	failOpen  bool
+	budget    *failOpenBudget
+	hostnames map[string]struct{}
+	replay    ReplayGuard
 	endpoint  string
 	client    *http.Client
 	now       func() time.Time
@@ -182,6 +205,18 @@ func New(cfg Config) (*Verifier, error) {
 	if cfg.HTTPClient == nil {
 		return nil, errors.New("turnstile: an HTTP client is required")
 	}
+	hostnames := map[string]struct{}{}
+	for _, h := range cfg.Hostnames {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+			hostnames[h] = struct{}{}
+		}
+	}
+	if len(hostnames) == 0 {
+		return nil, errors.New("turnstile: at least one expected hostname is required")
+	}
+	if bypassKey != "" && cfg.ReplayGuard == nil {
+		return nil, errors.New("turnstile: a bypass key needs a replay guard")
+	}
 
 	endpoint := strings.TrimSpace(cfg.SiteverifyURL)
 	if endpoint == "" {
@@ -195,7 +230,10 @@ func New(cfg Config) (*Verifier, error) {
 	v := &Verifier{
 		siteKey:   siteKey,
 		secretKey: secretKey,
-		failOpen:  cfg.FailOpen,
+		failOpen:  cfg.FailOpen && cfg.FailOpenMaxPerMinute > 0,
+		budget:    &failOpenBudget{max: cfg.FailOpenMaxPerMinute},
+		hostnames: hostnames,
+		replay:    cfg.ReplayGuard,
 		endpoint:  endpoint,
 		client:    cfg.HTTPClient,
 		now:       now,
@@ -232,6 +270,12 @@ func (v *Verifier) Check(ctx context.Context, req *http.Request, action, bypassS
 	if !v.Enabled() {
 		return Result{Outcome: OutcomeDisabled}
 	}
+	res := v.check(ctx, req, action, bypassSubject)
+	recordOutcome(ctx, action, res.Outcome)
+	return res
+}
+
+func (v *Verifier) check(ctx context.Context, req *http.Request, action, bypassSubject string) Result {
 	log := util.Log(ctx).WithField("turnstile_action", action)
 
 	if bypassSubject != "" && v.BypassEnabled() {
@@ -242,11 +286,11 @@ func (v *Verifier) Check(ctx context.Context, req *http.Request, action, bypassS
 				// automated sign-in reaches Envoy in-cluster. Seeing one here
 				// means the token leaked; ignore it and alert.
 				log.Error("turnstile bypass token presented through Cloudflare: ignored")
-			case v.validBypass(presented, bypassSubject):
+			case v.useBypass(ctx, presented, bypassSubject):
 				log.Info("turnstile bypassed by a valid in-cluster bypass token")
 				return Result{Outcome: OutcomeBypassed}
 			default:
-				log.Warn("turnstile bypass token invalid or expired: ignored")
+				log.Warn("turnstile bypass token invalid, expired or already used: ignored")
 			}
 		}
 	}
@@ -270,13 +314,15 @@ func (v *Verifier) Check(ctx context.Context, req *http.Request, action, bypassS
 			log.WithError(err).Error("turnstile siteverify returned an unusable response: rejecting")
 			return Result{Outcome: OutcomeRejected, ErrorCodes: []string{"internal-error"}}
 		}
-		if v.failOpen {
+		if v.failOpen && v.budget.take(v.now()) {
 			log.WithError(err).WithField("turnstile_fail_open", true).
-				Error("turnstile siteverify unreachable: failing open (token present, rate limit still applies)")
+				Error("turnstile siteverify unreachable: failing open (token present, unvalidated; rate limit still applies)")
 			return Result{Outcome: OutcomeUnavailableAllowed}
 		}
-		log.WithError(err).WithField("turnstile_fail_open", false).
-			Error("turnstile siteverify unreachable: failing closed")
+		log.WithError(err).WithFields(map[string]any{
+			"turnstile_fail_open":        false,
+			"turnstile_fail_open_budget": v.failOpen,
+		}).Error("turnstile siteverify unreachable: failing closed")
 		return Result{Outcome: OutcomeUnavailableRejected}
 	}
 
@@ -290,11 +336,45 @@ func (v *Verifier) Check(ctx context.Context, req *http.Request, action, bypassS
 		}
 		return Result{Outcome: OutcomeRejected, ErrorCodes: resp.ErrorCodes}
 	}
+	if _, ok := v.hostnames[strings.ToLower(resp.Hostname)]; !ok {
+		log.WithField("token_hostname", resp.Hostname).Warn("turnstile token solved on an unexpected hostname")
+		return Result{Outcome: OutcomeRejected, ErrorCodes: []string{"hostname-mismatch"}}
+	}
+	// Cloudflare documents action as "custom action identifier from client
+	// side" without saying it is always returned, so an absent action is
+	// accepted (the widget always sets one); a different one is not.
 	if resp.Action != "" && resp.Action != action {
 		log.WithField("token_action", resp.Action).Warn("turnstile token minted for another form")
 		return Result{Outcome: OutcomeRejected, ErrorCodes: []string{"action-mismatch"}}
 	}
+	if resp.Action == "" {
+		log.Debug("turnstile siteverify success without an action")
+	}
 	return Result{Outcome: OutcomePassed}
+}
+
+// failOpenBudget caps fail-open admissions per fixed one-minute window.
+type failOpenBudget struct {
+	mu          sync.Mutex
+	max         int
+	windowStart time.Time
+	used        int
+}
+
+func (b *failOpenBudget) take(now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.max <= 0 {
+		return false
+	}
+	if now.Sub(b.windowStart) >= failOpenWindow || now.Before(b.windowStart) {
+		b.windowStart, b.used = now, 0
+	}
+	if b.used >= b.max {
+		return false
+	}
+	b.used++
+	return true
 }
 
 type siteverifyResponse struct {

@@ -15,13 +15,16 @@
 package turnstile_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -101,21 +104,63 @@ type opts struct {
 	secret    string
 	bypassKey string
 	failOpen  bool
+	failMax   int // fail-open admissions per minute (default 1000 when failOpen)
 	endpoint  string
 	now       time.Time
+	clock     func() time.Time
+	hostnames []string // default: example.com (what the test keys report)
+	replay    turnstile.ReplayGuard
+}
+
+// memReplay is a set-if-absent store like the shared cache.
+type memReplay struct {
+	mu   sync.Mutex
+	seen map[string]time.Duration
+	err  error
+}
+
+func (m *memReplay) FirstUse(_ context.Context, key string, ttl time.Duration) (bool, error) {
+	if m.err != nil {
+		return false, m.err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.seen == nil {
+		m.seen = map[string]time.Duration{}
+	}
+	if _, ok := m.seen[key]; ok {
+		return false, nil
+	}
+	m.seen[key] = ttl
+	return true, nil
 }
 
 func newVerifier(t *testing.T, o opts) *turnstile.Verifier {
 	t.Helper()
-	cfg := turnstile.Config{
-		SiteKey:       testSiteKeyPass,
-		SecretKey:     o.secret,
-		BypassKey:     o.bypassKey,
-		FailOpen:      o.failOpen,
-		SiteverifyURL: o.endpoint,
-		HTTPClient:    &http.Client{Timeout: testSiteverifyLimit},
+	if o.hostnames == nil {
+		o.hostnames = []string{"example.com"}
 	}
-	if !o.now.IsZero() {
+	if o.failOpen && o.failMax == 0 {
+		o.failMax = 1000
+	}
+	if o.bypassKey != "" && o.replay == nil {
+		o.replay = &memReplay{}
+	}
+	cfg := turnstile.Config{
+		SiteKey:              testSiteKeyPass,
+		SecretKey:            o.secret,
+		BypassKey:            o.bypassKey,
+		FailOpen:             o.failOpen,
+		FailOpenMaxPerMinute: o.failMax,
+		Hostnames:            o.hostnames,
+		ReplayGuard:          o.replay,
+		SiteverifyURL:        o.endpoint,
+		HTTPClient:           &http.Client{Timeout: testSiteverifyLimit},
+	}
+	switch {
+	case o.clock != nil:
+		cfg.Now = o.clock
+	case !o.now.IsZero():
 		now := o.now
 		cfg.Now = func() time.Time { return now }
 	}
@@ -141,6 +186,8 @@ func formRequest(token string, headers map[string]string) *http.Request {
 
 func TestNew(t *testing.T) {
 	client := &http.Client{Timeout: time.Second}
+	hosts := []string{"accounts.stawi.org"}
+	guard := &memReplay{}
 	tests := []struct {
 		name    string
 		cfg     turnstile.Config
@@ -153,10 +200,12 @@ func TestNew(t *testing.T) {
 		{name: "site key only is an error", cfg: turnstile.Config{SiteKey: testSiteKeyPass, HTTPClient: client}, wantErr: true},
 		{name: "secret only is an error", cfg: turnstile.Config{SecretKey: testSecretPass, HTTPClient: client}, wantErr: true},
 		{name: "bypass key without turnstile is an error", cfg: turnstile.Config{BypassKey: testBypassKey}, wantErr: true},
-		{name: "short bypass key is an error", cfg: turnstile.Config{SiteKey: testSiteKeyPass, SecretKey: testSecretPass, BypassKey: "short", HTTPClient: client}, wantErr: true},
-		{name: "missing http client is an error", cfg: turnstile.Config{SiteKey: testSiteKeyPass, SecretKey: testSecretPass}, wantErr: true},
-		{name: "both keys enable", cfg: turnstile.Config{SiteKey: testSiteKeyPass, SecretKey: testSecretPass, HTTPClient: client}, enabled: true},
-		{name: "bypass key enables bypass", cfg: turnstile.Config{SiteKey: testSiteKeyPass, SecretKey: testSecretPass, BypassKey: testBypassKey, HTTPClient: client}, enabled: true, bypass: true},
+		{name: "short bypass key is an error", cfg: turnstile.Config{SiteKey: testSiteKeyPass, SecretKey: testSecretPass, BypassKey: "short", HTTPClient: client, Hostnames: hosts, ReplayGuard: guard}, wantErr: true},
+		{name: "missing http client is an error", cfg: turnstile.Config{SiteKey: testSiteKeyPass, SecretKey: testSecretPass, Hostnames: hosts}, wantErr: true},
+		{name: "missing hostnames is an error", cfg: turnstile.Config{SiteKey: testSiteKeyPass, SecretKey: testSecretPass, HTTPClient: client, Hostnames: []string{" "}}, wantErr: true},
+		{name: "bypass key without replay guard is an error", cfg: turnstile.Config{SiteKey: testSiteKeyPass, SecretKey: testSecretPass, BypassKey: testBypassKey, HTTPClient: client, Hostnames: hosts}, wantErr: true},
+		{name: "both keys enable", cfg: turnstile.Config{SiteKey: testSiteKeyPass, SecretKey: testSecretPass, HTTPClient: client, Hostnames: hosts}, enabled: true},
+		{name: "bypass key enables bypass", cfg: turnstile.Config{SiteKey: testSiteKeyPass, SecretKey: testSecretPass, BypassKey: testBypassKey, HTTPClient: client, Hostnames: hosts, ReplayGuard: guard}, enabled: true, bypass: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -198,6 +247,7 @@ func TestCheckSiteverify(t *testing.T) {
 		secret    string
 		token     string
 		action    string // action siteverify reports
+		hostnames []string
 		headers   map[string]string
 		outcome   turnstile.Outcome
 		codes     []string
@@ -212,6 +262,8 @@ func TestCheckSiteverify(t *testing.T) {
 		{name: "enabled whitespace token is missing", secret: testSecretPass, token: "   ", outcome: turnstile.OutcomeRejected, codes: []string{"missing-input-response"}, wantCalls: 0},
 		{name: "enabled oversized token never calls siteverify", secret: testSecretPass, token: strings.Repeat("a", 2049), outcome: turnstile.OutcomeRejected, codes: []string{"invalid-input-response"}, wantCalls: 0},
 		{name: "enabled wrong secret fails closed", secret: "0x-not-our-secret", token: testDummyToken, outcome: turnstile.OutcomeRejected, codes: []string{"invalid-input-secret"}, wantCalls: 1},
+		{name: "enabled token solved on another hostname", secret: testSecretPass, token: testDummyToken, hostnames: []string{"accounts.stawi.org"}, outcome: turnstile.OutcomeRejected, codes: []string{"hostname-mismatch"}, wantCalls: 1},
+		{name: "enabled hostname match is case-insensitive", secret: testSecretPass, token: testDummyToken, hostnames: []string{"accounts.stawi.org", "EXAMPLE.com"}, outcome: turnstile.OutcomePassed, wantCalls: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -219,7 +271,7 @@ func TestCheckSiteverify(t *testing.T) {
 			srv := httptest.NewServer(fake)
 			defer srv.Close()
 
-			v := newVerifier(t, opts{secret: tt.secret, endpoint: srv.URL, failOpen: true})
+			v := newVerifier(t, opts{secret: tt.secret, endpoint: srv.URL, failOpen: true, hostnames: tt.hostnames})
 			res := v.Check(t.Context(), formRequest(tt.token, tt.headers), turnstile.ActionLogin, testLoginEventID)
 
 			require.Equal(t, tt.outcome, res.Outcome, "outcome %s", res.Outcome)
@@ -386,7 +438,7 @@ func TestLiveSiteverify(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.secret[:2], func(t *testing.T) {
 			v, err := turnstile.New(turnstile.Config{
-				SiteKey: testSiteKeyPass, SecretKey: tt.secret,
+				SiteKey: testSiteKeyPass, SecretKey: tt.secret, Hostnames: []string{"example.com"},
 				HTTPClient: &http.Client{Timeout: 10 * time.Second},
 			})
 			require.NoError(t, err)
@@ -394,4 +446,62 @@ func TestLiveSiteverify(t *testing.T) {
 			require.Equal(t, tt.outcome, res.Outcome, "codes %v", res.ErrorCodes)
 		})
 	}
+}
+
+func TestFailOpenBudget(t *testing.T) {
+	srv := httptest.NewServer(&fakeSiteverify{status: http.StatusServiceUnavailable})
+	defer srv.Close()
+	now := time.Unix(1_800_000_000, 0)
+	clock := func() time.Time { return now }
+	v := newVerifier(t, opts{secret: testSecretPass, endpoint: srv.URL, failOpen: true, failMax: 2, clock: clock})
+
+	check := func() turnstile.Outcome {
+		return v.Check(t.Context(), formRequest(testDummyToken, nil), turnstile.ActionLogin, "").Outcome
+	}
+	require.Equal(t, turnstile.OutcomeUnavailableAllowed, check())
+	require.Equal(t, turnstile.OutcomeUnavailableAllowed, check())
+	require.Equal(t, turnstile.OutcomeUnavailableRejected, check(), "budget spent: fail closed")
+	now = now.Add(59 * time.Second)
+	require.Equal(t, turnstile.OutcomeUnavailableRejected, check(), "same minute")
+	now = now.Add(2 * time.Second)
+	require.Equal(t, turnstile.OutcomeUnavailableAllowed, check(), "next minute: budget renewed")
+}
+
+func TestFailOpenDisabledByZeroBudget(t *testing.T) {
+	srv := httptest.NewServer(&fakeSiteverify{status: http.StatusServiceUnavailable})
+	defer srv.Close()
+	v, err := turnstile.New(turnstile.Config{
+		SiteKey: testSiteKeyPass, SecretKey: testSecretPass, Hostnames: []string{"example.com"},
+		FailOpen: true, FailOpenMaxPerMinute: 0, SiteverifyURL: srv.URL,
+		HTTPClient: &http.Client{Timeout: testSiteverifyLimit},
+	})
+	require.NoError(t, err)
+	res := v.Check(t.Context(), formRequest(testDummyToken, nil), turnstile.ActionLogin, "")
+	require.Equal(t, turnstile.OutcomeUnavailableRejected, res.Outcome)
+}
+
+func TestBypassSingleUse(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	srv := httptest.NewServer(&fakeSiteverify{})
+	defer srv.Close()
+	guard := &memReplay{}
+	v := newVerifier(t, opts{secret: testSecretFail, bypassKey: testBypassKey, endpoint: srv.URL, now: now, replay: guard})
+	token := turnstile.SignBypass([]byte(testBypassKey), testLoginEventID, now.Add(5*time.Minute))
+
+	use := func() turnstile.Outcome {
+		req := formRequest("", map[string]string{turnstile.BypassHeader: token})
+		return v.Check(t.Context(), req, turnstile.ActionLogin, testLoginEventID).Outcome
+	}
+	require.Equal(t, turnstile.OutcomeBypassed, use())
+	require.Equal(t, turnstile.OutcomeRejected, use(), "a replayed bypass token is refused")
+	require.Len(t, guard.seen, 1)
+	for _, ttl := range guard.seen {
+		require.Equal(t, 6*time.Minute, ttl, "recorded until expiry plus grace")
+	}
+
+	failing := newVerifier(t, opts{secret: testSecretFail, bypassKey: testBypassKey, endpoint: srv.URL, now: now,
+		replay: &memReplay{err: errors.New("cache down")}})
+	req := formRequest("", map[string]string{turnstile.BypassHeader: token})
+	require.Equal(t, turnstile.OutcomeRejected, failing.Check(t.Context(), req, turnstile.ActionLogin, testLoginEventID).Outcome,
+		"no replay record: no bypass")
 }

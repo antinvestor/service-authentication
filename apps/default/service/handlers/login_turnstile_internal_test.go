@@ -21,10 +21,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	aconfig "github.com/antinvestor/service-authentication/apps/default/config"
 	"github.com/antinvestor/service-authentication/apps/default/service/turnstile"
+	"github.com/pitabwire/frame/v3/cache"
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,7 +46,7 @@ func siteverifyStub(t *testing.T) string {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		ok := r.PostForm.Get("secret") == cfTestSecretPass && r.PostForm.Get("response") != ""
-		resp := map[string]any{"success": ok, "error-codes": []string{}}
+		resp := map[string]any{"success": ok, "error-codes": []string{}, "hostname": "accounts.stawi.org", "action": "login"}
 		if !ok {
 			resp["error-codes"] = []string{"invalid-input-response"}
 		}
@@ -55,6 +58,9 @@ func siteverifyStub(t *testing.T) string {
 
 func turnstileServer(t *testing.T, cfg aconfig.AuthenticationConfig) *AuthServer {
 	t.Helper()
+	if cfg.FedCMPublicOrigin == "" {
+		cfg.FedCMPublicOrigin = "https://accounts.stawi.org"
+	}
 	h := &AuthServer{config: &cfg}
 	require.NoError(t, h.setupTurnstile(t.Context(), &cfg))
 	return h
@@ -68,7 +74,8 @@ func TestSetupTurnstileConfiguration(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "unset keeps today's behaviour", cfg: aconfig.AuthenticationConfig{}},
-		{name: "both keys enable", cfg: aconfig.AuthenticationConfig{TurnstileSiteKey: cfTestSiteKey, TurnstileSecretKey: cfTestSecretPass}, enabled: true},
+		{name: "both keys enable", cfg: aconfig.AuthenticationConfig{TurnstileSiteKey: cfTestSiteKey, TurnstileSecretKey: cfTestSecretPass, FedCMPublicOrigin: "https://accounts.stawi.org"}, enabled: true},
+		{name: "no expected hostname refuses to start", cfg: aconfig.AuthenticationConfig{TurnstileSiteKey: cfTestSiteKey, TurnstileSecretKey: cfTestSecretPass}, wantErr: true},
 		{name: "site key alone refuses to start", cfg: aconfig.AuthenticationConfig{TurnstileSiteKey: cfTestSiteKey}, wantErr: true},
 		{name: "secret alone refuses to start", cfg: aconfig.AuthenticationConfig{TurnstileSecretKey: cfTestSecretPass}, wantErr: true},
 	}
@@ -174,7 +181,7 @@ func TestCheckTurnstileErrorCodes(t *testing.T) {
 		{name: "enabled valid", cfg: aconfig.AuthenticationConfig{TurnstileSiteKey: cfTestSiteKey, TurnstileSecretKey: cfTestSecretPass, TurnstileSiteverifyURL: stub}, token: cfTestDummyToken, wantCode: ""},
 		{name: "enabled invalid", cfg: aconfig.AuthenticationConfig{TurnstileSiteKey: cfTestSiteKey, TurnstileSecretKey: cfTestSecretFail, TurnstileSiteverifyURL: stub}, token: cfTestDummyToken, wantCode: loginErrorTurnstileFailed},
 		{name: "enabled missing", cfg: aconfig.AuthenticationConfig{TurnstileSiteKey: cfTestSiteKey, TurnstileSecretKey: cfTestSecretPass, TurnstileSiteverifyURL: stub}, token: "", wantCode: loginErrorTurnstileFailed},
-		{name: "unreachable fail-open", cfg: aconfig.AuthenticationConfig{TurnstileSiteKey: cfTestSiteKey, TurnstileSecretKey: cfTestSecretPass, TurnstileSiteverifyURL: unreachable, TurnstileFailOpen: true}, token: cfTestDummyToken, wantCode: ""},
+		{name: "unreachable fail-open", cfg: aconfig.AuthenticationConfig{TurnstileSiteKey: cfTestSiteKey, TurnstileSecretKey: cfTestSecretPass, TurnstileSiteverifyURL: unreachable, TurnstileFailOpen: true, TurnstileFailOpenMaxPerMinute: 5}, token: cfTestDummyToken, wantCode: ""},
 		{name: "unreachable fail-closed", cfg: aconfig.AuthenticationConfig{TurnstileSiteKey: cfTestSiteKey, TurnstileSecretKey: cfTestSecretPass, TurnstileSiteverifyURL: unreachable}, token: cfTestDummyToken, wantCode: loginErrorTurnstileUnavailable},
 	}
 	for _, tt := range tests {
@@ -183,4 +190,64 @@ func TestCheckTurnstileErrorCodes(t *testing.T) {
 			require.Equal(t, tt.wantCode, h.checkTurnstile(t.Context(), post(tt.token), turnstile.ActionLogin, "le-1"))
 		})
 	}
+}
+
+func TestRateLimitAddressKey(t *testing.T) {
+	tests := map[string]string{
+		"203.0.113.7":                "203.0.113.7",
+		"::ffff:203.0.113.7":         "203.0.113.7",
+		"2001:db8:1:2:aaaa::1":       "2001:db8:1:2::/64",
+		"2001:db8:1:2:ffff:ffff::99": "2001:db8:1:2::/64",
+		"2001:db8:1:3::1":            "2001:db8:1:3::/64",
+		"not-an-ip":                  "not-an-ip",
+	}
+	for in, want := range tests {
+		require.Equal(t, want, rateLimitAddressKey(in), in)
+	}
+
+	r := httptest.NewRequest(http.MethodPost, "/s/login/x/post", nil)
+	r.Header.Set("X-Forwarded-For", "198.51.100.1")
+	r.Header.Set("CF-Connecting-IP", "2001:db8:aa:bb:1:2:3:4")
+	require.Equal(t, "2001:db8:aa:bb::/64", rateLimitIP(r), "Cloudflare's address wins over X-Forwarded-For")
+}
+
+func TestTurnstileHostnames(t *testing.T) {
+	require.Equal(t, []string{"accounts.stawi.org"}, turnstileHostnames(&aconfig.AuthenticationConfig{FedCMPublicOrigin: "https://accounts.stawi.org/"}))
+	require.Equal(t, []string{"a.example", "b.example"}, turnstileHostnames(&aconfig.AuthenticationConfig{
+		FedCMPublicOrigin: "https://accounts.stawi.org", TurnstileHostnames: []string{" a.example", "", "b.example"},
+	}))
+	require.Empty(t, turnstileHostnames(&aconfig.AuthenticationConfig{}))
+}
+
+func TestSiteverifyIsNotRetried(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+	h := turnstileServer(t, aconfig.AuthenticationConfig{
+		TurnstileSiteKey: cfTestSiteKey, TurnstileSecretKey: cfTestSecretPass, TurnstileSiteverifyURL: srv.URL,
+	})
+	form := url.Values{turnstile.ResponseField: {cfTestDummyToken}}
+	r := httptest.NewRequest(http.MethodPost, "/s/login/le-1/post", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	require.Equal(t, loginErrorTurnstileUnavailable, h.checkTurnstile(t.Context(), r, turnstile.ActionLogin, "le-1"))
+	require.Equal(t, int32(1), calls.Load(), "one siteverify call per request, no client retries")
+}
+
+func TestCacheReplayGuard(t *testing.T) {
+	raw := cache.NewInMemoryCache()
+	g := &cacheReplayGuard{raw: func() cache.RawCache { return raw }}
+	first, err := g.FirstUse(t.Context(), "auth_turnstile_bypass_abc", time.Minute)
+	require.NoError(t, err)
+	require.True(t, first)
+	again, err := g.FirstUse(t.Context(), "auth_turnstile_bypass_abc", time.Minute)
+	require.NoError(t, err)
+	require.False(t, again)
+
+	none := &cacheReplayGuard{raw: func() cache.RawCache { return nil }}
+	ok, err := none.FirstUse(t.Context(), "k", time.Minute)
+	require.Error(t, err)
+	require.False(t, ok)
 }

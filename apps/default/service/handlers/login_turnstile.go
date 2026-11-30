@@ -16,11 +16,16 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
+	"time"
 
 	aconfig "github.com/antinvestor/service-authentication/apps/default/config"
 	"github.com/antinvestor/service-authentication/apps/default/service/turnstile"
+	"github.com/pitabwire/frame/v3/cache"
 	"github.com/pitabwire/frame/v3/client"
 	"github.com/pitabwire/util"
 )
@@ -64,17 +69,23 @@ func (h *AuthServer) loginErrorMessage(ctx context.Context, req *http.Request, c
 // configuration is an error: an operator who set one key expects protection.
 func (h *AuthServer) setupTurnstile(ctx context.Context, cfg *aconfig.AuthenticationConfig) error {
 	tc := turnstile.Config{
-		SiteKey:       cfg.TurnstileSiteKey,
-		SecretKey:     cfg.TurnstileSecretKey,
-		BypassKey:     cfg.TurnstileBypassKey,
-		FailOpen:      cfg.TurnstileFailOpen,
-		SiteverifyURL: cfg.TurnstileSiteverifyURL,
+		SiteKey:              cfg.TurnstileSiteKey,
+		SecretKey:            cfg.TurnstileSecretKey,
+		BypassKey:            cfg.TurnstileBypassKey,
+		FailOpen:             cfg.TurnstileFailOpen,
+		FailOpenMaxPerMinute: cfg.TurnstileFailOpenMaxPerMinute,
+		Hostnames:            turnstileHostnames(cfg),
+		SiteverifyURL:        cfg.TurnstileSiteverifyURL,
+		ReplayGuard:          &cacheReplayGuard{raw: h.rawSharedCache},
 	}
 	if cfg.TurnstileSiteKey != "" || cfg.TurnstileSecretKey != "" {
-		// External API: no service OAuth, bounded once at construction.
+		// External API: no service OAuth, bounded once at construction, and
+		// a single attempt: a retry multiplies outbound calls per attacker
+		// request and cannot re-validate a single-use token anyway.
 		tc.HTTPClient = client.NewHTTPClient(ctx,
 			client.WithHTTPTimeout(turnstileSiteverifyHTTPTimeout),
 			client.WithHTTPNoAuth(),
+			client.WithHTTPRetryPolicy(&client.RetryPolicy{MaxAttempts: 1, Backoff: func(int) time.Duration { return 0 }}),
 		)
 	}
 	v, err := turnstile.New(tc)
@@ -83,11 +94,54 @@ func (h *AuthServer) setupTurnstile(ctx context.Context, cfg *aconfig.Authentica
 	}
 	h.turnstile = v
 	util.Log(ctx).WithFields(map[string]any{
-		"turnstile_enabled":   v.Enabled(),
-		"turnstile_bypass":    v.BypassEnabled(),
-		"turnstile_fail_open": cfg.TurnstileFailOpen,
+		"turnstile_enabled":            v.Enabled(),
+		"turnstile_bypass":             v.BypassEnabled(),
+		"turnstile_fail_open":          cfg.TurnstileFailOpen,
+		"turnstile_fail_open_max":      cfg.TurnstileFailOpenMaxPerMinute,
+		"turnstile_expected_hostnames": tc.Hostnames,
 	}).Info("turnstile configured")
 	return nil
+}
+
+// turnstileHostnames is TURNSTILE_HOSTNAMES, or the accounts host taken from
+// FEDCM_PUBLIC_ORIGIN when that is empty.
+func turnstileHostnames(cfg *aconfig.AuthenticationConfig) []string {
+	var out []string
+	for _, h := range cfg.TurnstileHostnames {
+		if h = strings.TrimSpace(h); h != "" {
+			out = append(out, h)
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	if u, err := url.Parse(strings.TrimSpace(cfg.FedCMPublicOrigin)); err == nil && u.Hostname() != "" {
+		return []string{u.Hostname()}
+	}
+	return nil
+}
+
+// cacheReplayGuard records used bypass tokens in the shared cache. Increment
+// is atomic in every Frame cache backend, so only the first use sees 1.
+type cacheReplayGuard struct {
+	raw func() cache.RawCache
+}
+
+func (g *cacheReplayGuard) FirstUse(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	raw := g.raw()
+	if raw == nil {
+		return false, errors.New("turnstile replay guard: shared cache unavailable")
+	}
+	n, err := raw.Increment(ctx, key, 1)
+	if err != nil {
+		return false, fmt.Errorf("turnstile replay guard: record use: %w", err)
+	}
+	if n == 1 {
+		if expErr := raw.Expire(ctx, key, ttl); expErr != nil {
+			util.Log(ctx).WithError(expErr).Debug("turnstile replay record expire failed")
+		}
+	}
+	return n == 1, nil
 }
 
 // addTurnstilePayload exposes the widget settings to a login template. The
