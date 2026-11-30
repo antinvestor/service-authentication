@@ -60,6 +60,29 @@ class tenancy_access implements Namespace {
     service: (profile_user | SubjectSet<tenancy_access, "service">)[]
   }
 }
+
+// service_opportunities matches the production class (deployment
+// domains/identity/keto/namespaces.ts): crawl_operate is held by the
+// partition's owners and admins, not its members.
+class service_opportunities implements Namespace {
+  related: {
+    owner: profile_user[]
+    admin: profile_user[]
+    operator: profile_user[]
+    viewer: profile_user[]
+    member: profile_user[]
+    service: (profile_user | tenancy_access)[]
+
+    granted_crawl_operate: (profile_user | service_opportunities)[]
+  }
+
+  permits = {
+    crawl_operate: (ctx: Context): boolean =>
+      this.related.admin.includes(ctx.subject) ||
+      this.related.owner.includes(ctx.subject) ||
+      this.related.granted_crawl_operate.includes(ctx.subject),
+  }
+}
 `
 
 func renderOPLNamespaces() string {
