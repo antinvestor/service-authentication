@@ -413,14 +413,23 @@ func FunctionAccessProcedures(procedures map[string][]string) map[string][]strin
 // partition's authority boundary unless the caller has platform authority.
 // A boundary removes authority from everyone above it, so a partition
 // manager could otherwise lock fellow managers out of a subtree (by marking
-// it) or reach into a protected one (by unmarking it). Only the effective
-// value counts: restating the current value, or sending a non-boolean (which
-// reads as "no boundary") where there is none, changes nothing.
+// it) or reach into a protected one (by unmarking it). Restating the current
+// value changes nothing and is allowed.
+//
+// The value must be a JSON boolean, for every caller: anything else (the
+// string "true", a number, an object, null) would be stored but read as "no
+// boundary", which a later reader of the row could take for a boundary. It is
+// InvalidArgument, checked before authority.
 func (a *partitionAuthorizer) authorizeBoundaryChange(
 	ctx context.Context, requested, current map[string]any, tenantID, partitionID string,
 ) error {
-	if _, present := requested[partitionpolicy.PropertyAuthorityBoundary]; !present {
+	value, present := requested[partitionpolicy.PropertyAuthorityBoundary]
+	if !present {
 		return nil
+	}
+	if _, isBool := value.(bool); !isBool {
+		return connect.NewError(connect.CodeInvalidArgument,
+			fmt.Sprintf("properties.%s must be a boolean", partitionpolicy.PropertyAuthorityBoundary))
 	}
 	if partitionpolicy.AuthorityBoundary(requested) == partitionpolicy.AuthorityBoundary(current) {
 		return nil
