@@ -571,10 +571,9 @@ func (s *TargetAuthorizationTestSuite) TestAuthorityBoundary_OnlyPlatformMaySetO
 	_, err = srv.GetPartition(ownerB, &tenancyv1.GetPartitionRequest{Id: f.child.GetID()})
 	denied(err, "authority above the boundary stops")
 
-	// The child's own owner manages it but cannot clear the boundary, even by
-	// sending a non-boolean; restating it is fine.
+	// The child's own owner manages it but cannot clear the boundary;
+	// restating it is fine.
 	denied(update(childOwner, false), "clear by the child's owner")
-	denied(update(childOwner, "no"), "clear with a non-boolean")
 	s.Require().NoError(update(childOwner, true), "restating the boundary")
 	s.True(boundary())
 
@@ -598,4 +597,47 @@ func (s *TargetAuthorizationTestSuite) TestTenantRootAuthority_CoversCrossTenant
 	_, err = s.SuiteDeps.Server.GetPartition(s.ownerOf(other), &tenancyv1.GetPartitionRequest{Id: crossParented.GetID()})
 	s.Require().Error(err)
 	s.Equal(connect.CodePermissionDenied, connect.CodeOf(err))
+}
+
+// authority_boundary must be a JSON boolean, for every caller and on both
+// create and update; anything else would be stored yet read as no boundary.
+func (s *TargetAuthorizationTestSuite) TestAuthorityBoundary_MustBeBoolean() {
+	f := s.newTenant()
+	srv := s.SuiteDeps.Server
+	admin := s.platformAdmin()
+	for name, value := range map[string]any{
+		"string true": "true",
+		"number":      1,
+		"object":      map[string]any{},
+	} {
+		props, err := structpb.NewStruct(map[string]any{partitionpolicy.PropertyAuthorityBoundary: value})
+		s.Require().NoError(err)
+		for callerName, ctx := range map[string]context.Context{"platform admin": admin, "root owner": s.ownerOf(f)} {
+			s.Run(name+"/"+callerName, func() {
+				_, err := srv.CreatePartition(ctx, &tenancyv1.CreatePartitionRequest{
+					TenantId: f.tenant.GetID(), ParentId: f.root.GetID(), Name: "typed", Properties: props})
+				s.Equal(connect.CodeInvalidArgument, connect.CodeOf(err), "create")
+
+				_, err = srv.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{Id: f.child.GetID(), Properties: props})
+				s.Equal(connect.CodeInvalidArgument, connect.CodeOf(err), "update")
+			})
+		}
+	}
+	child, err := s.SuiteDeps.PartitionRepo.GetByID(s.skip(), f.child.GetID())
+	s.Require().NoError(err)
+	s.NotContains(child.Properties, partitionpolicy.PropertyAuthorityBoundary, "nothing was stored")
+
+	boolProps := func(value bool) *structpb.Struct {
+		props, structErr := structpb.NewStruct(map[string]any{partitionpolicy.PropertyAuthorityBoundary: value})
+		s.Require().NoError(structErr)
+		return props
+	}
+	// A boolean change is still the platform's alone.
+	_, err = srv.UpdatePartition(s.ownerOf(f), &tenancyv1.UpdatePartitionRequest{Id: f.child.GetID(), Properties: boolProps(true)})
+	s.Equal(connect.CodePermissionDenied, connect.CodeOf(err))
+	_, err = srv.UpdatePartition(admin, &tenancyv1.UpdatePartitionRequest{Id: f.child.GetID(), Properties: boolProps(true)})
+	s.Require().NoError(err)
+	_, err = srv.CreatePartition(admin, &tenancyv1.CreatePartitionRequest{
+		TenantId: f.tenant.GetID(), ParentId: f.root.GetID(), Name: "walled", Properties: boolProps(true)})
+	s.Require().NoError(err)
 }
