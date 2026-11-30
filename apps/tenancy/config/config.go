@@ -24,4 +24,10 @@ type TenancyConfig struct {
 
 	ProfileServiceURI                   string `envDefault:"127.0.0.1:7010" env:"PROFILE_SERVICE_URI"`
 	ProfileServiceWorkloadAPITargetPath string `envDefault:"/ns/profile/sa/service-profile" env:"PROFILE_SERVICE_WORKLOAD_API_TARGET_PATH"`
+
+	// AccessBootstrapGrants is a JSON array of declarative access grants the
+	// setup Job applies through the normal access flow, e.g.
+	// [{"partition_id":"…","contact":"someone@example.com","role":"owner"}]
+	// (contact or profile_id). Read by the setup Job only.
+	AccessBootstrapGrants string `env:"ACCESS_BOOTSTRAP_GRANTS"`
 }
