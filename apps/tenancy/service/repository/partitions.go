@@ -83,7 +83,8 @@ func (pr *partitionRepository) GetTenantRoot(ctx context.Context, tenantID strin
 	err := pr.Pool().DB(ctx, true).
 		Joins("LEFT JOIN partitions AS parent ON parent.id = partitions.parent_id AND parent.deleted_at IS NULL").
 		Where("partitions.tenant_id = ?", tenantID).
-		Where("partitions.parent_id IS NULL OR partitions.parent_id = '' OR parent.id IS NULL OR parent.tenant_id <> partitions.tenant_id").
+		Where("partitions.parent_id IS NULL OR partitions.parent_id = '' OR partitions.parent_id = partitions.id " +
+			"OR parent.id IS NULL OR parent.tenant_id <> partitions.tenant_id").
 		Order("partitions.created_at, partitions.id").
 		First(&partition).Error
 	if err != nil {

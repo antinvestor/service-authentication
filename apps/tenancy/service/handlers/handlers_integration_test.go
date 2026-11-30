@@ -434,10 +434,8 @@ func (s *HandlerTestSuite) TestGetPartitionParents_Success() {
 			err := deps.PartitionRepo.Create(ctx, child)
 			s.Require().NoError(err)
 
+			// The parent's owner may view the child: authority walks down.
 			ctx = s.seedOwner(ctx, svc, tenantID, parent.GetID(), profileID)
-			// The parent's roles reach the child through the inheritance tuples
-			// partition sync writes; the child here is created directly.
-			s.SeedTenantRole(ctx, svc, tenantID, child.GetID(), profileID, authz.RoleOwner)
 
 			req := &tenancyv1.GetPartitionParentsRequest{Id: child.GetID()}
 			resp, err := deps.Server.GetPartitionParents(ctx, req)

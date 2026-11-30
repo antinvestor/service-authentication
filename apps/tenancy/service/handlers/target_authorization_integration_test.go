@@ -18,6 +18,7 @@ import (
 	"context"
 	"testing"
 
+	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	tenancyv2 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v2"
 	"connectrpc.com/connect/v2"
@@ -30,6 +31,7 @@ import (
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/suite"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
 // TargetAuthorizationTestSuite checks the access, access-role, page,
@@ -54,15 +56,18 @@ func (s *TargetAuthorizationTestSuite) skip() context.Context {
 	return security.SkipTenancyChecksOnClaims(s.SuiteCtx)
 }
 
-// tenantFixture is a tenant with a root partition and a child, an access
-// record with a role in the child, and a page in the child.
+// tenantFixture is a tenant with a root partition and a child, and in the
+// child: an access record with a role, a page, an OAuth client and a service
+// account.
 type tenantFixture struct {
-	tenant     *models.Tenant
-	root       *models.Partition
-	child      *models.Partition
-	access     *models.Access
-	accessRole *models.AccessRole
-	page       *models.Page
+	tenant         *models.Tenant
+	root           *models.Partition
+	child          *models.Partition
+	access         *models.Access
+	accessRole     *models.AccessRole
+	page           *models.Page
+	clientID       string
+	serviceAccount string
 }
 
 func (s *TargetAuthorizationTestSuite) newTenant() tenantFixture {
@@ -81,7 +86,53 @@ func (s *TargetAuthorizationTestSuite) newTenant() tenantFixture {
 	s.Require().NoError(deps.AccessRoleRepo.Create(s.skip(), f.accessRole))
 	f.page = &models.Page{Name: "home-" + util.IDString(), HTML: "<p>x</p>", BaseModel: stamp}
 	s.Require().NoError(deps.PageRepo.Create(s.skip(), f.page))
+
+	partitionCtx := s.WithAuthClaims(s.SuiteCtx, f.tenant.GetID(), f.child.GetID(), util.IDString())
+	client, err := deps.AuthContractBusiness.CreateOAuthClient(partitionCtx, oauthClientRequest(f.child.GetID()))
+	s.Require().NoError(err)
+	f.clientID = client.GetData().GetId()
+	account, err := deps.AuthContractBusiness.CreateServiceAccount(partitionCtx,
+		serviceAccountRequest(f.child.GetID(), deps.Profiles.Add(profilev1.ProfileType_BOT)))
+	s.Require().NoError(err)
+	f.serviceAccount = account.GetData().GetId()
 	return f
+}
+
+func oauthClientRequest(partitionID string) *tenancyv2.CreateOAuthClientRequest {
+	return &tenancyv2.CreateOAuthClientRequest{
+		PartitionId: partitionID,
+		Name:        "browser-" + util.RandomAlphaNumericString(6),
+		Type:        "public",
+		Configuration: &tenancyv2.OAuthClientConfiguration{
+			GrantTypes:              []string{"authorization_code", "refresh_token"},
+			ResponseTypes:           []string{"code"},
+			RedirectUris:            []string{"https://app.example.test/callback"},
+			ResourceRecipients:      []string{"https://api.example.test/profile"},
+			TokenEndpointAuthMethod: "none",
+		},
+	}
+}
+
+func serviceAccountRequest(partitionID, profileID string) *tenancyv2.CreateServiceAccountRequest {
+	return &tenancyv2.CreateServiceAccountRequest{
+		PartitionId: partitionID,
+		ProfileId:   profileID,
+		Name:        "bot-" + util.RandomAlphaNumericString(6),
+		Type:        "external",
+		OauthClient: &tenancyv2.OAuthClientConfiguration{
+			GrantTypes:              []string{"client_credentials"},
+			ResourceRecipients:      []string{"https://api.example.test/profile"},
+			TokenEndpointAuthMethod: "client_secret_post",
+		},
+		AuthorizationPolicy: &tenancyv2.ServiceAuthorizationPolicyInput{
+			SchemaVersion: models.AuthorizationPolicySchemaVersion,
+			Grants: []*tenancyv2.ServiceAuthorizationGrant{{
+				Namespace:   "service_profile",
+				Permissions: []string{"profile_view"},
+				Scope:       tenancyv2.AuthorizationScope_AUTHORIZATION_SCOPE_PARTITION_ONLY,
+			}},
+		},
+	}
 }
 
 func (s *TargetAuthorizationTestSuite) newPartition(tenantID, parentID string) *models.Partition {
@@ -94,15 +145,18 @@ func (s *TargetAuthorizationTestSuite) newPartition(tenantID, parentID string) *
 	return partition
 }
 
-// ownerOf is an internal caller (a tenant-homed service account, say) owning
-// the tenant root partition; roles on the root reach the child through the
-// inheritance tuples, seeded here directly.
+// ownerOf is an internal caller (a tenant-homed service account, say) holding
+// the owner role on the tenant root partition only, as production writes it:
+// its authority over the child comes from the ancestor walk, not from tuples
+// on the child.
 func (s *TargetAuthorizationTestSuite) ownerOf(f tenantFixture) context.Context {
+	return s.ownerOn(f.tenant.GetID(), f.root.GetID())
+}
+
+func (s *TargetAuthorizationTestSuite) ownerOn(tenantID, partitionID string) context.Context {
 	profileID := util.IDString()
-	for _, partition := range []*models.Partition{f.root, f.child} {
-		s.SeedTenantRole(s.SuiteCtx, s.SuiteSvc, f.tenant.GetID(), partition.GetID(), profileID, authz.RoleOwner)
-	}
-	return s.WithAuthClaimsAndRoles(s.SuiteCtx, f.tenant.GetID(), f.root.GetID(), profileID, []string{"internal"})
+	s.SeedTenantRole(s.SuiteCtx, s.SuiteSvc, tenantID, partitionID, profileID, authz.RoleOwner)
+	return s.WithAuthClaimsAndRoles(s.SuiteCtx, tenantID, partitionID, profileID, []string{"internal"})
 }
 
 func (s *TargetAuthorizationTestSuite) platformAdmin() context.Context {
@@ -116,8 +170,7 @@ type rpcCall func(ctx context.Context, f tenantFixture) error
 // readAndMutateCalls is every target-checked RPC, run against fixture f.
 func (s *TargetAuthorizationTestSuite) readAndMutateCalls() map[string]rpcCall {
 	srv := s.SuiteDeps.Server
-	contract, err := handlers.NewAuthContractServer(srv, "https://api.example.test")
-	s.Require().NoError(err)
+	contract := handlers.NewAuthContractServerForTest(srv, s.SuiteDeps.AuthContractBusiness)
 	return map[string]rpcCall{
 		"CreateAccess": func(ctx context.Context, f tenantFixture) error {
 			req := &tenancyv1.CreateAccessRequest{ProfileId: util.IDString()}
@@ -197,6 +250,52 @@ func (s *TargetAuthorizationTestSuite) readAndMutateCalls() map[string]rpcCall {
 			req := &tenancyv2.ListOAuthClientsRequest{}
 			req.SetPartitionId(f.child.GetID())
 			_, err := contract.ListOAuthClients(ctx, req)
+			return err
+		},
+		"CreateOAuthClient": func(ctx context.Context, f tenantFixture) error {
+			_, err := contract.CreateOAuthClient(ctx, oauthClientRequest(f.child.GetID()))
+			return err
+		},
+		"GetOAuthClient": func(ctx context.Context, f tenantFixture) error {
+			req := &tenancyv2.GetOAuthClientRequest{}
+			req.SetId(f.clientID)
+			_, err := contract.GetOAuthClient(ctx, req)
+			return err
+		},
+		"UpdateOAuthClient": func(ctx context.Context, f tenantFixture) error {
+			_, err := contract.UpdateOAuthClient(ctx, &tenancyv2.UpdateOAuthClientRequest{
+				Id: f.clientID, Name: "renamed-" + util.RandomAlphaNumericString(6),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"name"}}})
+			return err
+		},
+		"RemoveOAuthClient": func(ctx context.Context, f tenantFixture) error {
+			_, err := contract.RemoveOAuthClient(ctx, &tenancyv2.RemoveOAuthClientRequest{Id: f.clientID})
+			return err
+		},
+		"CreateServiceAccount": func(ctx context.Context, f tenantFixture) error {
+			_, err := contract.CreateServiceAccount(ctx,
+				serviceAccountRequest(f.child.GetID(), s.SuiteDeps.Profiles.Add(profilev1.ProfileType_BOT)))
+			return err
+		},
+		"GetServiceAccount": func(ctx context.Context, f tenantFixture) error {
+			req := &tenancyv2.GetServiceAccountRequest{}
+			req.SetId(f.serviceAccount)
+			_, err := contract.GetServiceAccount(ctx, req)
+			return err
+		},
+		"UpdateServiceAccount": func(ctx context.Context, f tenantFixture) error {
+			_, err := contract.UpdateServiceAccount(ctx, &tenancyv2.UpdateServiceAccountRequest{
+				Id: f.serviceAccount, Name: "renamed-" + util.RandomAlphaNumericString(6),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"name"}}})
+			return err
+		},
+		"RemoveServiceAccount": func(ctx context.Context, f tenantFixture) error {
+			_, err := contract.RemoveServiceAccount(ctx, &tenancyv2.RemoveServiceAccountRequest{Id: f.serviceAccount})
+			return err
+		},
+		"ReconcileServiceAccountAuthorization": func(ctx context.Context, f tenantFixture) error {
+			_, err := contract.ReconcileServiceAccountAuthorization(ctx,
+				&tenancyv2.ReconcileServiceAccountAuthorizationRequest{Id: f.serviceAccount})
 			return err
 		},
 		"ListServiceAccounts": func(ctx context.Context, f tenantFixture) error {
@@ -363,4 +462,62 @@ func (s *TargetAuthorizationTestSuite) TestCreateAccessRole_RoleMustBelongToTheA
 	s.Equal(connect.CodePermissionDenied, connect.CodeOf(err))
 	_, err = s.SuiteDeps.AccessRoleRepo.GetByID(s.skip(), other.accessRole.GetID())
 	s.Require().NoError(err)
+}
+
+// A role on a partition covers its descendants (the walk up the ancestor
+// chain), not its siblings, and never another tenant.
+func (s *TargetAuthorizationTestSuite) TestAncestorAuthority_ReachesDescendantsOnly() {
+	f, other := s.newTenant(), s.newTenant()
+	grandchild := s.newPartition(f.tenant.GetID(), f.child.GetID())
+	sibling := s.newPartition(f.tenant.GetID(), f.root.GetID())
+	callers := map[string]struct {
+		ctx     context.Context
+		allowed bool
+	}{
+		"owner of the tenant root":     {ctx: s.ownerOf(f), allowed: true},
+		"owner of a sibling partition": {ctx: s.ownerOn(f.tenant.GetID(), sibling.GetID())},
+		"owner in another tenant":      {ctx: s.ownerOf(other)},
+	}
+	srv := s.SuiteDeps.Server
+	calls := map[string]func(ctx context.Context, partitionID string) error{
+		"GetPartition": func(ctx context.Context, partitionID string) error {
+			_, err := srv.GetPartition(ctx, &tenancyv1.GetPartitionRequest{Id: partitionID})
+			return err
+		},
+		"UpdatePartition": func(ctx context.Context, partitionID string) error {
+			_, err := srv.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{Id: partitionID, Name: "renamed"})
+			return err
+		},
+		"CreatePartition": func(ctx context.Context, partitionID string) error {
+			_, err := srv.CreatePartition(ctx, &tenancyv1.CreatePartitionRequest{
+				TenantId: f.tenant.GetID(), ParentId: partitionID, Name: "nested"})
+			return err
+		},
+		"CreateAccess": func(ctx context.Context, partitionID string) error {
+			req := &tenancyv1.CreateAccessRequest{ProfileId: util.IDString()}
+			req.SetPartitionId(partitionID)
+			_, err := srv.CreateAccess(ctx, req)
+			return err
+		},
+		"CreatePage": func(ctx context.Context, partitionID string) error {
+			_, err := srv.CreatePage(ctx, &tenancyv1.CreatePageRequest{
+				PartitionId: partitionID, Name: "p-" + util.IDString(), Html: "<p/>"})
+			return err
+		},
+	}
+	for targetName, target := range map[string]*models.Partition{"child": f.child, "grandchild": grandchild} {
+		for callerName, caller := range callers {
+			for callName, call := range calls {
+				s.Run(targetName+"/"+callerName+"/"+callName, func() {
+					err := call(caller.ctx, target.GetID())
+					if caller.allowed {
+						s.Require().NoError(err)
+						return
+					}
+					s.Require().Error(err)
+					s.Equal(connect.CodePermissionDenied, connect.CodeOf(err), err.Error())
+				})
+			}
+		}
+	}
 }

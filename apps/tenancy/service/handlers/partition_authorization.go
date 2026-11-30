@@ -24,6 +24,7 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
+	"github.com/antinvestor/service-authentication/pkg/partitionpolicy"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/security/authorizer"
@@ -38,11 +39,17 @@ import (
 // A caller holds a permission over a target partition when Keto grants it
 // (service_tenancy, subject = the caller's profile id from verified claims)
 // on one of:
-//   - the target partition itself;
-//   - the target's tenant root partition, when the target is a top-level
+//   - the target partition itself, or one of its ancestors in the same
+//     tenant (a role on a parent covers its children);
+//   - the tenant root partition, when the walk ends at a top-level
 //     (parentless) partition other than the root: whoever may create
 //     top-level partitions in a tenant may manage them;
 //   - the platform root partition (platform administrators).
+//
+// An authority boundary (partition property authority_boundary=true, see
+// partitionpolicy) stops the walk: authority above it, including the tenant
+// root's, does not reach the boundary partition or its descendants. Only
+// holders on the boundary or below it, and platform authority, do.
 //
 // Creating a child of a partition is also allowed to a service account whose
 // policy grants partition_manage on that partition's descendants
@@ -116,27 +123,122 @@ func (a *partitionAuthorizer) authorize(ctx context.Context, permission string, 
 	return a.denied(ctx, permission, target.TenantID, target.GetID())
 }
 
-// permits reports whether the caller holds permission over target: on the
-// target, on its tenant root when target is another top-level partition, or
-// on the platform root.
+// maxAuthorityDepth bounds the ancestor walk; real partition trees are a few
+// levels deep.
+const maxAuthorityDepth = 16
+
+// maxKetoBatch is Keto's batch-check size limit.
+const maxKetoBatch = 10
+
+// permits reports whether the caller holds permission over target. Holders on
+// any of the target's authority partitions qualify (see authorityPartitions),
+// as does platform authority. All of them are checked in one Keto batch.
 func (a *partitionAuthorizer) permits(ctx context.Context, permission string, target *models.Partition) (bool, error) {
-	allowed, err := a.allowed(ctx, permission, target.TenantID, target.GetID())
-	if err != nil || allowed {
-		return allowed, err
+	return a.permitsCached(ctx, permission, target, map[string]*models.Partition{})
+}
+
+func (a *partitionAuthorizer) permitsCached(
+	ctx context.Context, permission string, target *models.Partition, cache map[string]*models.Partition,
+) (bool, error) {
+	profileID := callerProfileID(ctx)
+	if profileID == "" {
+		return false, authorizer.ErrInvalidSubject
 	}
-	if target.ParentID == "" {
-		root, rootErr := a.tenantRoot(ctx, target.TenantID)
-		if rootErr != nil {
-			return false, rootErr
+	chain, err := a.authorityPartitions(ctx, target, cache)
+	if err != nil {
+		return false, err
+	}
+	requests := make([]security.CheckRequest, 0, len(chain)+1)
+	for _, partition := range chain {
+		requests = append(requests, checkRequest(permission, partition.TenantID, partition.GetID(), profileID))
+	}
+	requests = append(requests, checkRequest(permission, authz.RootTenantID, authz.RootPartitionID, profileID))
+	for start := 0; start < len(requests); start += maxKetoBatch {
+		batch := requests[start:min(start+maxKetoBatch, len(requests))]
+		results, batchErr := a.authorizer.BatchCheck(ctx, batch)
+		if batchErr != nil {
+			return false, fmt.Errorf("check %s on %s/%s: %w", permission, target.TenantID, target.GetID(), batchErr)
 		}
-		if root != nil && root.GetID() != target.GetID() {
-			allowed, err = a.allowed(ctx, permission, root.TenantID, root.GetID())
-			if err != nil || allowed {
-				return allowed, err
+		for _, result := range results {
+			if result.Allowed {
+				return true, nil
 			}
 		}
 	}
-	return a.platform(ctx, permission)
+	return false, nil
+}
+
+// authorityPartitions lists the partitions whose permission holders hold it
+// over target, nearest first:
+//   - the target and its ancestors in the same tenant (a role on a parent
+//     covers its children; the OPL has no parent-to-child role inheritance,
+//     and SA grants are materialised per partition, so the walk does it);
+//   - for a top-level partition other than the tenant root, the tenant root.
+//
+// The walk stops at an authority boundary (partitionpolicy.AuthorityBoundary):
+// the boundary partition is included, nothing above it is, and no tenant-root
+// fallback applies. cache holds partitions loaded during one request.
+func (a *partitionAuthorizer) authorityPartitions(
+	ctx context.Context, target *models.Partition, cache map[string]*models.Partition,
+) ([]*models.Partition, error) {
+	chain := []*models.Partition{target}
+	seen := map[string]struct{}{target.GetID(): {}}
+	current := target
+	for range maxAuthorityDepth {
+		if partitionpolicy.AuthorityBoundary(current.Properties) || current.ParentID == "" {
+			break
+		}
+		if _, loop := seen[current.ParentID]; loop {
+			break // a partition listed as its own ancestor
+		}
+		seen[current.ParentID] = struct{}{}
+		parent, err := a.cachedPartition(ctx, current.ParentID, cache)
+		if err != nil {
+			return nil, err
+		}
+		if parent == nil || parent.TenantID != target.TenantID {
+			break
+		}
+		chain = append(chain, parent)
+		current = parent
+	}
+	if current.ParentID != "" || partitionpolicy.AuthorityBoundary(current.Properties) {
+		return chain, nil
+	}
+	root, err := a.tenantRoot(ctx, target.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	if root != nil && root.GetID() != current.GetID() {
+		chain = append(chain, root)
+	}
+	return chain, nil
+}
+
+func (a *partitionAuthorizer) cachedPartition(
+	ctx context.Context, partitionID string, cache map[string]*models.Partition,
+) (*models.Partition, error) {
+	if partition, ok := cache[partitionID]; ok {
+		return partition, nil
+	}
+	partition, err := a.partitionRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), partitionID)
+	if err != nil {
+		if data.ErrorIsNoRows(err) {
+			cache[partitionID] = nil
+			return nil, nil
+		}
+		return nil, fmt.Errorf("load partition %s: %w", partitionID, err)
+	}
+	cache[partitionID] = partition
+	return partition, nil
+}
+
+func checkRequest(permission, tenantID, partitionID, profileID string) security.CheckRequest {
+	return security.CheckRequest{
+		Object:     security.ObjectRef{Namespace: authz.NamespaceTenancy, ID: tenancyPath(tenantID, partitionID)},
+		Permission: permission,
+		Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: profileID},
+	}
 }
 
 // platform reports whether the caller holds permission on the platform root
@@ -184,6 +286,7 @@ type partitionFilter struct {
 	permission string
 	platform   bool
 	answers    map[string]bool
+	partitions map[string]*models.Partition
 }
 
 func (a *partitionAuthorizer) filter(ctx context.Context, permission string) (*partitionFilter, error) {
@@ -191,7 +294,10 @@ func (a *partitionAuthorizer) filter(ctx context.Context, permission string) (*p
 	if err != nil {
 		return nil, err
 	}
-	return &partitionFilter{authorizer: a, permission: permission, platform: platform, answers: map[string]bool{}}, nil
+	return &partitionFilter{
+		authorizer: a, permission: permission, platform: platform,
+		answers: map[string]bool{}, partitions: map[string]*models.Partition{},
+	}, nil
 }
 
 func (f *partitionFilter) allows(ctx context.Context, partitionID string) (bool, error) {
@@ -201,15 +307,15 @@ func (f *partitionFilter) allows(ctx context.Context, partitionID string) (bool,
 	if answer, ok := f.answers[partitionID]; ok {
 		return answer, nil
 	}
-	target, err := f.authorizer.partitionRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), partitionID)
+	target, err := f.authorizer.cachedPartition(ctx, partitionID, f.partitions)
 	if err != nil {
-		if data.ErrorIsNoRows(err) {
-			f.answers[partitionID] = false
-			return false, nil
-		}
 		return false, err
 	}
-	answer, err := f.authorizer.permits(ctx, f.permission, target)
+	if target == nil {
+		f.answers[partitionID] = false
+		return false, nil
+	}
+	answer, err := f.authorizer.permitsCached(ctx, f.permission, target, f.partitions)
 	if err != nil {
 		return false, err
 	}

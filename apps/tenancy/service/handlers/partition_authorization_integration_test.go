@@ -390,3 +390,67 @@ func (s *PartitionAuthorizationTestSuite) TestPlatformAdmin_ManagesEveryTenant()
 	_, err = s.SuiteDeps.Server.RemovePartition(ctx, &tenancyv1.RemovePartitionRequest{Id: first.GetData().GetId()})
 	s.Require().NoError(err)
 }
+
+// The Stawi CV Hire container is an authority boundary: a Stawi CV tenant
+// admin (owner of the tenant root d7gi6lkpf2t67dlsqreg) reaches neither the
+// container nor a workspace below it, while service_ats keeps managing
+// workspaces and the admin keeps its other partitions.
+func (s *PartitionAuthorizationTestSuite) TestStawiCVTenantAdmin_CannotReachHireContainer() {
+	workspace := s.createWorkspace(s.atsCtx())
+	stray := s.partition(stawiCVTenantID, "")
+	admin := util.IDString()
+	s.SeedTenantRole(s.SuiteCtx, s.SuiteSvc, stawiCVTenantID, stawiCVPartitionID, admin, authz.RoleOwner)
+	ctx := s.WithAuthClaimsAndRoles(s.SuiteCtx, stawiCVTenantID, stawiCVPartitionID, admin, []string{"internal"})
+	srv := s.SuiteDeps.Server
+
+	createAccess := func(partitionID string) error {
+		req := &tenancyv1.CreateAccessRequest{ProfileId: admin}
+		req.SetPartitionId(partitionID)
+		_, err := srv.CreateAccess(ctx, req)
+		return err
+	}
+	for name, call := range map[string]func() error{
+		"update the container": func() error {
+			_, err := srv.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{Id: hireContainerID, Name: "mine"})
+			return err
+		},
+		"create under the container": func() error {
+			_, err := srv.CreatePartition(ctx, &tenancyv1.CreatePartitionRequest{
+				TenantId: stawiCVTenantID, ParentId: hireContainerID, Name: "x"})
+			return err
+		},
+		"read the container": func() error {
+			_, err := srv.GetPartition(ctx, &tenancyv1.GetPartitionRequest{Id: hireContainerID})
+			return err
+		},
+		"join the container": func() error { return createAccess(hireContainerID) },
+		"join a workspace":   func() error { return createAccess(workspace.GetId()) },
+		"read a workspace": func() error {
+			_, err := srv.GetPartition(ctx, &tenancyv1.GetPartitionRequest{Id: workspace.GetId()})
+			return err
+		},
+		"remove a workspace": func() error {
+			_, err := srv.RemovePartition(ctx, &tenancyv1.RemovePartitionRequest{Id: workspace.GetId()})
+			return err
+		},
+	} {
+		s.Run(name, func() {
+			err := call()
+			s.Require().Error(err)
+			s.Equal(connect.CodePermissionDenied, connect.CodeOf(err), err.Error())
+		})
+	}
+
+	// Outside the boundary the admin's authority is intact.
+	_, err := srv.GetPartition(ctx, &tenancyv1.GetPartitionRequest{Id: stawiCVPartitionID})
+	s.Require().NoError(err)
+	_, err = srv.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{Id: stray.GetID(), Name: "tidied"})
+	s.Require().NoError(err, "a top-level partition outside the boundary is the tenant root's")
+
+	// service_ats still manages the workspace.
+	s.Require().Eventually(func() bool {
+		return s.allowed(authz.NamespaceTenancy, stawiCVTenantID, workspace.GetId(), authz.PermissionPartitionManage)
+	}, 30*time.Second, 200*time.Millisecond)
+	_, err = srv.RemovePartition(s.atsCtx(), &tenancyv1.RemovePartitionRequest{Id: workspace.GetId()})
+	s.Require().NoError(err)
+}

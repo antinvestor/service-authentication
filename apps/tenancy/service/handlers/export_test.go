@@ -18,6 +18,7 @@ import (
 	"context"
 
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 )
 
 // The list RPCs stream through generated stream types that tests cannot
@@ -50,4 +51,10 @@ func ListPageForTest(s *TenancyServer, ctx context.Context, req *tenancyv1.ListP
 func ListTenantForTest(s *TenancyServer, ctx context.Context, req *tenancyv1.ListTenantRequest) ([]*tenancyv1.TenantObject, error) {
 	response, err := s.listTenant(ctx, req)
 	return response, s.toAPIError(err)
+}
+
+// NewAuthContractServerForTest serves the v2 RPCs over a supplied business
+// layer (tests use one backed by a fake profile directory).
+func NewAuthContractServerForTest(parent *TenancyServer, businessLayer business.AuthContractBusiness) *AuthContractServer {
+	return &AuthContractServer{business: businessLayer, parent: parent}
 }

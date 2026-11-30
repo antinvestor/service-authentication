@@ -126,21 +126,7 @@ func (prtSrv *TenancyServer) listPartition(
 	if err != nil {
 		return nil, err
 	}
-	filter, err := prtSrv.partitionAuthz.filter(ctx, authz.PermissionPartitionView)
-	if err != nil {
-		return nil, err
-	}
-	visible := make([]*tenancyv1.PartitionObject, 0, len(partitions))
-	for _, partition := range partitions {
-		allowed, allowErr := filter.allows(ctx, partition.GetId())
-		if allowErr != nil {
-			return nil, allowErr
-		}
-		if allowed {
-			visible = append(visible, partition)
-		}
-	}
-	return visible, nil
+	return prtSrv.visiblePartitions(ctx, partitions)
 }
 
 func (prtSrv *TenancyServer) CreatePartition(
@@ -177,11 +163,17 @@ func (prtSrv *TenancyServer) GetPartitionParents(
 	if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionPartitionView, req.GetId(), "id"); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
-	partition, err := prtSrv.PartitionBusiness.GetPartitionParents(ctx, req)
+	parents, err := prtSrv.PartitionBusiness.GetPartitionParents(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
-	return &tenancyv1.GetPartitionParentsResponse{Data: partition}, nil
+	// Ancestors may sit outside what the caller may see (a tenant root's
+	// parent is the platform root); return only those it may view.
+	visible, err := prtSrv.visiblePartitions(ctx, parents)
+	if err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	return &tenancyv1.GetPartitionParentsResponse{Data: visible}, nil
 }
 
 func (prtSrv *TenancyServer) UpdatePartition(
@@ -273,4 +265,26 @@ func (prtSrv *TenancyServer) authorizePartitionRole(ctx context.Context, roleID 
 		return err
 	}
 	return prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionRolesManage, role.PartitionID)
+}
+
+// visiblePartitions keeps the partitions the caller holds partition_view over.
+func (prtSrv *TenancyServer) visiblePartitions(
+	ctx context.Context,
+	partitions []*tenancyv1.PartitionObject,
+) ([]*tenancyv1.PartitionObject, error) {
+	filter, err := prtSrv.partitionAuthz.filter(ctx, authz.PermissionPartitionView)
+	if err != nil {
+		return nil, err
+	}
+	visible := make([]*tenancyv1.PartitionObject, 0, len(partitions))
+	for _, partition := range partitions {
+		allowed, allowErr := filter.allows(ctx, partition.GetId())
+		if allowErr != nil {
+			return nil, allowErr
+		}
+		if allowed {
+			visible = append(visible, partition)
+		}
+	}
+	return visible, nil
 }
