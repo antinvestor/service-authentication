@@ -284,7 +284,7 @@ func (h *AuthServer) handleNativeTokenExchange(ctx context.Context, r *http.Requ
 		return nil, oauthErr(http.StatusBadRequest, "invalid_grant", "subject issuer is not enabled for this client")
 	}
 
-	rate := h.CheckLoginRateLimit(ctx, nativeRateLimitKey(clientID, issuer, clientIP(r)))
+	rate := h.CheckLoginRateLimit(ctx, nativeRateLimitKey(clientID, issuer, rateLimitIP(r)))
 	if !rate.Allowed {
 		util.Log(ctx).WithField("client_id", clientID).WithField("subject_issuer", issuer).
 			Warn("native credential exchange rate limited")
@@ -373,7 +373,7 @@ func (h *AuthServer) handleNativeTokenExchange(ctx context.Context, r *http.Requ
 		return nil, oauthErr(http.StatusBadGateway, "server_error", "hydra token issuance failed")
 	}
 
-	h.ResetLoginRateLimit(ctx, nativeRateLimitKey(clientID, issuer, clientIP(r)))
+	h.ResetLoginRateLimit(ctx, nativeRateLimitKey(clientID, issuer, rateLimitIP(r)))
 	util.Log(ctx).
 		WithField("client_id", clientID).
 		WithField("provider", identity.Provider).

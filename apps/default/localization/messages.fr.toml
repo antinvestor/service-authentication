@@ -226,3 +226,9 @@ one = "Contacter le Support"
 # Codes
 [code_404]
 one = "404"
+
+[error_turnstile_failed]
+one = "Nous n'avons pas pu confirmer que vous êtes humain. Veuillez effectuer la vérification de sécurité et réessayer."
+
+[error_turnstile_unavailable]
+one = "La vérification de sécurité est temporairement indisponible. Veuillez réessayer dans un instant."

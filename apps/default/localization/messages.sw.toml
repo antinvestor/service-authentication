@@ -226,3 +226,9 @@ one = "Wasiliana na Msaada"
 # Codes
 [code_404]
 one = "404"
+
+[error_turnstile_failed]
+one = "Hatukuweza kuthibitisha kuwa wewe ni binadamu. Tafadhali kamilisha ukaguzi wa usalama ujaribu tena."
+
+[error_turnstile_unavailable]
+one = "Ukaguzi wa usalama haupatikani kwa sasa. Tafadhali jaribu tena baada ya muda mfupi."
