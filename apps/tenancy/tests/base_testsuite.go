@@ -142,6 +142,10 @@ type BaseTestSuite struct {
 	// fresh database before the tenancy setup bootstrap runs.
 	UnregisteredTenancyNamespace bool
 
+	// SetupOnly builds the service the way the setup Job does: Init without
+	// Run, so the events queue (and its publishers) are never started.
+	SetupOnly bool
+
 	// Suite-level service (set by CreateSuiteService, used to share one service across all tests).
 	SuiteCtx  context.Context
 	SuiteSvc  *frame.Service
@@ -393,7 +397,9 @@ func (bs *BaseTestSuite) createServiceInternal(
 
 	// WithNoopDriver: Run completes after startups (events/queues) finish.
 	// No goroutine — that is the test-driver contract (frame v2.0.3+).
-	require.NoError(t, svc.Run(ctx, ""))
+	if !bs.SetupOnly {
+		require.NoError(t, svc.Run(ctx, ""))
+	}
 
 	// Sync seeded records to Hydra so SA credentials work for service-to-service auth.
 	// Must happen after migrations and before any OAuth2-authenticated calls.

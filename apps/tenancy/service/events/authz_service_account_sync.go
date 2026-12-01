@@ -56,6 +56,10 @@ type AuthzServiceAccountSyncEvent struct {
 	eventsMan            fevents.Manager
 	authorizer           security.Authorizer
 	concurrency          chan struct{}
+	// deferClientSync is set in the setup process, which never runs the
+	// events queue: removing a finalised account's Hydra client is left to
+	// client sync (/_internal/sync/clients re-queues pending removals).
+	deferClientSync bool
 }
 
 func NewAuthzServiceAccountSyncEventHandler(
@@ -304,11 +308,33 @@ func (e *AuthzServiceAccountSyncEvent) Execute(ictx context.Context, payload any
 		if finalizeErr != nil {
 			return finalizeErr
 		}
-		if emitErr := e.eventsMan.Emit(ctx, EventKeyClientSynchronization, data.JSONMap{"id": clientID}); emitErr != nil {
-			return fmt.Errorf("enqueue Hydra client removal: %w", emitErr)
-		}
+		e.queueHydraClientRemoval(ctx, clientID)
 	}
 	return nil
+}
+
+// DeferClientSync makes the handler leave Hydra client removal to client
+// sync. The setup process calls it: it never runs the events queue, so an
+// Emit there fails ("publisher ... not found").
+func (e *AuthzServiceAccountSyncEvent) DeferClientSync() *AuthzServiceAccountSyncEvent {
+	e.deferClientSync = true
+	return e
+}
+
+// queueHydraClientRemoval asks client sync to delete the removed account's
+// Hydra client. The removal is already committed, so a failure here only
+// delays the Hydra side: the soft-deleted client stays pending removal and
+// /_internal/sync/clients re-queues it. Retrying the policy could not help,
+// since the account no longer exists.
+func (e *AuthzServiceAccountSyncEvent) queueHydraClientRemoval(ctx context.Context, clientID string) {
+	logger := util.Log(ctx).WithField("client_db_id", clientID)
+	if e.deferClientSync || e.eventsMan == nil {
+		logger.Info("Hydra client removal left to client sync")
+		return
+	}
+	if err := e.eventsMan.Emit(ctx, EventKeyClientSynchronization, data.JSONMap{"id": clientID}); err != nil {
+		logger.WithError(err).Warn("could not queue Hydra client removal; client sync will retry it")
+	}
 }
 
 func authorizationPolicyGeneration(payload data.JSONMap) int64 {

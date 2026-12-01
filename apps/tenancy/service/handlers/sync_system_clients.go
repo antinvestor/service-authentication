@@ -101,6 +101,13 @@ func (prtSrv *TenancyServer) executeSyncClients(rw http.ResponseWriter, req *htt
 		response["client_hydra_sync_error"] = err.Error()
 	}
 
+	// Remove the Hydra clients of removed service accounts and deleted clients.
+	err = business.ReQueueDeletedClientsForHydraRemoval(ctx, prtSrv.ClientRepo, prtSrv.eventsMan)
+	if err != nil {
+		log.WithError(err).Error("internal service error queueing Hydra client removals")
+		response["client_hydra_removal_error"] = err.Error()
+	}
+
 	// Reconcile normalised service-account authorization policies.
 	err = business.ReQueueServiceAccountPolicies(
 		ctx,

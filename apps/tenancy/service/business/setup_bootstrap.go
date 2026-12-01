@@ -97,7 +97,7 @@ func RunSetupBootstrap(ctx context.Context, deps SetupBootstrapDeps) error {
 		deps.AuthContractRepo,
 		registry.EventsManager,
 		registry.Authorizer,
-	)
+	).DeferClientSync()
 	if err := reconciler.ReconcilePending(ctx); err != nil {
 		return fmt.Errorf("setup bootstrap: reconcile pending SA policies: %w", err)
 	}

@@ -157,14 +157,19 @@ func SyncClientOnHydra(
 
 	hydraIDURL := fmt.Sprintf("%s/%s", hydraURL, clientID)
 
-	// Handle soft-deleted client → delete from Hydra
+	// Handle soft-deleted client → delete from Hydra. Gone (2xx) or already
+	// absent (404) is recorded so client sync stops re-queueing it; any other
+	// answer is retried.
 	if cl.DeletedAt.Valid {
 		resp, err := cli.Invoke(ctx, http.MethodDelete, hydraIDURL, nil, nil)
 		if err != nil {
 			return err
 		}
 		util.CloseAndLogOnError(ctx, resp)
-		return nil
+		if resp.StatusCode != http.StatusNotFound && (resp.StatusCode < 200 || resp.StatusCode > 299) {
+			return fmt.Errorf("delete Hydra client %q: unexpected status %d", clientID, resp.StatusCode)
+		}
+		return clientRepo.MarkHydraRemoved(ctx, cl.GetID())
 	}
 
 	// Check if client already exists

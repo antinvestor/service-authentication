@@ -32,8 +32,8 @@ import (
 // paymentAccountMigrations are the data migrations that retire the Stripe and
 // Flutterwave accounts and narrow the remaining payment accounts.
 var paymentAccountMigrations = []string{
-	"20261130_03_retire_payment_stripe_flutterwave.sql",
-	"20261130_04_payment_service_accounts_least_privilege.sql",
+	"20261130_04_retire_payment_stripe_flutterwave.sql",
+	"20261130_05_payment_service_accounts_least_privilege.sql",
 }
 
 var retiredPaymentClients = []string{"service-payment-stripe", "service-payment-flutterwave"}
@@ -81,6 +81,11 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 	},
 	"service-payment-pawapay": {
 		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
+	},
+	"service-payment-fincra": {
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
+		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_view"},
+		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
 	},
 }
 
@@ -189,6 +194,7 @@ func (s *BusinessTestSuite) registerPaymentNamespaces(ctx context.Context) {
 		"service_payment":      {"payment_status_update", "payment_status_view", "prompt_initiate"},
 		"service_ledger":       {"account_manage", "account_view", "transaction_manage"},
 		"service_notification": {"notification_send"},
+		"service_setting":      {"setting_view"},
 	} {
 		_, err := s.SuiteDeps.ServiceNamespaceRepo.RegisterOwned(ctx, &models.ServiceNamespace{
 			Namespace:    namespace,
