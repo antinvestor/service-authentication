@@ -122,6 +122,26 @@ type AuthenticationConfig struct {
 	// used.
 	Oauth2HydraPublicInternalURL string `envDefault:"" env:"OAUTH2_HYDRA_PUBLIC_INTERNAL_URL"`
 
+	// Cloudflare Turnstile on the forms that send a one-time code (/s/login
+	// and the FedCM cold-start form). Enabled only when BOTH the site key and
+	// the secret are set; otherwise the forms behave exactly as without it.
+	// TURNSTILE_FAIL_OPEN admits token-bearing requests unvalidated when
+	// siteverify is unreachable, capped per minute (service/turnstile package
+	// doc). TURNSTILE_BYPASS_KEY enables the signed, single-use bypass for the
+	// automated sign-in (service/turnstile/bypass.go); leave it empty where
+	// nothing needs it.
+	TurnstileSiteKey   string `envDefault:"" env:"TURNSTILE_SITE_KEY"`
+	TurnstileSecretKey string `envDefault:"" env:"TURNSTILE_SECRET_KEY"`
+	TurnstileBypassKey string `envDefault:"" env:"TURNSTILE_BYPASS_KEY"`
+	TurnstileFailOpen  bool   `envDefault:"true" env:"TURNSTILE_FAIL_OPEN"`
+	// At most this many fail-open admissions per minute per process; then
+	// fail closed for the rest of the minute. 0 disables fail-open.
+	TurnstileFailOpenMaxPerMinute int `envDefault:"30" env:"TURNSTILE_FAIL_OPEN_MAX_PER_MINUTE"`
+	// Hostnames a siteverify success must report (comma separated). Empty:
+	// the host of FEDCM_PUBLIC_ORIGIN (the accounts host).
+	TurnstileHostnames     []string `envDefault:"" env:"TURNSTILE_HOSTNAMES"`
+	TurnstileSiteverifyURL string   `envDefault:"https://challenges.cloudflare.com/turnstile/v0/siteverify" env:"TURNSTILE_SITEVERIFY_URL"`
+
 	// PostHog product analytics. The same phc_* project key is used by both
 	// the Go server SDK and the browser SDK — that is by design in PostHog,
 	// the project key is public. Set PostHogAPIKey to the empty string in

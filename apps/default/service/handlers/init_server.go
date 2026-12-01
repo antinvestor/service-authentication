@@ -41,6 +41,7 @@ import (
 	"github.com/antinvestor/service-authentication/apps/default/service/repository"
 	"github.com/antinvestor/service-authentication/apps/default/service/sessionproof"
 	"github.com/antinvestor/service-authentication/apps/default/service/telemetry"
+	"github.com/antinvestor/service-authentication/apps/default/service/turnstile"
 	"github.com/antinvestor/service-authentication/apps/default/utils"
 	"github.com/antinvestor/service-authentication/pkg/hydraadmin"
 	"github.com/pitabwire/frame/v3/cache"
@@ -104,6 +105,10 @@ type AuthServer struct {
 	fedcmWellKnown  *FedCMWellKnownHandler
 
 	nativeVerifier *nativecredentials.Verifier
+
+	// turnstile verifies Cloudflare Turnstile on the OTP-sending forms.
+	// Never nil after NewAuthServer; disabled unless both keys are set.
+	turnstile *turnstile.Verifier
 
 	// Genesis session proof (GFOS §8.2, P26; platform change K9). All three
 	// are nil/empty when no signing key is configured, and the endpoints then
@@ -239,6 +244,10 @@ func NewAuthServer(ctx context.Context,
 	h.analytics = telemetry.New(ctx, authConfig.PostHogAPIKey, authConfig.PostHogHost)
 
 	h.setupLoginOptions(authConfig)
+
+	if terr := h.setupTurnstile(ctx, authConfig); terr != nil {
+		log.WithError(terr).Fatal("Failed to setup Cloudflare Turnstile")
+	}
 
 	authProviders, provErr := providers.SetupAuthProviders(ctx, authConfig)
 	if provErr != nil {

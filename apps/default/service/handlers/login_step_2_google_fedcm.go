@@ -100,7 +100,7 @@ func (h *AuthServer) FedCMGoogleCompleteEndpoint(w http.ResponseWriter, r *http.
 
 	// Step 3: Rate-limit by IP. Same limiter as the contact-verification flow
 	// to share the per-IP budget across all login mechanisms.
-	if result := h.CheckLoginRateLimit(ctx, util.GetIP(r)); !result.Allowed {
+	if result := h.CheckLoginRateLimit(ctx, rateLimitIP(r)); !result.Allowed {
 		return writeFedCMError(w, http.StatusTooManyRequests, "rate_limited")
 	}
 

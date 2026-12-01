@@ -43,6 +43,12 @@
             </small>
         </div>
 
+        {{if .turnstileSiteKey}}
+        <div class="form-group turnstile-group">
+            <div class="cf-turnstile" data-sitekey="{{.turnstileSiteKey}}" data-action="{{.turnstileAction}}" data-theme="auto" data-size="flexible"></div>
+        </div>
+        {{end}}
+
         <div class="form-actions">
             <button type="submit" class="btn-primary" id="submitBtn">
                 <span>{{ if .t.btn_continue }}{{ .t.btn_continue }}{{ else }}Continue{{ end }}</span>
@@ -52,4 +58,5 @@
 </div>
 
 </div>
+{{if .turnstileScriptURL}}<script src="{{.turnstileScriptURL}}" async defer></script>{{end}}
 {{end}}

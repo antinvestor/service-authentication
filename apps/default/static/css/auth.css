@@ -892,3 +892,9 @@ a:focus-visible,
         transition-duration: 0.01ms !important;
     }
 }
+
+/* Cloudflare Turnstile widget (rendered only when Turnstile is configured).
+   Reserve its height so the submit button does not jump when it loads. */
+.turnstile-group {
+    min-height: 65px;
+}
