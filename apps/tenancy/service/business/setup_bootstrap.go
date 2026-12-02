@@ -39,6 +39,16 @@ type SetupBootstrapDeps struct {
 	// PermissionDescriptors are tenancy's own Connect service descriptors. They
 	// must all declare the service_tenancy namespace.
 	PermissionDescriptors []protoreflect.ServiceDescriptor
+
+	// AccessGrants are the declarative grants (ACCESS_BOOTSTRAP_GRANTS),
+	// applied through Access, an AccessBusiness built without an events
+	// manager. Profiles resolves contact grants; nil leaves them unresolved.
+	// AllowRootGrants (ACCESS_BOOTSTRAP_ALLOW_ROOT) lets a grant name the
+	// root partition.
+	AccessGrants    []AccessGrant
+	Access          AccessBusiness
+	Profiles        ProfileContactLookup
+	AllowRootGrants bool
 }
 
 // TenancyPermissionDescriptors are tenancy's Connect services whose
@@ -54,20 +64,46 @@ func TenancyPermissionDescriptors() []protoreflect.ServiceDescriptor {
 //
 //  1. register tenancy's own permission manifest (service_tenancy) locally —
 //     tenancy is the registration target, so it cannot publish to itself;
-//  2. write root super-user tuples for every registered namespace;
-//  3. write service-bot Plane-1 tenancy access;
-//  4. materialise pending SA policies whose namespaces are now registered.
+//  2. apply the declarative access grants (EnsureAccessGrants);
+//  3. write root super-user tuples for every registered namespace;
+//  4. write service-bot Plane-1 tenancy access;
+//  5. materialise pending SA policies whose namespaces are now registered.
 //
-// Step 1 must precede step 4: seeded SA policies granting service_tenancy
+// Step 1 must precede steps 2 and 5: seeded SA policies granting service_tenancy
 // permissions otherwise stay failed with "namespace is not registered".
-// Every step is idempotent, so re-running the Job is the recovery path.
+// Step 2 precedes step 3 so a root owner or admin it creates gets the root
+// super-user tuples in the same run. A step-2 error does not stop steps 3–5:
+// it is returned after them. Every step is idempotent, so re-running the Job
+// is the recovery path.
 func RunSetupBootstrap(ctx context.Context, deps SetupBootstrapDeps) error {
 	registry := deps.Registry
 	// Setup never calls Service.Run, so queue publishers are not initialised;
-	// step 4 reconciles synchronously instead of re-queueing events.
+	// steps 2 and 5 write synchronously instead of queueing events.
 	registry.DeferPolicyReconciliation = true
 	if err := RegisterTenancyPermissionManifest(ctx, registry, deps.PermissionDescriptors...); err != nil {
 		return fmt.Errorf("setup bootstrap: register tenancy permission manifest: %w", err)
+	}
+
+	var grantsErr error
+	if len(deps.AccessGrants) > 0 {
+		if _, err := EnsureAccessGrants(ctx, AccessBootstrapDeps{
+			Access:            deps.Access,
+			AccessRepo:        registry.AccessRepo,
+			AccessRoleRepo:    registry.AccessRoleRepo,
+			PartitionRepo:     registry.PartitionRepo,
+			PartitionRoleRepo: registry.PartitionRoleRepo,
+			AccessSync: events.NewAuthzAccessSync(
+				registry.AccessRepo,
+				registry.AccessRoleRepo,
+				registry.PartitionRoleRepo,
+				registry.ServiceNamespaceRepo,
+				registry.Authorizer,
+			),
+			Profiles:  deps.Profiles,
+			AllowRoot: deps.AllowRootGrants,
+		}, deps.AccessGrants); err != nil {
+			grantsErr = fmt.Errorf("setup bootstrap: %w", err)
+		}
 	}
 
 	if err := EnsureRootAuthorization(ctx, RootAuthorizationDeps{
@@ -77,14 +113,14 @@ func RunSetupBootstrap(ctx context.Context, deps SetupBootstrapDeps) error {
 		ServiceNamespaceRepo: registry.ServiceNamespaceRepo,
 		Authorizer:           registry.Authorizer,
 	}); err != nil {
-		return err
+		return errors.Join(grantsErr, err)
 	}
 	if err := EnsureServiceBotTenancyAccess(ctx, ServiceBotTenancyDeps{
 		ServiceAccountRepo: registry.ServiceAccountRepo,
 		PartitionRepo:      registry.PartitionRepo,
 		Authorizer:         registry.Authorizer,
 	}); err != nil {
-		return err
+		return errors.Join(grantsErr, err)
 	}
 
 	// Policies whose namespaces are still missing stay pending until that
@@ -99,9 +135,9 @@ func RunSetupBootstrap(ctx context.Context, deps SetupBootstrapDeps) error {
 		registry.Authorizer,
 	).DeferClientSync()
 	if err := reconciler.ReconcilePending(ctx); err != nil {
-		return fmt.Errorf("setup bootstrap: reconcile pending SA policies: %w", err)
+		return errors.Join(grantsErr, fmt.Errorf("setup bootstrap: reconcile pending SA policies: %w", err))
 	}
-	return nil
+	return grantsErr
 }
 
 // RegisterTenancyPermissionManifest registers tenancy's own permission

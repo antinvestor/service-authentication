@@ -23,16 +23,17 @@ import (
 	"github.com/pitabwire/util"
 )
 
-// ProfileDirectory is an in-memory business.ProfileTypeLookup standing in for
+// ProfileDirectory is an in-memory business.ProfileTypeLookup and business.ProfileContactLookup standing in for
 // the profile service at the tenancy service boundary.
 type ProfileDirectory struct {
 	mu       sync.RWMutex
 	profiles map[string]profilev1.ProfileType
+	contacts map[string]string
 	failWith error
 }
 
 func NewProfileDirectory() *ProfileDirectory {
-	return &ProfileDirectory{profiles: map[string]profilev1.ProfileType{}}
+	return &ProfileDirectory{profiles: map[string]profilev1.ProfileType{}, contacts: map[string]string{}}
 }
 
 // Add registers a profile of the given type and returns its id.
@@ -69,4 +70,26 @@ func (d *ProfileDirectory) ProfileType(_ context.Context, profileID string) (pro
 		return 0, business.ErrProfileNotFound
 	}
 	return profileType, nil
+}
+
+// AddContact registers a person profile holding contact and returns its id.
+func (d *ProfileDirectory) AddContact(contact string) string {
+	id := d.Add(profilev1.ProfileType_PERSON)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.contacts[contact] = id
+	return id
+}
+
+func (d *ProfileDirectory) ProfileIDByContact(_ context.Context, contact string) (string, error) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.failWith != nil {
+		return "", d.failWith
+	}
+	id, ok := d.contacts[contact]
+	if !ok {
+		return "", business.ErrProfileNotFound
+	}
+	return id, nil
 }

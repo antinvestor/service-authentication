@@ -24,4 +24,15 @@ type TenancyConfig struct {
 
 	ProfileServiceURI                   string `envDefault:"127.0.0.1:7010" env:"PROFILE_SERVICE_URI"`
 	ProfileServiceWorkloadAPITargetPath string `envDefault:"/ns/profile/sa/service-profile" env:"PROFILE_SERVICE_WORKLOAD_API_TARGET_PATH"`
+
+	// AccessBootstrapGrants is a JSON array of declarative access grants the
+	// setup Job applies through the normal access flow, e.g.
+	// [{"partition_id":"…","contact":"someone@example.com","role":"owner"}]
+	// (contact or profile_id). Read by the setup Job only, and re-applied by
+	// every setup run: an access or role removed through the access screens
+	// returns at the next release unless its grant is removed here too.
+	AccessBootstrapGrants string `env:"ACCESS_BOOTSTRAP_GRANTS"`
+	// AccessBootstrapAllowRoot must be true for a grant on the root partition
+	// (a platform super-user) to be honoured; otherwise it is refused.
+	AccessBootstrapAllowRoot bool `env:"ACCESS_BOOTSTRAP_ALLOW_ROOT" envDefault:"false"`
 }

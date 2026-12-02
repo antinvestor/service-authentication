@@ -82,6 +82,10 @@ func main() {
 	// the registration target, so it never publishes to itself), root tuples,
 	// service-bot Plane-1 access, then materialise pending SA policies.
 	svc.Setup().RegisterFunc(setup.NameBootstrap, func(ctx context.Context) error {
+		accessGrants, grantsErr := business.ParseAccessGrants(cfg.AccessBootstrapGrants)
+		if grantsErr != nil {
+			return grantsErr
+		}
 		return business.RunSetupBootstrap(ctx, business.SetupBootstrapDeps{
 			Registry: business.PermissionRegistryDeps{
 				ServiceNamespaceRepo: setupPartSrv.ServiceNamespaceRepo,
@@ -96,6 +100,13 @@ func main() {
 			},
 			AuthContractRepo:      setupPartSrv.AuthContractRepo,
 			PermissionDescriptors: business.TenancyPermissionDescriptors(),
+			AccessGrants:          accessGrants,
+			// No events manager: the setup queue is not running, the bootstrap
+			// syncs each granted access's tuples itself.
+			Access: business.NewAccessBusiness(svc, nil, setupPartSrv.AccessRepo, setupPartSrv.AccessRoleRepo,
+				setupPartSrv.PartitionRepo, setupPartSrv.PartitionRoleRepo, setupPartSrv.ServiceNamespaceRepo),
+			Profiles:        setupContactLookup(ctx, &cfg, accessGrants),
+			AllowRootGrants: cfg.AccessBootstrapAllowRoot,
 		})
 	})
 
@@ -191,6 +202,35 @@ func main() {
 			log.Fatal("server stopping with error")
 		}
 	}
+}
+
+// setupContactLookup builds the profile client the access bootstrap needs to
+// resolve contact grants. The setup Job otherwise needs neither OIDC nor
+// profile, so it is built only when a grant names a contact; when it cannot
+// be built those grants are reported unresolved instead of failing setup.
+func setupContactLookup(
+	ctx context.Context,
+	cfg *aconfig.TenancyConfig,
+	grants []business.AccessGrant,
+) business.ProfileContactLookup {
+	if !business.AccessGrantsNeedContactLookup(grants) {
+		return nil
+	}
+	log := util.Log(ctx).WithField("component", "access_bootstrap")
+	if err := cfg.LoadOauth2Config(ctx); err != nil {
+		log.WithError(err).Warn("access bootstrap: oauth2 config unavailable, contact grants stay unresolved")
+		return nil
+	}
+	profileCli, err := connection.NewServiceClient(ctx, cfg, common.ServiceTarget{
+		Endpoint:              cfg.ProfileServiceURI,
+		WorkloadAPITargetPath: cfg.ProfileServiceWorkloadAPITargetPath,
+		ServiceID:             servicecatalog.ServiceProfile,
+	}, profilev1connect.NewProfileServiceClient)
+	if err != nil {
+		log.WithError(err).Warn("access bootstrap: profile client unavailable, contact grants stay unresolved")
+		return nil
+	}
+	return business.NewProfileServiceContactLookup(profileCli)
 }
 
 // setupConnectServer initialises and configures the connect server.
