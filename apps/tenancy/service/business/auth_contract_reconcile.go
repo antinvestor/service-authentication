@@ -17,6 +17,7 @@ package business
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
@@ -50,6 +51,30 @@ func ReQueueClientsForHydraSync(
 			}
 		}
 	}
+}
+
+// maxPendingHydraRemovals caps the soft-deleted clients re-queued per sync.
+const maxPendingHydraRemovals = 500
+
+// ReQueueDeletedClientsForHydraRemoval queues removal of every soft-deleted
+// client whose Hydra client is not yet confirmed gone. A removal finalised in
+// the setup Job (which never runs the events queue), or whose queueing
+// failed, is completed here by the periodic /_internal/sync/clients run.
+func ReQueueDeletedClientsForHydraRemoval(
+	ctx context.Context,
+	clientRepo repository.ClientRepository,
+	eventsMan fevents.Manager,
+) error {
+	pending, err := clientRepo.ListPendingHydraRemoval(ctx, maxPendingHydraRemovals)
+	if err != nil {
+		return fmt.Errorf("list clients pending Hydra removal: %w", err)
+	}
+	for _, client := range pending {
+		if emitErr := eventsMan.Emit(ctx, events.EventKeyClientSynchronization, data.JSONMap{"id": client.GetID()}); emitErr != nil {
+			return emitErr
+		}
+	}
+	return nil
 }
 
 func ReQueueServiceAccountPolicies(

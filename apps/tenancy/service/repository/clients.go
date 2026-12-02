@@ -16,6 +16,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/datastore"
@@ -37,6 +38,24 @@ func (r *clientRepository) GetByIDIncludingDeleted(ctx context.Context, id strin
 	client := &models.Client{}
 	err := r.Pool().DB(ctx, true).Unscoped().First(client, "id = ?", id).Error
 	return client, err
+}
+
+// A soft-deleted client is removed from Hydra once synced_at is at or after
+// deleted_at: client sync stamps it after Hydra confirms the deletion.
+const pendingHydraRemoval = "deleted_at IS NOT NULL AND (synced_at IS NULL OR synced_at < deleted_at)"
+
+func (r *clientRepository) ListPendingHydraRemoval(ctx context.Context, limit int) ([]*models.Client, error) {
+	var clients []*models.Client
+	err := r.Pool().DB(ctx, true).Unscoped().Where(pendingHydraRemoval).
+		Order("deleted_at").Limit(limit).Find(&clients).Error
+	return clients, err
+}
+
+func (r *clientRepository) MarkHydraRemoved(ctx context.Context, id string) error {
+	// Table, not Model(&Client{}): BaseModel hooks would add an id predicate.
+	return r.Pool().DB(ctx, false).Table("clients").
+		Where("id = ? AND deleted_at IS NOT NULL", id).
+		Update("synced_at", time.Now().UTC()).Error
 }
 
 func (r *clientRepository) ListByPartition(ctx context.Context, partitionID string) ([]*models.Client, error) {

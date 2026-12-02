@@ -56,6 +56,10 @@ type AuthzServiceAccountSyncEvent struct {
 	eventsMan            fevents.Manager
 	authorizer           security.Authorizer
 	concurrency          chan struct{}
+	// deferClientSync is set in the setup process, which never runs the
+	// events queue: removing a finalised account's Hydra client is left to
+	// client sync (/_internal/sync/clients re-queues pending removals).
+	deferClientSync bool
 }
 
 func NewAuthzServiceAccountSyncEventHandler(
@@ -297,15 +301,40 @@ func (e *AuthzServiceAccountSyncEvent) Execute(ictx context.Context, payload any
 		return e.handleFailure(ctx, policyState.Policy, reason, unresolvedGrantsError(unresolved))
 	}
 	if sa.State == int32(commonv1.STATE_DELETED) {
+		if err = e.withdrawServiceAccess(ctx, sa); err != nil {
+			return e.handleFailure(ctx, policyState.Policy, reason, err)
+		}
 		clientID, finalizeErr := e.authContractRepo.FinalizeServiceAccountRemoval(ctx, sa.ID)
 		if finalizeErr != nil {
 			return finalizeErr
 		}
-		if emitErr := e.eventsMan.Emit(ctx, EventKeyClientSynchronization, data.JSONMap{"id": clientID}); emitErr != nil {
-			return fmt.Errorf("enqueue Hydra client removal: %w", emitErr)
-		}
+		e.queueHydraClientRemoval(ctx, clientID)
 	}
 	return nil
+}
+
+// DeferClientSync makes the handler leave Hydra client removal to client
+// sync. The setup process calls it: it never runs the events queue, so an
+// Emit there fails ("publisher ... not found").
+func (e *AuthzServiceAccountSyncEvent) DeferClientSync() *AuthzServiceAccountSyncEvent {
+	e.deferClientSync = true
+	return e
+}
+
+// queueHydraClientRemoval asks client sync to delete the removed account's
+// Hydra client. The removal is already committed, so a failure here only
+// delays the Hydra side: the soft-deleted client stays pending removal and
+// /_internal/sync/clients re-queues it. Retrying the policy could not help,
+// since the account no longer exists.
+func (e *AuthzServiceAccountSyncEvent) queueHydraClientRemoval(ctx context.Context, clientID string) {
+	logger := util.Log(ctx).WithField("client_db_id", clientID)
+	if e.deferClientSync || e.eventsMan == nil {
+		logger.Info("Hydra client removal left to client sync")
+		return
+	}
+	if err := e.eventsMan.Emit(ctx, EventKeyClientSynchronization, data.JSONMap{"id": clientID}); err != nil {
+		logger.WithError(err).Warn("could not queue Hydra client removal; client sync will retry it")
+	}
 }
 
 func authorizationPolicyGeneration(payload data.JSONMap) int64 {
@@ -394,6 +423,46 @@ func (e *AuthzServiceAccountSyncEvent) acquire(ctx context.Context) error {
 
 func (e *AuthzServiceAccountSyncEvent) release() {
 	<-e.concurrency
+}
+
+// withdrawServiceAccess deletes the removed account's Plane-1
+// tenancy_access#service tuples on every partition. The service bot bootstrap
+// writes them for every account on every partition outside the applied-tuple
+// ledger, so the policy diff alone cannot withdraw them. A bot profile still
+// bound to another live account keeps its access.
+func (e *AuthzServiceAccountSyncEvent) withdrawServiceAccess(ctx context.Context, sa *models.ServiceAccount) error {
+	profileID := strings.TrimSpace(sa.ProfileID)
+	if profileID == "" {
+		return nil
+	}
+	bound, err := e.serviceAccountRepo.ListByProfileID(ctx, profileID)
+	if err != nil {
+		return fmt.Errorf("list service accounts of profile %s: %w", profileID, err)
+	}
+	for _, other := range bound {
+		if other.ID != sa.ID && other.State != int32(commonv1.STATE_DELETED) {
+			return nil
+		}
+	}
+	partitions, err := e.partitionRepo.ListAll(ctx)
+	if err != nil {
+		return fmt.Errorf("list partitions: %w", err)
+	}
+	paths := map[string]struct{}{fmt.Sprintf("%s/%s", authz.RootTenantID, authz.RootPartitionID): {}}
+	if sa.TenantID != "" && sa.PartitionID != "" {
+		paths[fmt.Sprintf("%s/%s", sa.TenantID, sa.PartitionID)] = struct{}{}
+	}
+	for _, partition := range partitions {
+		if partition != nil && partition.ID != "" && partition.TenantID != "" {
+			paths[fmt.Sprintf("%s/%s", partition.TenantID, partition.ID)] = struct{}{}
+		}
+	}
+	tuples := make([]security.RelationTuple, 0, len(paths))
+	for path := range paths {
+		tuples = append(tuples, authz.BuildServiceAccessTuple(path, profileID))
+	}
+	authz.SortRelationTuples(tuples)
+	return writeTupleChunks(ctx, e.Name()+".withdraw_access", tuples, e.authorizer.DeleteTuples)
 }
 
 func (e *AuthzServiceAccountSyncEvent) desiredTuples(

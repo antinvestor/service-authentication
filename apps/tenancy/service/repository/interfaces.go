@@ -68,6 +68,11 @@ type ClientRepository interface {
 	datastore.BaseRepository[*models.Client]
 	GetByClientID(ctx context.Context, clientID string) (*models.Client, error)
 	GetByIDIncludingDeleted(ctx context.Context, id string) (*models.Client, error)
+	// ListPendingHydraRemoval returns soft-deleted clients whose Hydra client
+	// has not been confirmed removed since they were deleted.
+	ListPendingHydraRemoval(ctx context.Context, limit int) ([]*models.Client, error)
+	// MarkHydraRemoved records that a soft-deleted client's Hydra client is gone.
+	MarkHydraRemoved(ctx context.Context, id string) error
 	ListByPartition(ctx context.Context, partitionID string) ([]*models.Client, error)
 	ListByServiceAccountID(ctx context.Context, serviceAccountID string) ([]*models.Client, error)
 	CountByPartitionID(ctx context.Context, partitionID string) (int64, error)
