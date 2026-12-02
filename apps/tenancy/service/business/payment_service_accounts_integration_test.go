@@ -111,7 +111,6 @@ func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
 	_, err := deps.PartitionRepo.Update(ctx, other, "parent_id")
 	s.Require().NoError(err)
 	otherPath := other.TenantID + "/" + other.GetID()
-	rootPath := authz.RootTenantID + "/" + authz.RootPartitionID
 
 	s.registerPaymentNamespaces(ctx)
 
