@@ -43,9 +43,12 @@ type SetupBootstrapDeps struct {
 	// AccessGrants are the declarative grants (ACCESS_BOOTSTRAP_GRANTS),
 	// applied through Access, an AccessBusiness built without an events
 	// manager. Profiles resolves contact grants; nil leaves them unresolved.
-	AccessGrants []AccessGrant
-	Access       AccessBusiness
-	Profiles     ProfileContactLookup
+	// AllowRootGrants (ACCESS_BOOTSTRAP_ALLOW_ROOT) lets a grant name the
+	// root partition.
+	AccessGrants    []AccessGrant
+	Access          AccessBusiness
+	Profiles        ProfileContactLookup
+	AllowRootGrants bool
 }
 
 // TenancyPermissionDescriptors are tenancy's Connect services whose
@@ -68,7 +71,10 @@ func TenancyPermissionDescriptors() []protoreflect.ServiceDescriptor {
 //
 // Step 1 must precede steps 2 and 5: seeded SA policies granting service_tenancy
 // permissions otherwise stay failed with "namespace is not registered".
-// Every step is idempotent, so re-running the Job is the recovery path.
+// Step 2 precedes step 3 so a root owner or admin it creates gets the root
+// super-user tuples in the same run. A step-2 error does not stop steps 3–5:
+// it is returned after them. Every step is idempotent, so re-running the Job
+// is the recovery path.
 func RunSetupBootstrap(ctx context.Context, deps SetupBootstrapDeps) error {
 	registry := deps.Registry
 	// Setup never calls Service.Run, so queue publishers are not initialised;
@@ -78,6 +84,7 @@ func RunSetupBootstrap(ctx context.Context, deps SetupBootstrapDeps) error {
 		return fmt.Errorf("setup bootstrap: register tenancy permission manifest: %w", err)
 	}
 
+	var grantsErr error
 	if len(deps.AccessGrants) > 0 {
 		if _, err := EnsureAccessGrants(ctx, AccessBootstrapDeps{
 			Access:            deps.Access,
@@ -85,16 +92,17 @@ func RunSetupBootstrap(ctx context.Context, deps SetupBootstrapDeps) error {
 			AccessRoleRepo:    registry.AccessRoleRepo,
 			PartitionRepo:     registry.PartitionRepo,
 			PartitionRoleRepo: registry.PartitionRoleRepo,
-			AccessSync: events.NewAuthzAccessSyncEventHandler(
+			AccessSync: events.NewAuthzAccessSync(
 				registry.AccessRepo,
 				registry.AccessRoleRepo,
 				registry.PartitionRoleRepo,
 				registry.ServiceNamespaceRepo,
 				registry.Authorizer,
 			),
-			Profiles: deps.Profiles,
+			Profiles:  deps.Profiles,
+			AllowRoot: deps.AllowRootGrants,
 		}, deps.AccessGrants); err != nil {
-			return fmt.Errorf("setup bootstrap: %w", err)
+			grantsErr = fmt.Errorf("setup bootstrap: %w", err)
 		}
 	}
 
@@ -105,14 +113,14 @@ func RunSetupBootstrap(ctx context.Context, deps SetupBootstrapDeps) error {
 		ServiceNamespaceRepo: registry.ServiceNamespaceRepo,
 		Authorizer:           registry.Authorizer,
 	}); err != nil {
-		return err
+		return errors.Join(grantsErr, err)
 	}
 	if err := EnsureServiceBotTenancyAccess(ctx, ServiceBotTenancyDeps{
 		ServiceAccountRepo: registry.ServiceAccountRepo,
 		PartitionRepo:      registry.PartitionRepo,
 		Authorizer:         registry.Authorizer,
 	}); err != nil {
-		return err
+		return errors.Join(grantsErr, err)
 	}
 
 	// Policies whose namespaces are still missing stay pending until that
@@ -127,9 +135,9 @@ func RunSetupBootstrap(ctx context.Context, deps SetupBootstrapDeps) error {
 		registry.Authorizer,
 	)
 	if err := reconciler.ReconcilePending(ctx); err != nil {
-		return fmt.Errorf("setup bootstrap: reconcile pending SA policies: %w", err)
+		return errors.Join(grantsErr, fmt.Errorf("setup bootstrap: reconcile pending SA policies: %w", err))
 	}
-	return nil
+	return grantsErr
 }
 
 // RegisterTenancyPermissionManifest registers tenancy's own permission

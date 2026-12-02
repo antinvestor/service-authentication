@@ -159,6 +159,23 @@ a service account.
 | `AuthzServiceAccountSyncEvent` | `sa.ProfileID` |
 | `EnsureServiceBotTenancyAccess` | `sa.ProfileID` |
 | User access / roles | user `profile_id` |
+| Declarative access grants (setup Job) | user `profile_id` |
+
+### Declarative access grants
+
+The first owner or admin of a partition cannot be created through the access screens, because nobody yet holds
+`permission_grant` there. The tenancy setup Job therefore applies `ACCESS_BOOTSTRAP_GRANTS`, a JSON array of
+`{partition_id, contact | profile_id, role}` (`apps/tenancy/service/business/access_bootstrap.go`):
+
+- each grant goes through `CreateAccess` / `CreateAccessRole`, and the access's tuples are then written by the
+  `authorization.access.sync` handler; the rows record `created_by=service_tenancy:setup:access_bootstrap`;
+- a contact is resolved in-cluster by the profile service and never logged; logs name the grant by its index;
+- an unknown contact, profile, partition or role, or an incomplete entry, is skipped and counted
+  (`tenancy.access_bootstrap.grants{outcome}`), and a grant whose role tuples could not be synced is reported
+  `partial`; neither fails the Job; storage and Keto errors fail it after the other bootstrap steps have run;
+- a grant on the root partition (a platform super-user) is refused unless `ACCESS_BOOTSTRAP_ALLOW_ROOT=true`;
+- **grants are re-applied by every setup run, i.e. every release.** An access or role removed through the access
+  screens comes back at the next release unless its grant is also removed from `ACCESS_BOOTSTRAP_GRANTS`.
 
 ## Product S2S peers vs user access
 

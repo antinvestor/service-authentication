@@ -19,10 +19,12 @@ import (
 	"errors"
 	"testing"
 
+	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/antinvestor/service-authentication/apps/tenancy/tests"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/data"
@@ -76,7 +78,7 @@ func setupAccessBootstrapDeps(svc *frame.Service, deps *tests.DepsBuilder, auth 
 		AccessRoleRepo:    deps.AccessRoleRepo,
 		PartitionRepo:     deps.PartitionRepo,
 		PartitionRoleRepo: deps.PartitionRoleRepo,
-		AccessSync: events.NewAuthzAccessSyncEventHandler(deps.AccessRepo, deps.AccessRoleRepo,
+		AccessSync: events.NewAuthzAccessSync(deps.AccessRepo, deps.AccessRoleRepo,
 			deps.PartitionRoleRepo, deps.ServiceNamespaceRepo, auth),
 		Profiles: deps.Profiles,
 	}
@@ -277,20 +279,118 @@ func (s *AccessBootstrapTestSuite) TestEnsureAccessGrants_ProfileServiceUnavaila
 	})
 }
 
-// Root is granted only when a grant names it; the access sync then adds the
-// tenancy_access#service tuple root owners need for their "internal" role.
-func (s *AccessBootstrapTestSuite) TestEnsureAccessGrants_ExplicitRootGrant() {
+// A root-partition grant makes a platform super-user, so it is refused
+// unless root grants are explicitly allowed; once allowed, the access sync
+// adds the tenancy_access#service tuple root owners need for "internal".
+func (s *AccessBootstrapTestSuite) TestEnsureAccessGrants_RootGrantNeedsOptIn() {
 	s.WithTestDependancies(s.T(), func(t *testing.T, depOpts *definition.DependencyOption) {
 		e := s.env(t, depOpts)
 		profileID := util.IDString()
+		grants := []business.AccessGrant{{PartitionID: authz.RootPartitionID, ProfileID: profileID, Role: authz.RoleOwner}}
 
-		result, err := business.EnsureAccessGrants(e.ctx, e.boot, []business.AccessGrant{
-			{PartitionID: authz.RootPartitionID, ProfileID: profileID, Role: authz.RoleOwner},
-		})
+		refused, err := business.EnsureAccessGrants(e.ctx, e.boot, grants)
+		s.Require().NoError(err)
+		s.Equal(business.AccessBootstrapResult{Invalid: 1}, refused)
+		_, err = e.deps.AccessRepo.GetByPartitionAndProfile(
+			security.SkipTenancyChecksOnClaims(e.ctx), authz.RootPartitionID, profileID)
+		s.True(data.ErrorIsNoRows(err), "a refused root grant creates no access: %v", err)
+
+		allowRoot := e.boot
+		allowRoot.AllowRoot = true
+		granted, err := business.EnsureAccessGrants(e.ctx, allowRoot, grants)
+		s.Require().NoError(err)
+		s.Equal(business.AccessBootstrapResult{Granted: 1}, granted)
+		s.True(s.allowed(e, authz.NamespaceTenancyAccess, rootPath, "service", profileID))
+	})
+}
+
+// failingRoleNames makes the access sync unable to resolve role names.
+type failingRoleNames struct {
+	repository.PartitionRoleRepository
+}
+
+func (failingRoleNames) GetRolesByID(context.Context, ...string) ([]*models.PartitionRole, error) {
+	return nil, errors.New("partition roles unavailable")
+}
+
+// When the sync cannot load the access's roles it writes only the member
+// tuple; the grant is reported partial, and a re-run completes it.
+func (s *AccessBootstrapTestSuite) TestEnsureAccessGrants_RoleSyncFailureIsPartial() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, depOpts *definition.DependencyOption) {
+		e := s.env(t, depOpts)
+		profileID := util.IDString()
+		grants := []business.AccessGrant{{PartitionID: stawiPartitionID, ProfileID: profileID, Role: authz.RoleOwner}}
+		degraded := e.boot
+		degraded.AccessSync = events.NewAuthzAccessSync(e.deps.AccessRepo, e.deps.AccessRoleRepo,
+			failingRoleNames{e.deps.PartitionRoleRepo}, e.deps.ServiceNamespaceRepo, e.auth)
+
+		partial, err := business.EnsureAccessGrants(e.ctx, degraded, grants)
 
 		s.Require().NoError(err)
-		s.Equal(business.AccessBootstrapResult{Granted: 1}, result)
-		s.True(s.allowed(e, authz.NamespaceTenancyAccess, rootPath, "service", profileID))
+		s.Equal(business.AccessBootstrapResult{Partial: 1}, partial)
+		s.True(s.allowed(e, authz.NamespaceTenancyAccess, stawiPath, "member", profileID))
+		s.False(s.allowed(e, "service_opportunities", stawiPath, "crawl_operate", profileID),
+			"the owner role tuples were not written")
+
+		rerun, err := business.EnsureAccessGrants(e.ctx, e.boot, grants)
+		s.Require().NoError(err)
+		s.Equal(business.AccessBootstrapResult{AlreadyGranted: 1}, rerun)
+		s.True(s.allowed(e, "service_opportunities", stawiPath, "crawl_operate", profileID))
+	})
+}
+
+// failingAccessCreation fails every CreateAccess, as a storage error would.
+type failingAccessCreation struct {
+	business.AccessBusiness
+}
+
+func (failingAccessCreation) CreateAccess(context.Context, *tenancyv1.CreateAccessRequest) (*tenancyv1.AccessObject, error) {
+	return nil, errors.New("access storage unavailable")
+}
+
+// A failed grant does not stop the rest of the bootstrap: root super-user
+// tuples and service-bot access are still written, then the grant error is
+// returned so the Job fails and is re-run.
+func (s *AccessBootstrapTestSuite) TestRunSetupBootstrap_GrantFailureStillRunsLaterSteps() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, depOpts *definition.DependencyOption) {
+		ctx, svc, deps := s.CreateService(t, depOpts)
+		auth := authz.SerialisedAuthorizer(ctx, svc)
+		e := accessBootstrapEnv{ctx: ctx, deps: deps, auth: auth}
+		skip := security.SkipTenancyChecksOnClaims(ctx)
+
+		rootAdminID := util.IDString()
+		rootAccess := &models.Access{
+			ProfileID: rootAdminID,
+			BaseModel: data.BaseModel{TenantID: authz.RootTenantID, PartitionID: authz.RootPartitionID},
+		}
+		s.Require().NoError(deps.AccessRepo.Create(skip, rootAccess))
+		s.Require().NoError(deps.AccessRoleRepo.Create(skip, &models.AccessRole{
+			AccessID:        rootAccess.GetID(),
+			PartitionRoleID: seededRootAdminRoleID,
+			BaseModel:       data.BaseModel{TenantID: authz.RootTenantID, PartitionID: authz.RootPartitionID},
+		}))
+		partitionID := util.IDString()
+		s.Require().NoError(deps.PartitionRepo.Create(skip, &models.Partition{
+			Name:      "Fresh",
+			BaseModel: data.BaseModel{ID: partitionID, TenantID: stawiTenantID, PartitionID: partitionID},
+		}))
+		boot := setupAccessBootstrapDeps(svc, deps, auth)
+
+		err := business.RunSetupBootstrap(ctx, business.SetupBootstrapDeps{
+			Registry:              tests.SetupRegistryDeps(svc, deps.Server, auth),
+			AuthContractRepo:      deps.AuthContractRepo,
+			PermissionDescriptors: business.TenancyPermissionDescriptors(),
+			AccessGrants: []business.AccessGrant{
+				{PartitionID: stawiPartitionID, ProfileID: util.IDString(), Role: authz.RoleOwner},
+			},
+			Access: failingAccessCreation{boot.Access},
+		})
+
+		s.Require().ErrorContains(err, "access storage unavailable")
+		s.True(s.allowed(e, authz.NamespaceTenancyAccess, rootPath, "service", rootAdminID),
+			"root super-user tuples are written despite the failed grant")
+		s.True(s.allowed(e, authz.NamespaceTenancyAccess, stawiTenantID+"/"+partitionID, "service",
+			seededNotificationProfileID), "service-bot access is written despite the failed grant")
 	})
 }
 
@@ -362,15 +462,5 @@ func TestParseAccessGrants(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestContactRef_DoesNotRevealContact(t *testing.T) {
-	ref := business.ContactRef(" Someone@Example.test ")
-	if ref != business.ContactRef("someone@example.test") {
-		t.Fatalf("ref must be stable across case and whitespace: %s", ref)
-	}
-	if ref == "" || len(ref) != len("sha256:")+12 {
-		t.Fatalf("unexpected ref shape %q", ref)
 	}
 }

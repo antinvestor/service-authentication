@@ -17,8 +17,6 @@ package business
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,10 +26,11 @@ import (
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"connectrpc.com/connect/v2"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/data"
-	fevents "github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/telemetry"
 	"github.com/pitabwire/util"
@@ -50,7 +49,8 @@ var ErrInvalidAccessGrants = errors.New("invalid access bootstrap grants")
 type AccessGrant struct {
 	PartitionID string `json:"partition_id"`
 	// Contact is an email address or phone number held by the profile
-	// service. It is resolved in-cluster and never logged in clear.
+	// service. It is resolved in-cluster and never logged, in any form:
+	// logs identify a grant by its index in the document.
 	Contact   string `json:"contact,omitempty"`
 	ProfileID string `json:"profile_id,omitempty"`
 	// Role is the name of one of the partition's PartitionRoles.
@@ -134,10 +134,11 @@ func (l *profileServiceContactLookup) ProfileIDByContact(ctx context.Context, co
 	return "", ErrProfileNotFound
 }
 
-// ContactRef is a stable, non-reversible reference to a contact for logs.
-func ContactRef(contact string) string {
-	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(contact))))
-	return "sha256:" + hex.EncodeToString(sum[:6])
+// AccessTupleSync writes every Keto tuple an access record and its roles
+// imply (events.AuthzAccessSyncEvent). It returns an error wrapping
+// events.ErrAccessRolesNotSynced when only the member tuple was written.
+type AccessTupleSync interface {
+	SyncAccess(ctx context.Context, accessID string) error
 }
 
 // AccessBootstrapDeps bundles what EnsureAccessGrants needs.
@@ -149,29 +150,35 @@ type AccessBootstrapDeps struct {
 	AccessRoleRepo    repository.AccessRoleRepository
 	PartitionRepo     repository.PartitionRepository
 	PartitionRoleRepo repository.PartitionRoleRepository
-	// AccessSync is the authorization.access.sync handler: it rewrites every
-	// Keto tuple an access record and its roles imply.
-	AccessSync fevents.EventI
+	AccessSync        AccessTupleSync
 	// Profiles resolves contact grants; nil leaves them unresolved.
 	Profiles ProfileContactLookup
+	// AllowRoot must be set (ACCESS_BOOTSTRAP_ALLOW_ROOT) for a grant on the
+	// root partition to be honoured: a root owner or admin is a platform
+	// super-user. Without it such grants are refused.
+	AllowRoot bool
 }
 
 // AccessBootstrapResult counts the outcome of each configured grant.
 type AccessBootstrapResult struct {
 	Granted        int
 	AlreadyGranted int
-	Unresolved     int
-	Invalid        int
+	// Partial grants have their rows but only the member tuple: the access's
+	// roles could not be loaded for the tuple sync. A re-run completes them.
+	Partial    int
+	Unresolved int
+	Invalid    int
 }
 
-// Skipped is the number of grants that could not be applied.
-func (r AccessBootstrapResult) Skipped() int { return r.Unresolved + r.Invalid }
+// Incomplete is the number of grants that were not fully applied.
+func (r AccessBootstrapResult) Incomplete() int { return r.Partial + r.Unresolved + r.Invalid }
 
 type grantOutcome string
 
 const (
 	outcomeGranted        grantOutcome = "granted"
 	outcomeAlreadyGranted grantOutcome = "already_granted"
+	outcomePartial        grantOutcome = "partial"
 	outcomeUnresolved     grantOutcome = "unresolved"
 	outcomeInvalid        grantOutcome = "invalid"
 )
@@ -188,6 +195,11 @@ var accessBootstrapGrants = telemetry.NewBusinessMetrics( //nolint:gochecknoglob
 //
 // Idempotent: an existing access or role is left alone, and the tuple sync
 // is a set write, so re-running the Job heals a sync that failed earlier.
+//
+// The grants are re-applied by every setup run, i.e. every tenancy release:
+// a role or access removed through the access screens comes back at the next
+// release unless the grant is also removed from ACCESS_BOOTSTRAP_GRANTS.
+// A root-partition grant is refused unless AllowRoot is set.
 // A grant that cannot be applied (unknown contact or profile, unknown
 // partition, a role the partition does not define, an incomplete entry) is
 // logged and counted, not fatal, so one bad entry cannot block a release.
@@ -206,6 +218,8 @@ func EnsureAccessGrants(ctx context.Context, deps AccessBootstrapDeps, grants []
 			result.Granted++
 		case outcomeAlreadyGranted:
 			result.AlreadyGranted++
+		case outcomePartial:
+			result.Partial++
 		case outcomeUnresolved:
 			result.Unresolved++
 		case outcomeInvalid:
@@ -217,11 +231,12 @@ func EnsureAccessGrants(ctx context.Context, deps AccessBootstrapDeps, grants []
 		"configured":      len(grants),
 		"granted":         result.Granted,
 		"already_granted": result.AlreadyGranted,
+		"partial":         result.Partial,
 		"unresolved":      result.Unresolved,
 		"invalid":         result.Invalid,
 	})
-	if result.Skipped() > 0 {
-		summary.Warn("access bootstrap complete with skipped grants")
+	if result.Incomplete() > 0 {
+		summary.Warn("access bootstrap complete with incomplete grants")
 	} else if len(grants) > 0 {
 		summary.Info("access bootstrap complete")
 	}
@@ -229,18 +244,19 @@ func EnsureAccessGrants(ctx context.Context, deps AccessBootstrapDeps, grants []
 }
 
 func ensureAccessGrant(ctx context.Context, deps AccessBootstrapDeps, index int, grant AccessGrant) (grantOutcome, error) {
-	fields := map[string]any{
+	logger := util.Log(ctx).WithField("component", "access_bootstrap").WithFields(map[string]any{
 		"grant":        index,
 		"partition_id": strings.TrimSpace(grant.PartitionID),
 		"role":         strings.TrimSpace(grant.Role),
-	}
-	if contact := strings.TrimSpace(grant.Contact); contact != "" {
-		fields["contact_ref"] = ContactRef(contact)
-	}
-	logger := util.Log(ctx).WithField("component", "access_bootstrap").WithFields(fields)
+	})
 
 	if err := grant.validate(); err != nil {
 		logger.WithError(err).Warn("access bootstrap grant skipped: incomplete entry")
+		return outcomeInvalid, nil
+	}
+
+	if authz.IsRootPartition(strings.TrimSpace(grant.PartitionID)) && !deps.AllowRoot {
+		logger.Warn("access bootstrap grant refused: root partition grants need ACCESS_BOOTSTRAP_ALLOW_ROOT=true")
 		return outcomeInvalid, nil
 	}
 
@@ -297,8 +313,13 @@ func ensureAccessGrant(ctx context.Context, deps AccessBootstrapDeps, index int,
 		outcome = outcomeGranted
 	}
 
-	if err = deps.AccessSync.Execute(readCtx, &map[string]any{"id": access.GetId()}); err != nil {
-		return "", fmt.Errorf("sync access %s tuples: %w", access.GetId(), err)
+	if err = deps.AccessSync.SyncAccess(readCtx, access.GetId()); err != nil {
+		if !errors.Is(err, events.ErrAccessRolesNotSynced) {
+			return "", fmt.Errorf("sync access %s tuples: %w", access.GetId(), err)
+		}
+		logger.WithError(err).WithField("access_id", access.GetId()).
+			Warn("access bootstrap grant partial: role tuples not written, a re-run completes it")
+		return outcomePartial, nil
 	}
 
 	logger.WithFields(map[string]any{

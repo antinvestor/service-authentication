@@ -47,6 +47,11 @@ type AuthzAccessSyncEvent struct {
 	authorizer           security.Authorizer
 }
 
+// ErrAccessRolesNotSynced reports that an access's role tuples could not be
+// built because its roles could not be loaded; only the member tuple was
+// written.
+var ErrAccessRolesNotSynced = errors.New("access roles not synced")
+
 func NewAuthzAccessSyncEventHandler(
 	accessRepo repository.AccessRepository,
 	accessRoleRepo repository.AccessRoleRepository,
@@ -54,6 +59,18 @@ func NewAuthzAccessSyncEventHandler(
 	serviceNamespaceRepo repository.ServiceNamespaceRepository,
 	auth security.Authorizer,
 ) fevents.EventI {
+	return NewAuthzAccessSync(accessRepo, accessRoleRepo, roleRepo, serviceNamespaceRepo, auth)
+}
+
+// NewAuthzAccessSync returns the access sync handler as its concrete type,
+// for callers that sync an access directly (SyncAccess).
+func NewAuthzAccessSync(
+	accessRepo repository.AccessRepository,
+	accessRoleRepo repository.AccessRoleRepository,
+	roleRepo repository.PartitionRoleRepository,
+	serviceNamespaceRepo repository.ServiceNamespaceRepository,
+	auth security.Authorizer,
+) *AuthzAccessSyncEvent {
 	return &AuthzAccessSyncEvent{
 		accessRepo:           accessRepo,
 		accessRoleRepo:       accessRoleRepo,
@@ -91,8 +108,21 @@ func (e *AuthzAccessSyncEvent) Execute(ictx context.Context, payload any) error 
 	}
 
 	jsonPayload := data.JSONMap(*d)
+	err := e.SyncAccess(ictx, jsonPayload.GetString("id"))
+	if errors.Is(err, ErrAccessRolesNotSynced) {
+		// The member tuple is written; the next bulk sync retries the roles.
+		util.Log(ictx).WithError(err).Warn("access synced without its role tuples")
+		return nil
+	}
+	return err
+}
+
+// SyncAccess writes every Keto tuple the access record and its roles imply.
+// A missing access is skipped. When the roles cannot be loaded it still
+// writes the member tuple and returns an error wrapping
+// ErrAccessRolesNotSynced.
+func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string) error {
 	ctx := security.SkipTenancyChecksOnClaims(ictx)
-	accessID := jsonPayload.GetString("id")
 	logger := util.Log(ctx).WithFields(map[string]any{
 		"access_id": accessID,
 		"type":      e.Name(),
@@ -116,10 +146,11 @@ func (e *AuthzAccessSyncEvent) Execute(ictx context.Context, payload any) error 
 	}
 
 	// Role tuples for each assigned access role
+	var rolesErr error
 	hasPrivilegedRole := false
 	accessRoles, err := e.accessRoleRepo.GetByAccessID(ctx, accessID)
 	if err != nil {
-		logger.WithError(err).Warn("failed to list access roles, writing member tuple only")
+		rolesErr = fmt.Errorf("%w: list access roles: %w", ErrAccessRolesNotSynced, err)
 	} else {
 		roleIDs := make([]string, 0, len(accessRoles))
 		for _, ar := range accessRoles {
@@ -129,7 +160,7 @@ func (e *AuthzAccessSyncEvent) Execute(ictx context.Context, payload any) error 
 		if len(roleIDs) > 0 {
 			roles, roleErr := e.roleRepo.GetRolesByID(ctx, roleIDs...)
 			if roleErr != nil {
-				logger.WithError(roleErr).Warn("failed to resolve role names")
+				rolesErr = fmt.Errorf("%w: resolve role names: %w", ErrAccessRolesNotSynced, roleErr)
 			} else {
 				registeredNS, nsErr := e.serviceNamespaceRepo.ListAll(ctx)
 				if nsErr != nil {
@@ -154,5 +185,8 @@ func (e *AuthzAccessSyncEvent) Execute(ictx context.Context, payload any) error 
 		tuples = append(tuples, authz.BuildServiceAccessTuple(tenancyPath, profileID))
 	}
 
-	return writeTupleChunks(ctx, e.Name(), tuples, e.authorizer.WriteTuples)
+	if err = writeTupleChunks(ctx, e.Name(), tuples, e.authorizer.WriteTuples); err != nil {
+		return err
+	}
+	return rolesErr
 }

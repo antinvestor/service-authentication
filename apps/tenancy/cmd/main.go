@@ -105,7 +105,8 @@ func main() {
 			// syncs each granted access's tuples itself.
 			Access: business.NewAccessBusiness(svc, nil, setupPartSrv.AccessRepo, setupPartSrv.AccessRoleRepo,
 				setupPartSrv.PartitionRepo, setupPartSrv.PartitionRoleRepo, setupPartSrv.ServiceNamespaceRepo),
-			Profiles: setupContactLookup(ctx, &cfg, accessGrants),
+			Profiles:        setupContactLookup(ctx, &cfg, accessGrants),
+			AllowRootGrants: cfg.AccessBootstrapAllowRoot,
 		})
 	})
 
