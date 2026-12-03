@@ -38,7 +38,7 @@ var billingSubscriptionGrants = map[string]map[string][]string{
 	"opportunities-matching": {
 		"service_billing": {
 			"catalog_manage", "catalog_view", "component_manage", "payment_collect",
-			"plan_manage", "subscription_manage", "subscription_view",
+			"plan_manage", "subscription_manage", "subscription_view", "tier_manage",
 		},
 	},
 }
@@ -53,7 +53,7 @@ var billingSubscriptionRefused = map[string]map[string][]string{
 	"opportunities-matching": {
 		"service_billing": {
 			"billing_run_manage", "credit_manage", "discount_manage", "invoice_manage",
-			"payment_record", "provider_subscription_sync", "tier_manage", "usage_ingest",
+			"payment_record", "provider_subscription_sync", "usage_ingest",
 		},
 	},
 }

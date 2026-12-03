@@ -28,7 +28,8 @@
 --   plan catalog sync: GetCatalogVersion / SearchCatalogVersions
 --                                  -> service_billing catalog_view
 --     CreateCatalogVersion / PublishCatalogVersion -> catalog_manage
---     CreatePlan -> plan_manage, CreateComponent -> component_manage
+--     CreatePlan -> plan_manage, CreateComponent -> component_manage,
+--     CreateTier (the plan's flat monthly price tier) -> tier_manage
 --   (CollectionService is checked against BillingService's service_billing
 --   namespace: apps/billing/cmd/main.go setupConnectServer.) Matching dials
 --   billing with servicecatalog.ServiceBilling, audience
@@ -99,7 +100,8 @@ WITH added AS (
         ('dc8or5jfukku0goj51i0', 'opportunities-matching', 'service_billing', 'catalog_view'),
         ('dc8or5jfukku0goj51ig', 'opportunities-matching', 'service_billing', 'catalog_manage'),
         ('dc8or5jfukku0goj51j0', 'opportunities-matching', 'service_billing', 'plan_manage'),
-        ('dc8or5jfukku0goj51jg', 'opportunities-matching', 'service_billing', 'component_manage')
+        ('dc8or5jfukku0goj51jg', 'opportunities-matching', 'service_billing', 'component_manage'),
+        ('dc8or5jfukku0goj51k0', 'opportunities-matching', 'service_billing', 'tier_manage')
     ) AS v(id, client_id, ns, perm) ON v.client_id = sa.client_id AND v.ns = g.namespace
     WHERE sa.deleted_at IS NULL
       AND g.scope = 'partition_tree'

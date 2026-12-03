@@ -1019,3 +1019,4 @@ configuration.
 | dc8or5jfukku0goj51ig | opportunities_matching SA permission service_billing.catalog_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
 | dc8or5jfukku0goj51j0 | opportunities_matching SA permission service_billing.plan_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
 | dc8or5jfukku0goj51jg | opportunities_matching SA permission service_billing.component_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51k0 | opportunities_matching SA permission service_billing.tier_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
