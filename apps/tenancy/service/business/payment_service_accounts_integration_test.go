@@ -87,6 +87,22 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_view"},
 		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
 	},
+	"service-payment-paysafe": {
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
+		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
+	},
+}
+
+// peerNamespacePermissions is the peer permission catalog the service account
+// least-privilege tests register. A payment account is refused every one of
+// them its flows do not list.
+var peerNamespacePermissions = map[string][]string{
+	"service_payment":      {"payment_status_update", "payment_status_view", "prompt_initiate"},
+	"service_ledger":       {"account_manage", "account_view", "transaction_manage"},
+	"service_notification": {"notification_send", "notification_status_update"},
+	"service_profile":      {"contact_manage", "profile_update", "profile_view"},
+	"service_setting":      {"setting_view"},
 }
 
 // tenancyEscalations are the service_tenancy permissions that let a holder
@@ -179,6 +195,15 @@ func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
 	s.assertPaymentAccountsLocked(ctx, auth, profiles, rootPath, otherPath)
 }
 
+func flowsInclude(checks []security.CheckRequest, namespace, permission string) bool {
+	for _, check := range checks {
+		if check.Object.Namespace == namespace && check.Permission == permission {
+			return true
+		}
+	}
+	return false
+}
+
 func paymentClients() []string {
 	clients := make([]string, 0, len(paymentAccountFlows))
 	for clientID := range paymentAccountFlows {
@@ -193,13 +218,7 @@ func paymentClients() []string {
 // refuses to drop a permission already registered.
 func (s *BusinessTestSuite) registerPeerNamespaces(ctx context.Context) {
 	now := time.Now().UTC()
-	for namespace, permissions := range map[string][]string{
-		"service_payment":      {"payment_status_update", "payment_status_view", "prompt_initiate"},
-		"service_ledger":       {"account_manage", "account_view", "transaction_manage"},
-		"service_notification": {"notification_send", "notification_status_update"},
-		"service_profile":      {"contact_manage", "profile_update", "profile_view"},
-		"service_setting":      {"setting_view"},
-	} {
+	for namespace, permissions := range peerNamespacePermissions {
 		_, err := s.SuiteDeps.ServiceNamespaceRepo.RegisterOwned(ctx, &models.ServiceNamespace{
 			Namespace:    namespace,
 			Permissions:  data.JSONMap{"values": permissions},
@@ -326,6 +345,15 @@ func (s *BusinessTestSuite) assertPaymentAccountsLocked(
 		for _, check := range checks {
 			s.True(s.allowed(ctx, auth, check.Object.Namespace, otherPath, check.Permission, profileID),
 				"%s still passes %s/%s on a tenant partition", clientID, check.Object.Namespace, check.Permission)
+		}
+		for namespace, permissions := range peerNamespacePermissions {
+			for _, permission := range permissions {
+				if flowsInclude(checks, namespace, permission) {
+					continue
+				}
+				s.False(s.allowed(ctx, auth, namespace, otherPath, permission, profileID),
+					"%s is refused %s/%s on a tenant partition", clientID, namespace, permission)
+			}
 		}
 	}
 }
