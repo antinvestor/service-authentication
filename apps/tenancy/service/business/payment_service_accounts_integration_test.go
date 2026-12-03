@@ -87,11 +87,6 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_view"},
 		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
 	},
-	"service-payment-paddle": {
-		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
-		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
-		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
-	},
 }
 
 // tenancyEscalations are the service_tenancy permissions that let a holder
@@ -394,4 +389,135 @@ func (s *BusinessTestSuite) paymentNotificationAudiences(ctx context.Context) in
 		WHERE c.client_id = ANY($1) AND r.resource_audience = 'https://api.stawi.org/notification'`,
 		paymentClients()).Scan(&count))
 	return count
+}
+
+const retiredPaddleClient = "service-payment-paddle"
+
+// TestRetirePaymentPaddleAccount starts from the state production holds
+// before 20261203_03 (the service-payment-paddle account seeded, its
+// partition_tree grants applied in Keto and recorded in the applied-tuple
+// ledger), runs the migration and tenancy's setup reconciliation, and checks
+// that the account, its OAuth client and its tuples are gone. Re-running
+// changes nothing.
+func (s *BusinessTestSuite) TestRetirePaymentPaddleAccount() {
+	ctx := security.SkipTenancyChecksOnClaims(s.SuiteCtx)
+	deps := s.SuiteDeps
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(ctx)
+	other := s.createTestPartition(s.createTestTenant("paddle-retire-tenant").GetID())
+	other.ParentID = authz.RootPartitionID
+	_, err := deps.PartitionRepo.Update(ctx, other, "parent_id")
+	s.Require().NoError(err)
+	otherPath := other.TenantID + "/" + other.GetID()
+
+	s.registerPeerNamespaces(ctx)
+
+	// A database that never ran the seed: the migration changes nothing.
+	s.runMigrations(ctx, []string{"20261203_03_retire_payment_paddle.sql"})
+	_, err = deps.ServiceAccountRepo.GetByClientID(ctx, retiredPaddleClient)
+	s.Require().Error(err, "greenfield has no such account")
+
+	profileID := s.seedAppliedPaddleAccount(ctx)
+	granted := []security.CheckRequest{
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
+		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
+	}
+	var tuples []security.RelationTuple
+	for _, path := range []string{rootPath, otherPath} {
+		tuples = append(tuples, authz.BuildServiceAccessTuple(path, profileID))
+		for _, check := range granted {
+			tuples = append(tuples, authz.BuildServicePermissionTuples(path, profileID, check.Object.Namespace, []string{check.Permission})...)
+		}
+	}
+	s.seedAppliedTuples(ctx, retiredPaddleClient, tuples)
+	s.True(s.allowed(ctx, auth, "service_payment", otherPath, "payment_status_update", profileID), "seeded as in production")
+
+	s.runMigrations(ctx, []string{"20261203_03_retire_payment_paddle.sql"})
+	sa, err := deps.ServiceAccountRepo.GetByClientID(ctx, retiredPaddleClient)
+	s.Require().NoError(err)
+	s.Equal(int32(4), sa.State)
+	state, err := deps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, sa.ID)
+	s.Require().NoError(err)
+	s.Empty(state.Grants)
+	s.Equal(models.AuthorizationPolicyPending, state.Policy.Status)
+
+	reconciler := events.NewAuthzServiceAccountSyncEventHandler(
+		deps.ServiceAccountRepo, deps.PartitionRepo, deps.AuthorizationPolicyRepo,
+		deps.ServiceNamespaceRepo, deps.AuthContractRepo, s.SuiteSvc.EventsManager(), auth,
+	)
+	assertGone := func() {
+		_, goneErr := deps.ServiceAccountRepo.GetByClientID(ctx, retiredPaddleClient)
+		s.Error(goneErr, "service account no longer exists")
+		_, goneErr = deps.ClientRepo.GetByClientID(ctx, retiredPaddleClient)
+		s.Error(goneErr, "OAuth client no longer exists")
+		for _, path := range []string{rootPath, otherPath} {
+			s.False(s.allowedRelation(ctx, auth, "tenancy_access", path, "service", profileID), "no data access on %s", path)
+			for _, check := range granted {
+				s.False(s.allowed(ctx, auth, check.Object.Namespace, path, check.Permission, profileID),
+					"%s/%s withdrawn on %s", check.Object.Namespace, check.Permission, path)
+			}
+		}
+	}
+	s.reconcileAccounts(ctx, reconciler, []string{retiredPaddleClient})
+	assertGone()
+
+	s.runMigrations(ctx, []string{"20261203_03_retire_payment_paddle.sql"})
+	s.reconcileAccounts(ctx, reconciler, []string{retiredPaddleClient})
+	assertGone()
+}
+
+// seedAppliedPaddleAccount writes the rows the deleted 20261203_02 seed
+// created, with its policy applied the way production's reconciliation left
+// it, and returns the account's profile id.
+func (s *BusinessTestSuite) seedAppliedPaddleAccount(ctx context.Context) string {
+	conn, err := pgx.Connect(ctx, s.SuiteDeps.AdminDSN)
+	s.Require().NoError(err)
+	defer func() { _ = conn.Close(ctx) }()
+
+	clientRef, saID, profileID, policyID := util.IDString(), util.IDString(), util.IDString(), util.IDString()
+	statements := []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO clients (id, tenant_id, partition_id, name, client_id, client_secret, type, grant_types, scopes,
+			token_endpoint_auth_method, service_account_id, properties, version)
+			VALUES ($1, $2, $3, 'sa-service_payment_paddle', $4, '', 'internal', '{"types": ["client_credentials"]}',
+			'system_int openid', 'private_key_jwt', $5, '{}', 1)`,
+			[]any{clientRef, authz.RootTenantID, authz.RootPartitionID, retiredPaddleClient, saID}},
+		{`INSERT INTO service_accounts (id, tenant_id, partition_id, name, profile_id, client_id, client_ref, type, properties, version)
+			VALUES ($1, $2, $3, 'service_payment_paddle', $4, $5, $6, 'internal', '{}', 1)`,
+			[]any{saID, authz.RootTenantID, authz.RootPartitionID, profileID, retiredPaddleClient, clientRef}},
+		{`INSERT INTO oauth_client_recipients (id, tenant_id, partition_id, client_ref, resource_audience, version)
+			VALUES ($1, $3, $4, $5, 'https://api.stawi.org/payment', 1), ($2, $3, $4, $5, 'https://api.stawi.org/settings', 1)`,
+			[]any{util.IDString(), util.IDString(), authz.RootTenantID, authz.RootPartitionID, clientRef}},
+		{`INSERT INTO service_account_authorization_policies (id, tenant_id, partition_id, service_account_id, schema_version,
+			generation, applied_generation, status, retry_count, version)
+			VALUES ($1, $2, $3, $4, 1, 1, 1, 'applied', 0, 1)`,
+			[]any{policyID, authz.RootTenantID, authz.RootPartitionID, saID}},
+	}
+	for namespace, permissions := range map[string][]string{
+		"service_payment": {"payment_status_update", "payment_status_view"},
+		"service_setting": {"setting_view"},
+	} {
+		grantID := util.IDString()
+		statements = append(statements, struct {
+			sql  string
+			args []any
+		}{`INSERT INTO service_account_authorization_grants (id, tenant_id, partition_id, policy_id, namespace, scope, version)
+			VALUES ($1, $2, $3, $4, $5, 'partition_tree', 1)`,
+			[]any{grantID, authz.RootTenantID, authz.RootPartitionID, policyID, namespace}})
+		for _, permission := range permissions {
+			statements = append(statements, struct {
+				sql  string
+				args []any
+			}{`INSERT INTO service_account_authorization_permissions (id, tenant_id, partition_id, grant_id, permission, version)
+				VALUES ($1, $2, $3, $4, $5, 1)`,
+				[]any{util.IDString(), authz.RootTenantID, authz.RootPartitionID, grantID, permission}})
+		}
+	}
+	for _, stmt := range statements {
+		_, err = conn.Exec(ctx, stmt.sql, stmt.args...)
+		s.Require().NoError(err, stmt.sql)
+	}
+	return profileID
 }
