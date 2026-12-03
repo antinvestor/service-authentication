@@ -999,3 +999,24 @@ configuration.
 | dc689rrfukknv8u4dbug | service_payment_fincra SA permission service_profile.profile_view | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
 | dc689rrfukknv8u4dbv0 | service_payment_fincra SA grant service_setting partition_tree | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
 | dc689rrfukknv8u4dbvg | service_payment_fincra SA permission service_setting.setting_view | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
+
+## Billing subscription grants: service-billing → checkout/trustage, opportunities-matching → billing (2026-12-04)
+| xid | purpose | file |
+|-----|---------|------|
+| dc8or5jfukku0goj51c0 | service_billing SA recipient https://api.stawi.org/trustage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51cg | service_billing SA grant service_checkout partition_tree | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51d0 | service_billing SA permission service_checkout.checkout_session_create | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51dg | service_billing SA permission service_checkout.checkout_session_view | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51e0 | service_billing SA grant service_trustage partition_tree | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51eg | service_billing SA permission service_trustage.workflow_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51f0 | service_billing SA permission service_trustage.workflow_view | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51fg | opportunities_matching SA recipient https://api.stawi.org/billing | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51g0 | opportunities_matching SA grant service_billing partition_tree | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51gg | opportunities_matching SA permission service_billing.subscription_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51h0 | opportunities_matching SA permission service_billing.subscription_view | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51hg | opportunities_matching SA permission service_billing.payment_collect | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51i0 | opportunities_matching SA permission service_billing.catalog_view | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51ig | opportunities_matching SA permission service_billing.catalog_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51j0 | opportunities_matching SA permission service_billing.plan_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51jg | opportunities_matching SA permission service_billing.component_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51k0 | opportunities_matching SA permission service_billing.tier_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |

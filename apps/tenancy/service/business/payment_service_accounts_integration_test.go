@@ -30,10 +30,13 @@ import (
 )
 
 // paymentAccountMigrations are the data migrations that retire the Stripe and
-// Flutterwave accounts and narrow the remaining payment accounts.
+// Flutterwave accounts and narrow the remaining payment accounts, then the
+// later one that grants service-billing its checkout and Trustage calls, in
+// the order the runner applies them.
 var paymentAccountMigrations = []string{
 	"20261130_04_retire_payment_stripe_flutterwave.sql",
 	"20261130_05_payment_service_accounts_least_privilege.sql",
+	billingSubscriptionMigration,
 }
 
 var retiredPaymentClients = []string{"service-payment-stripe", "service-payment-flutterwave"}
@@ -57,6 +60,11 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "prompt_initiate"},
 		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
 		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_view"},
+		// 20261204_01_billing_subscription_grants.sql
+		{Object: security.ObjectRef{Namespace: "service_checkout"}, Permission: "checkout_session_create"},
+		{Object: security.ObjectRef{Namespace: "service_checkout"}, Permission: "checkout_session_view"},
+		{Object: security.ObjectRef{Namespace: "service_trustage"}, Permission: "workflow_manage"},
+		{Object: security.ObjectRef{Namespace: "service_trustage"}, Permission: "workflow_view"},
 	},
 	"service-ledger": nil,
 	"service-payment-airtel": {
@@ -170,9 +178,12 @@ func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
 
 	generations := s.paymentPolicyGenerations(ctx)
 
-	// Re-running the migrations and the reconciliation changes nothing.
+	// Re-running the migrations and the reconciliation changes nothing, but
+	// for one generation of service-billing: replayed, 20261130_05 withdraws
+	// the checkout and Trustage grants the later migration then restores.
 	s.runPaymentAccountMigrations(ctx)
-	s.Equal(generations, s.paymentPolicyGenerations(ctx), "a re-run bumps no policy")
+	generations["service-billing"]++
+	s.Equal(generations, s.paymentPolicyGenerations(ctx), "a re-run bumps no other policy")
 	s.reconcilePaymentAccounts(ctx, reconciler)
 	s.Equal(generations, s.paymentPolicyGenerations(ctx))
 	s.Zero(s.paymentNotificationAudiences(ctx))
@@ -199,6 +210,17 @@ func (s *BusinessTestSuite) registerPeerNamespaces(ctx context.Context) {
 		"service_notification": {"notification_send", "notification_status_update"},
 		"service_profile":      {"contact_manage", "profile_update", "profile_view"},
 		"service_setting":      {"setting_view"},
+		"service_checkout":     {"checkout_link_create", "checkout_session_create", "checkout_session_view"},
+		"service_trustage": {
+			"event_ingest", "execution_resume", "execution_retry", "execution_view", "instance_retry",
+			"instance_view", "signal_send", "workflow_manage", "workflow_view",
+		},
+		"service_billing": {
+			"billing_run_manage", "billing_run_view", "catalog_manage", "catalog_view", "component_manage",
+			"credit_manage", "credit_view", "discount_manage", "discount_view", "invoice_manage", "invoice_view",
+			"payment_collect", "payment_record", "plan_manage", "provider_subscription_sync",
+			"subscription_manage", "subscription_view", "tier_manage", "usage_ingest", "usage_view",
+		},
 	} {
 		_, err := s.SuiteDeps.ServiceNamespaceRepo.RegisterOwned(ctx, &models.ServiceNamespace{
 			Namespace:    namespace,
@@ -252,6 +274,14 @@ func (s *BusinessTestSuite) seedAppliedTuples(ctx context.Context, clientID stri
 			tuple.Subject.Namespace, tuple.Subject.ID, tuple.Subject.Relation)
 		s.Require().NoError(err)
 	}
+	// The data migration that changed the account left a newer generation
+	// pending. Another test may already have applied the policy in this
+	// shared database; the earlier tuples seeded here are then still to be
+	// reconciled.
+	_, err = conn.Exec(ctx, `UPDATE service_account_authorization_policies
+		SET generation = generation + 1, status = 'pending'
+		WHERE id = $1 AND applied_generation >= generation`, state.Policy.ID)
+	s.Require().NoError(err)
 }
 
 // reconcilePaymentAccounts runs the setup Job's reconciliation for every
