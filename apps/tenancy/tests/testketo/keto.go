@@ -137,6 +137,12 @@ func renderOPLNamespaces() string {
 
 func testPermissionCatalog() map[string][]string {
 	return map[string][]string{
+		"service_billing": {
+			"billing_run_manage", "billing_run_view", "catalog_manage", "catalog_view", "component_manage",
+			"credit_manage", "credit_view", "discount_manage", "discount_view", "invoice_manage", "invoice_view",
+			"payment_collect", "payment_record", "plan_manage", "provider_subscription_sync",
+			"subscription_manage", "subscription_view", "tier_manage", "usage_ingest", "usage_view",
+		},
 		"service_calendar": {
 			"calendar_availability_manage", "calendar_booking_manage", "calendar_booking_view",
 			"calendar_resource_manage", "calendar_resource_view", "calendar_slot_view",
@@ -145,8 +151,9 @@ func testPermissionCatalog() map[string][]string {
 			"notification_release", "notification_search", "notification_send", "notification_status_update",
 			"notification_status_view", "template_manage", "template_view",
 		},
-		"service_ledger":  {"account_manage", "account_view", "transaction_manage"},
-		"service_payment": {"payment_status_update", "payment_status_view", "prompt_initiate"},
+		"service_checkout": {"checkout_link_create", "checkout_session_create", "checkout_session_view"},
+		"service_ledger":   {"account_manage", "account_view", "transaction_manage"},
+		"service_payment":  {"payment_status_update", "payment_status_view", "prompt_initiate"},
 		"service_profile": {
 			"contact_manage", "profile_create", "profile_merge", "profile_update", "profile_view",
 		},
@@ -155,6 +162,10 @@ func testPermissionCatalog() map[string][]string {
 			"access_manage", "access_view", "client_manage", "client_view", "page_manage", "page_view",
 			"partition_manage", "partition_view", "permission_grant", "role_manage", "service_account_manage",
 			"service_account_view", "tenant_manage", "tenant_view",
+		},
+		"service_trustage": {
+			"event_ingest", "execution_resume", "execution_retry", "execution_view", "instance_retry",
+			"instance_view", "signal_send", "workflow_manage", "workflow_view",
 		},
 	}
 }
