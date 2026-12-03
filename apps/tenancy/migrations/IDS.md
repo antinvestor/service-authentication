@@ -1038,4 +1038,4 @@ configuration.
 ## Trustage token audience for service-billing (2026-12-04)
 | xid | purpose | file |
 |-----|---------|------|
-| dc8q56rfukkr88foam40 | trustage client recipient https://api.stawi.org/billing | apps/tenancy/migrations/0001/20261204_03_trustage_billing_audience.sql |
+| dc8q56rfukkr88foam40 | trustage client recipient https://api.stawi.org/billing | apps/tenancy/migrations/0001/20261204_04_trustage_billing_audience.sql |

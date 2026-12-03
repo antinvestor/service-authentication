@@ -23,12 +23,12 @@ import (
 )
 
 const (
-	trustageBillingAudienceMigration = "20261204_03_trustage_billing_audience.sql"
+	trustageBillingAudienceMigration = "20261204_04_trustage_billing_audience.sql"
 	trustageBillingRecipientID       = "dc8q56rfukkr88foam40"
 	billingAudience                  = "https://api.stawi.org/billing"
 )
 
-// TestTrustageBillingAudience starts from production before 20261204_03
+// TestTrustageBillingAudience starts from production before 20261204_04
 // (trustage synced, no billing recipient), runs it and checks that trustage
 // gains exactly the billing audience, keeps every other audience, is queued
 // for Hydra re-sync and keeps its policy generation; then that a re-run
