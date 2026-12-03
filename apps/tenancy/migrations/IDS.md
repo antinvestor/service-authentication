@@ -1034,3 +1034,8 @@ configuration.
 | dc8pq23fukku1jhpisng | opportunities_matching SA permission service_billing.plan_manage @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261204_02_matching_billing_catalog_anchor.sql |
 | dc8pq23fukku1jhpiso0 | opportunities_matching SA permission service_billing.component_manage @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261204_02_matching_billing_catalog_anchor.sql |
 | dc8pq23fukku1jhpisog | opportunities_matching SA permission service_billing.tier_manage @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261204_02_matching_billing_catalog_anchor.sql |
+
+## Trustage token audience for service-billing (2026-12-04)
+| xid | purpose | file |
+|-----|---------|------|
+| dc8q56rfukkr88foam40 | trustage client recipient https://api.stawi.org/billing | apps/tenancy/migrations/0001/20261204_03_trustage_billing_audience.sql |
