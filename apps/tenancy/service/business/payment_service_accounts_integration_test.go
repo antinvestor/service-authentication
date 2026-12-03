@@ -87,6 +87,11 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_view"},
 		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
 	},
+	"service-payment-paddle": {
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
+		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
+	},
 }
 
 // tenancyEscalations are the service_tenancy permissions that let a holder

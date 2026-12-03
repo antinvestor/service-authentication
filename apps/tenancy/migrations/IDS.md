@@ -53,6 +53,7 @@ configuration.
 ## Clients (OAuth2)
 | xid | client_id (xid) | partition | file |
 |-----|-----------------|-----------|------|
+| dc8npq3fukknlht913s0 | service-payment-paddle | (SA: service_payment_paddle) | apps/tenancy/migrations/0001/20261203_02_service_payment_paddle.sql |
 | dc689rjfukkntmrkk3ag | service-payment-fincra | (SA: service_payment_fincra) | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
 | dbfc76cpf2t8llgjlgp0 | service-notification-ussd | (SA: service_notification_ussd) | apps/tenancy/migrations/0001/20261026_service_notification_ussd.sql |
 | db5iu14pf2t15n40lj2g | settlement | (SA: service_settlement) | apps/tenancy/migrations/0001/20261010_02_service_settlement.sql |
@@ -109,6 +110,7 @@ configuration.
 ## Service accounts
 | xid | profile_id (placeholder) | client | file |
 |-----|--------------------------|--------|------|
+| dc8npq3fukknlht913sg | dc8npq3fukknlht913t0 | dc8npq3fukknlht913s0 | apps/tenancy/migrations/0001/20261203_02_service_payment_paddle.sql |
 | dc689rjfukkntmrkk3bg | dc689pjfukknnoahohm0 | dc689rjfukkntmrkk3ag | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
 | dbfc76cpf2t8llgjlgq0 | dbfc74kpf2t8jtt127bg | dbfc76cpf2t8llgjlgp0 | apps/tenancy/migrations/0001/20261026_service_notification_ussd.sql |
 | db5iu14pf2t15n40lj30 | db5iu14pf2t15n40lj40 | db5iu14pf2t15n40lj2g | apps/tenancy/migrations/0001/20261010_02_service_settlement.sql |
@@ -999,3 +1001,15 @@ configuration.
 | dc689rrfukknv8u4dbug | service_payment_fincra SA permission service_profile.profile_view | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
 | dc689rrfukknv8u4dbv0 | service_payment_fincra SA grant service_setting partition_tree | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
 | dc689rrfukknv8u4dbvg | service_payment_fincra SA permission service_setting.setting_view | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
+
+## service_payment_paddle integration SA (2026-12-03)
+| xid | purpose | file |
+|-----|---------|------|
+| dc8npq3fukknlht913tg | service_payment_paddle SA authorization policy | apps/tenancy/migrations/0001/20261203_02_service_payment_paddle.sql |
+| dc8npq3fukknlht913u0 | service_payment_paddle SA recipient https://api.stawi.org/payment | apps/tenancy/migrations/0001/20261203_02_service_payment_paddle.sql |
+| dc8npq3fukknlht913ug | service_payment_paddle SA recipient https://api.stawi.org/settings | apps/tenancy/migrations/0001/20261203_02_service_payment_paddle.sql |
+| dc8npq3fukknlht913v0 | service_payment_paddle SA grant service_payment partition_tree | apps/tenancy/migrations/0001/20261203_02_service_payment_paddle.sql |
+| dc8npq3fukknlht913vg | service_payment_paddle SA permission service_payment.payment_status_update | apps/tenancy/migrations/0001/20261203_02_service_payment_paddle.sql |
+| dc8npq3fukknlht91400 | service_payment_paddle SA permission service_payment.payment_status_view | apps/tenancy/migrations/0001/20261203_02_service_payment_paddle.sql |
+| dc8npq3fukknlht9140g | service_payment_paddle SA grant service_setting partition_tree | apps/tenancy/migrations/0001/20261203_02_service_payment_paddle.sql |
+| dc8npq3fukknlht91410 | service_payment_paddle SA permission service_setting.setting_view | apps/tenancy/migrations/0001/20261203_02_service_payment_paddle.sql |
