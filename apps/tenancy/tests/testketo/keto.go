@@ -147,8 +147,10 @@ func testPermissionCatalog() map[string][]string {
 		},
 		"service_ledger":  {"account_manage", "account_view", "transaction_manage"},
 		"service_payment": {"payment_status_update", "payment_status_view", "prompt_initiate"},
-		"service_profile": {"profile_update", "profile_view"},
-		"service_setting": {"setting_view"},
+		"service_profile": {
+			"contact_manage", "profile_create", "profile_merge", "profile_update", "profile_view",
+		},
+		"service_setting": {"setting_manage", "setting_view"},
 		"service_tenancy": {
 			"access_manage", "access_view", "client_manage", "client_view", "page_manage", "page_view",
 			"partition_manage", "partition_view", "permission_grant", "role_manage", "service_account_manage",

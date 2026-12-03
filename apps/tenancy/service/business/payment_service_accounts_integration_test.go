@@ -112,7 +112,7 @@ func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
 	s.Require().NoError(err)
 	otherPath := other.TenantID + "/" + other.GetID()
 
-	s.registerPaymentNamespaces(ctx)
+	s.registerPeerNamespaces(ctx)
 
 	// Profiles of every account involved, read before removal finalises.
 	profiles := map[string]string{}
@@ -187,12 +187,17 @@ func paymentClients() []string {
 	return clients
 }
 
-func (s *BusinessTestSuite) registerPaymentNamespaces(ctx context.Context) {
+// registerPeerNamespaces registers the peer namespaces the service account
+// least-privilege tests grant in, the way each service's setup Job does. One
+// catalog for every test: the suite shares a database and registration
+// refuses to drop a permission already registered.
+func (s *BusinessTestSuite) registerPeerNamespaces(ctx context.Context) {
 	now := time.Now().UTC()
 	for namespace, permissions := range map[string][]string{
 		"service_payment":      {"payment_status_update", "payment_status_view", "prompt_initiate"},
 		"service_ledger":       {"account_manage", "account_view", "transaction_manage"},
-		"service_notification": {"notification_send"},
+		"service_notification": {"notification_send", "notification_status_update"},
+		"service_profile":      {"contact_manage", "profile_update", "profile_view"},
 		"service_setting":      {"setting_view"},
 	} {
 		_, err := s.SuiteDeps.ServiceNamespaceRepo.RegisterOwned(ctx, &models.ServiceNamespace{
@@ -209,11 +214,6 @@ func (s *BusinessTestSuite) registerPaymentNamespaces(ctx context.Context) {
 // production and records them as applied, the way an earlier reconciliation
 // left them.
 func (s *BusinessTestSuite) seedBroadAppliedTuples(ctx context.Context, clientID, profileID string, paths []string) {
-	sa, err := s.SuiteDeps.ServiceAccountRepo.GetByClientID(ctx, clientID)
-	s.Require().NoError(err)
-	state, err := s.SuiteDeps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, sa.ID)
-	s.Require().NoError(err)
-
 	var tuples []security.RelationTuple
 	for _, path := range paths {
 		tuples = append(tuples, authz.BuildServiceAccessTuple(path, profileID))
@@ -223,6 +223,18 @@ func (s *BusinessTestSuite) seedBroadAppliedTuples(ctx context.Context, clientID
 			tuples = append(tuples, authz.BuildServicePermissionTuples(path, profileID, check.Object.Namespace, []string{check.Permission})...)
 		}
 	}
+	s.seedAppliedTuples(ctx, clientID, tuples)
+}
+
+// seedAppliedTuples writes tuples to Keto and records them in the account's
+// applied-tuple ledger under an earlier generation, the way an earlier
+// reconciliation left them.
+func (s *BusinessTestSuite) seedAppliedTuples(ctx context.Context, clientID string, tuples []security.RelationTuple) {
+	sa, err := s.SuiteDeps.ServiceAccountRepo.GetByClientID(ctx, clientID)
+	s.Require().NoError(err)
+	state, err := s.SuiteDeps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, sa.ID)
+	s.Require().NoError(err)
+
 	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(ctx)
 	s.Require().NoError(auth.WriteTuples(ctx, tuples))
 
@@ -245,7 +257,17 @@ func (s *BusinessTestSuite) seedBroadAppliedTuples(ctx context.Context, clientID
 // reconcilePaymentAccounts runs the setup Job's reconciliation for every
 // pending payment policy (the retired accounts included).
 func (s *BusinessTestSuite) reconcilePaymentAccounts(ctx context.Context, reconciler *events.AuthzServiceAccountSyncEvent) {
-	for _, clientID := range append(append([]string{}, retiredPaymentClients...), paymentClients()...) {
+	s.reconcileAccounts(ctx, reconciler, append(append([]string{}, retiredPaymentClients...), paymentClients()...))
+}
+
+// reconcileAccounts runs the setup Job's reconciliation for every pending
+// policy of the given clients.
+func (s *BusinessTestSuite) reconcileAccounts(
+	ctx context.Context,
+	reconciler *events.AuthzServiceAccountSyncEvent,
+	clientIDs []string,
+) {
+	for _, clientID := range clientIDs {
 		sa, err := s.SuiteDeps.ServiceAccountRepo.GetByClientID(ctx, clientID)
 		if err != nil {
 			continue // finalised on an earlier pass
@@ -323,8 +345,12 @@ func (s *BusinessTestSuite) allowedRelation(ctx context.Context, auth security.A
 }
 
 func (s *BusinessTestSuite) paymentPolicyGenerations(ctx context.Context) map[string]int64 {
+	return s.policyGenerations(ctx, paymentClients())
+}
+
+func (s *BusinessTestSuite) policyGenerations(ctx context.Context, clientIDs []string) map[string]int64 {
 	out := map[string]int64{}
-	for _, clientID := range paymentClients() {
+	for _, clientID := range clientIDs {
 		sa, err := s.SuiteDeps.ServiceAccountRepo.GetByClientID(ctx, clientID)
 		s.Require().NoError(err)
 		state, err := s.SuiteDeps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, sa.ID)
@@ -335,10 +361,15 @@ func (s *BusinessTestSuite) paymentPolicyGenerations(ctx context.Context) map[st
 }
 
 func (s *BusinessTestSuite) runPaymentAccountMigrations(ctx context.Context) {
+	s.runMigrations(ctx, paymentAccountMigrations)
+}
+
+// runMigrations re-runs migration files as the migration runner does.
+func (s *BusinessTestSuite) runMigrations(ctx context.Context, names []string) {
 	conn, err := pgx.Connect(ctx, s.SuiteDeps.AdminDSN)
 	s.Require().NoError(err)
 	defer func() { _ = conn.Close(ctx) }()
-	for _, name := range paymentAccountMigrations {
+	for _, name := range names {
 		sql, readErr := os.ReadFile(filepath.Join("..", "..", "migrations", "0001", name))
 		s.Require().NoError(readErr)
 		_, err = conn.Exec(ctx, string(sql))
