@@ -25,11 +25,22 @@ import (
 	"github.com/pitabwire/frame/v3/security"
 )
 
-const billingSubscriptionMigration = "20261204_01_billing_subscription_grants.sql"
+const (
+	billingSubscriptionMigration  = "20261204_01_billing_subscription_grants.sql"
+	billingCatalogAnchorMigration = "20261204_02_matching_billing_catalog_anchor.sql"
 
-// billingSubscriptionGrants are the permissions the migration adds, per
-// client: what service-billing calls on checkout and Trustage, and what
-// Stawi CV matching calls on billing's Billing and Collection services.
+	// The Stawi CV partition (and its tenant) matching's catalog sync runs
+	// in, production and development.
+	stawiCVTenant       = "d7gi6lkpf2t67dlsqre0"
+	stawiCVPartition    = "d7gi6lkpf2t67dlsqreg"
+	devStawiCVTenant    = "d7gi6lkpf2t67dlsqrh0"
+	devStawiCVPartition = "d7gi6lkpf2t67dlsqrhg"
+)
+
+// billingSubscriptionGrants are the permissions 20261204_01 adds, per client:
+// what service-billing calls on checkout and Trustage, and what Stawi CV
+// matching calls on billing's Billing and Collection services. All of them
+// on a partition_tree grant at the platform root.
 var billingSubscriptionGrants = map[string]map[string][]string{
 	"service-billing": {
 		"service_checkout": {"checkout_session_create", "checkout_session_view"},
@@ -42,6 +53,20 @@ var billingSubscriptionGrants = map[string]map[string][]string{
 		},
 	},
 }
+
+// billingRootGrantsAfterAnchor are the root partition_tree permissions left
+// after 20261204_02 moves matching's catalog writes to the Stawi CV
+// partition.
+var billingRootGrantsAfterAnchor = map[string]map[string][]string{
+	"service-billing": billingSubscriptionGrants["service-billing"],
+	"opportunities-matching": {
+		"service_billing": {"catalog_view", "payment_collect", "subscription_manage", "subscription_view"},
+	},
+}
+
+// billingCatalogWrites are the permissions 20261204_02 anchors partition_only
+// on the Stawi CV partition (production and development).
+var billingCatalogWrites = []string{"catalog_manage", "component_manage", "plan_manage", "tier_manage"}
 
 // billingSubscriptionRefused are permissions in the same namespaces the code
 // never calls; the new grants must not reach them.
@@ -65,16 +90,21 @@ var billingSubscriptionAudiences = map[string][]string{
 	"opportunities-matching": {"https://api.stawi.org/billing"},
 }
 
-// billingSubscriptionRowIDs are the rows the migration inserts.
+// billingSubscriptionRowIDs are the rows the two migrations insert.
 var billingSubscriptionRowIDs = struct {
 	recipients, grants, permissions []string
 }{
 	recipients: []string{"dc8or5jfukku0goj51c0", "dc8or5jfukku0goj51fg"},
-	grants:     []string{"dc8or5jfukku0goj51cg", "dc8or5jfukku0goj51e0", "dc8or5jfukku0goj51g0"},
+	grants: []string{
+		"dc8or5jfukku0goj51cg", "dc8or5jfukku0goj51e0", "dc8or5jfukku0goj51g0",
+		"dc8pq23fukku1jhpisk0", "dc8pq23fukku1jhpiskg",
+	},
 	permissions: []string{
 		"dc8or5jfukku0goj51d0", "dc8or5jfukku0goj51dg", "dc8or5jfukku0goj51eg", "dc8or5jfukku0goj51f0",
 		"dc8or5jfukku0goj51gg", "dc8or5jfukku0goj51h0", "dc8or5jfukku0goj51hg", "dc8or5jfukku0goj51i0",
-		"dc8or5jfukku0goj51ig", "dc8or5jfukku0goj51j0", "dc8or5jfukku0goj51jg",
+		"dc8or5jfukku0goj51ig", "dc8or5jfukku0goj51j0", "dc8or5jfukku0goj51jg", "dc8or5jfukku0goj51k0",
+		"dc8pq23fukku1jhpisl0", "dc8pq23fukku1jhpislg", "dc8pq23fukku1jhpism0", "dc8pq23fukku1jhpismg",
+		"dc8pq23fukku1jhpisn0", "dc8pq23fukku1jhpisng", "dc8pq23fukku1jhpiso0", "dc8pq23fukku1jhpisog",
 	},
 }
 
@@ -82,13 +112,21 @@ func billingSubscriptionClients() []string {
 	return []string{"service-billing", "opportunities-matching"}
 }
 
-// TestBillingSubscriptionGrants starts from production before the migration
-// (both policies applied, none of the new rows present), runs the migration
-// and tenancy's setup reconciliation, and checks that each policy moved to a
-// new pending generation, that the clients carry the audiences and are queued
-// for Hydra re-sync, that every call the code makes passes on another
-// tenant's partition while the namespaces' other permissions stay refused,
-// and that a re-run changes nothing.
+type grantKey struct {
+	namespace, scope, target string
+}
+
+// TestBillingSubscriptionGrants starts from production before 20261204_01
+// (both policies applied, none of the new rows present), runs it and
+// tenancy's setup reconciliation, then 20261204_02 and the reconciliation
+// again. It checks that each step moves the changed policies to a new pending
+// generation; that the clients carry the audiences and are queued for Hydra
+// re-sync; that after 20261204_01 every call the code makes passes on another
+// tenant's partition; that after 20261204_02 matching's catalog writes pass
+// only on the Stawi CV partition (refused at the root and on another
+// tenant's partition, their root tuples withdrawn) while its other billing
+// calls still pass everywhere; that the namespaces' other permissions stay
+// refused; and that a re-run of 20261204_02 changes nothing.
 func (s *BusinessTestSuite) TestBillingSubscriptionGrants() {
 	ctx := security.SkipTenancyChecksOnClaims(s.SuiteCtx)
 	deps := s.SuiteDeps
@@ -100,31 +138,19 @@ func (s *BusinessTestSuite) TestBillingSubscriptionGrants() {
 	otherPath := other.TenantID + "/" + other.GetID()
 
 	s.registerPeerNamespaces(ctx)
+	reconciler := events.NewAuthzServiceAccountSyncEventHandler(
+		deps.ServiceAccountRepo, deps.PartitionRepo, deps.AuthorizationPolicyRepo,
+		deps.ServiceNamespaceRepo, deps.AuthContractRepo, s.SuiteSvc.EventsManager(), auth,
+	)
 
 	// Production before the change.
 	before := s.undoBillingSubscriptionMigration(ctx)
 
+	// 20261204_01: everything at the platform root.
 	s.runMigrations(ctx, []string{billingSubscriptionMigration})
-
 	for _, clientID := range billingSubscriptionClients() {
-		sa, getErr := deps.ServiceAccountRepo.GetByClientID(ctx, clientID)
-		s.Require().NoError(getErr, clientID)
-		state, stateErr := deps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, sa.ID)
-		s.Require().NoError(stateErr)
-		s.Equal(before[clientID]+1, state.Policy.Generation, "%s moves to a new generation", clientID)
-		s.Equal(models.AuthorizationPolicyPending, state.Policy.Status, clientID)
-
-		granted := map[string]repositoryGrant{}
-		for _, grant := range state.Grants {
-			granted[grant.Namespace] = repositoryGrant{scope: grant.Scope, target: grant.TargetPartitionID, permissions: grant.Permissions}
-		}
-		for namespace, permissions := range billingSubscriptionGrants[clientID] {
-			grant, ok := granted[namespace]
-			s.Require().True(ok, "%s has a %s grant", clientID, namespace)
-			s.Equal(models.AuthorizationScopePartitionTree, grant.scope, "%s %s", clientID, namespace)
-			s.Empty(grant.target, "%s %s anchors on the home partition", clientID, namespace)
-			s.ElementsMatch(permissions, grant.permissions, "%s %s", clientID, namespace)
-		}
+		s.assertPendingGeneration(ctx, clientID, before[clientID]+1)
+		s.assertBillingGrantRows(ctx, clientID, billingSubscriptionGrants[clientID], nil)
 
 		audiences := s.clientAudiences(ctx, clientID)
 		for _, audience := range billingSubscriptionAudiences[clientID] {
@@ -132,37 +158,110 @@ func (s *BusinessTestSuite) TestBillingSubscriptionGrants() {
 		}
 		s.Nil(s.clientSyncedAt(ctx, clientID), "%s is queued for Hydra re-sync", clientID)
 	}
-
-	reconciler := events.NewAuthzServiceAccountSyncEventHandler(
-		deps.ServiceAccountRepo, deps.PartitionRepo, deps.AuthorizationPolicyRepo,
-		deps.ServiceNamespaceRepo, deps.AuthContractRepo, s.SuiteSvc.EventsManager(), auth,
-	)
 	s.reconcileBillingSubscriptionAccounts(ctx, reconciler)
-	s.assertBillingSubscriptionGrants(ctx, auth, otherPath)
+	s.assertBillingSubscriptionGrants(ctx, auth, billingSubscriptionGrants, []string{rootPath, otherPath})
 
-	generations := s.policyGenerations(ctx, billingSubscriptionClients())
-
-	// Re-running the migration and the reconciliation changes nothing.
+	// 20261204_02: matching's catalog writes move to the Stawi CV partition.
+	applied := s.policyGenerations(ctx, billingSubscriptionClients())
 	s.markClientsSynced(ctx, billingSubscriptionClients())
-	s.runMigrations(ctx, []string{billingSubscriptionMigration})
-	s.Equal(generations, s.policyGenerations(ctx, billingSubscriptionClients()), "a re-run bumps no policy")
+	s.runMigrations(ctx, []string{billingCatalogAnchorMigration})
+	s.assertPendingGeneration(ctx, "opportunities-matching", applied["opportunities-matching"]+1)
+	s.Equal(applied["service-billing"], s.policyGenerations(ctx, []string{"service-billing"})["service-billing"],
+		"service-billing is untouched")
 	for _, clientID := range billingSubscriptionClients() {
-		s.NotNil(s.clientSyncedAt(ctx, clientID), "a re-run does not re-queue %s", clientID)
+		s.NotNil(s.clientSyncedAt(ctx, clientID), "the anchor changes no audience of %s", clientID)
 	}
+	anchored := map[grantKey][]string{
+		{"service_billing", models.AuthorizationScopePartitionOnly, stawiCVPartition}:    billingCatalogWrites,
+		{"service_billing", models.AuthorizationScopePartitionOnly, devStawiCVPartition}: billingCatalogWrites,
+	}
+	s.assertBillingGrantRows(ctx, "opportunities-matching", billingRootGrantsAfterAnchor["opportunities-matching"], anchored)
+	s.assertBillingGrantRows(ctx, "service-billing", billingRootGrantsAfterAnchor["service-billing"], nil)
+
+	s.reconcileBillingSubscriptionAccounts(ctx, reconciler)
+	s.assertBillingCatalogAnchored(ctx, auth, otherPath)
+
+	// Re-running 20261204_02 and the reconciliation changes nothing.
+	generations := s.policyGenerations(ctx, billingSubscriptionClients())
+	s.runMigrations(ctx, []string{billingCatalogAnchorMigration})
+	s.Equal(generations, s.policyGenerations(ctx, billingSubscriptionClients()), "a re-run bumps no policy")
+	s.assertBillingGrantRows(ctx, "opportunities-matching", billingRootGrantsAfterAnchor["opportunities-matching"], anchored)
 	s.reconcileBillingSubscriptionAccounts(ctx, reconciler)
 	s.Equal(generations, s.policyGenerations(ctx, billingSubscriptionClients()))
-	s.assertBillingSubscriptionGrants(ctx, auth, otherPath)
+	s.assertBillingCatalogAnchored(ctx, auth, otherPath)
 }
 
-type repositoryGrant struct {
-	scope       string
-	target      string
-	permissions []string
+// assertBillingCatalogAnchored checks the Keto state after 20261204_02.
+func (s *BusinessTestSuite) assertBillingCatalogAnchored(ctx context.Context, auth security.Authorizer, otherPath string) {
+	stawiCVPaths := []string{
+		stawiCVTenant + "/" + stawiCVPartition,
+		devStawiCVTenant + "/" + devStawiCVPartition,
+	}
+	everywhere := append([]string{rootPath, otherPath}, stawiCVPaths...)
+	s.assertBillingSubscriptionGrants(ctx, auth, billingRootGrantsAfterAnchor, everywhere)
+
+	sa, err := s.SuiteDeps.ServiceAccountRepo.GetByClientID(ctx, "opportunities-matching")
+	s.Require().NoError(err)
+	for _, permission := range billingCatalogWrites {
+		for _, path := range stawiCVPaths {
+			s.True(s.allowed(ctx, auth, "service_billing", path, permission, sa.ProfileID),
+				"opportunities-matching passes service_billing/%s on the Stawi CV partition %s", permission, path)
+		}
+		for _, path := range []string{rootPath, otherPath} {
+			s.False(s.allowed(ctx, auth, "service_billing", path, permission, sa.ProfileID),
+				"opportunities-matching is refused service_billing/%s on %s", permission, path)
+		}
+	}
 }
 
-// undoBillingSubscriptionMigration removes the rows the migration inserted
-// with the suite and marks both policies applied, as production holds them
-// before the migration. It returns each policy's generation.
+// assertPendingGeneration checks that the client's policy waits for
+// reconciliation at the given generation.
+func (s *BusinessTestSuite) assertPendingGeneration(ctx context.Context, clientID string, generation int64) {
+	sa, err := s.SuiteDeps.ServiceAccountRepo.GetByClientID(ctx, clientID)
+	s.Require().NoError(err, clientID)
+	state, err := s.SuiteDeps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, sa.ID)
+	s.Require().NoError(err)
+	s.Equal(generation, state.Policy.Generation, "%s moves to a new generation", clientID)
+	s.Equal(models.AuthorizationPolicyPending, state.Policy.Status, clientID)
+}
+
+// assertBillingGrantRows checks the client's grants in the namespaces the
+// migrations touch: root partition_tree grants carry rootPermissions, and
+// the anchored grants exactly what anchored lists.
+func (s *BusinessTestSuite) assertBillingGrantRows(
+	ctx context.Context,
+	clientID string,
+	rootPermissions map[string][]string,
+	anchored map[grantKey][]string,
+) {
+	sa, err := s.SuiteDeps.ServiceAccountRepo.GetByClientID(ctx, clientID)
+	s.Require().NoError(err, clientID)
+	state, err := s.SuiteDeps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, sa.ID)
+	s.Require().NoError(err)
+
+	want := map[grantKey][]string{}
+	for namespace, permissions := range rootPermissions {
+		want[grantKey{namespace, models.AuthorizationScopePartitionTree, ""}] = permissions
+	}
+	for key, permissions := range anchored {
+		want[key] = permissions
+	}
+	got := map[grantKey][]string{}
+	for _, grant := range state.Grants {
+		if _, touched := rootPermissions[grant.Namespace]; !touched {
+			continue
+		}
+		got[grantKey{grant.Namespace, grant.Scope, grant.TargetPartitionID}] = grant.Permissions
+	}
+	s.Require().Len(got, len(want), "%s grants: %v", clientID, got)
+	for key, permissions := range want {
+		s.ElementsMatch(permissions, got[key], "%s %+v", clientID, key)
+	}
+}
+
+// undoBillingSubscriptionMigration removes the rows 20261204_01 and
+// 20261204_02 inserted with the suite and marks both policies applied, as
+// production holds them before the migrations. It returns each policy's generation.
 func (s *BusinessTestSuite) undoBillingSubscriptionMigration(ctx context.Context) map[string]int64 {
 	conn, err := pgx.Connect(ctx, s.SuiteDeps.AdminDSN)
 	s.Require().NoError(err)
@@ -206,12 +305,17 @@ func (s *BusinessTestSuite) reconcileBillingSubscriptionAccounts(
 	}
 }
 
-func (s *BusinessTestSuite) assertBillingSubscriptionGrants(ctx context.Context, auth security.Authorizer, otherPath string) {
+func (s *BusinessTestSuite) assertBillingSubscriptionGrants(
+	ctx context.Context,
+	auth security.Authorizer,
+	granted map[string]map[string][]string,
+	paths []string,
+) {
 	for _, clientID := range billingSubscriptionClients() {
 		sa, err := s.SuiteDeps.ServiceAccountRepo.GetByClientID(ctx, clientID)
 		s.Require().NoError(err)
-		for _, path := range []string{rootPath, otherPath} {
-			for namespace, permissions := range billingSubscriptionGrants[clientID] {
+		for _, path := range paths {
+			for namespace, permissions := range granted[clientID] {
 				for _, permission := range permissions {
 					s.True(s.allowed(ctx, auth, namespace, path, permission, sa.ProfileID),
 						"%s passes %s/%s on %s", clientID, namespace, permission, path)

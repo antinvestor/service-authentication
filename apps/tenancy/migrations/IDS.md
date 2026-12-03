@@ -1023,6 +1023,20 @@ configuration.
 | dc8or5jfukku0goj51jg | opportunities_matching SA permission service_billing.component_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
 | dc8or5jfukku0goj51k0 | opportunities_matching SA permission service_billing.tier_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
 
+## opportunities-matching billing catalog anchored on the Stawi CV partition (2026-12-04)
+| xid | purpose | file |
+|-----|---------|------|
+| dc8pq23fukku1jhpisk0 | opportunities_matching SA grant service_billing partition_only @ d7gi6lkpf2t67dlsqreg | apps/tenancy/migrations/0001/20261204_02_matching_billing_catalog_anchor.sql |
+| dc8pq23fukku1jhpiskg | opportunities_matching SA grant service_billing partition_only @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261204_02_matching_billing_catalog_anchor.sql |
+| dc8pq23fukku1jhpisl0 | opportunities_matching SA permission service_billing.catalog_manage @ d7gi6lkpf2t67dlsqreg | apps/tenancy/migrations/0001/20261204_02_matching_billing_catalog_anchor.sql |
+| dc8pq23fukku1jhpislg | opportunities_matching SA permission service_billing.plan_manage @ d7gi6lkpf2t67dlsqreg | apps/tenancy/migrations/0001/20261204_02_matching_billing_catalog_anchor.sql |
+| dc8pq23fukku1jhpism0 | opportunities_matching SA permission service_billing.component_manage @ d7gi6lkpf2t67dlsqreg | apps/tenancy/migrations/0001/20261204_02_matching_billing_catalog_anchor.sql |
+| dc8pq23fukku1jhpismg | opportunities_matching SA permission service_billing.tier_manage @ d7gi6lkpf2t67dlsqreg | apps/tenancy/migrations/0001/20261204_02_matching_billing_catalog_anchor.sql |
+| dc8pq23fukku1jhpisn0 | opportunities_matching SA permission service_billing.catalog_manage @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261204_02_matching_billing_catalog_anchor.sql |
+| dc8pq23fukku1jhpisng | opportunities_matching SA permission service_billing.plan_manage @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261204_02_matching_billing_catalog_anchor.sql |
+| dc8pq23fukku1jhpiso0 | opportunities_matching SA permission service_billing.component_manage @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261204_02_matching_billing_catalog_anchor.sql |
+| dc8pq23fukku1jhpisog | opportunities_matching SA permission service_billing.tier_manage @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261204_02_matching_billing_catalog_anchor.sql |
+
 ## service_payment_paysafe integration SA (2026-12-04)
 | xid | purpose | file |
 |-----|---------|------|
