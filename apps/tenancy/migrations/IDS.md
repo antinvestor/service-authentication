@@ -53,7 +53,7 @@ configuration.
 ## Clients (OAuth2)
 | xid | client_id (xid) | partition | file |
 |-----|-----------------|-----------|------|
-| dc8pksrfukkkrchk8kh0 | service-payment-paysafe | (SA: service_payment_paysafe) | apps/tenancy/migrations/0001/20261203_04_service_payment_paysafe.sql |
+| dc8pksrfukkkrchk8kh0 | service-payment-paysafe | (SA: service_payment_paysafe) | apps/tenancy/migrations/0001/20261204_03_service_payment_paysafe.sql |
 | dc689rjfukkntmrkk3ag | service-payment-fincra | (SA: service_payment_fincra) | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
 | dbfc76cpf2t8llgjlgp0 | service-notification-ussd | (SA: service_notification_ussd) | apps/tenancy/migrations/0001/20261026_service_notification_ussd.sql |
 | db5iu14pf2t15n40lj2g | settlement | (SA: service_settlement) | apps/tenancy/migrations/0001/20261010_02_service_settlement.sql |
@@ -110,7 +110,7 @@ configuration.
 ## Service accounts
 | xid | profile_id (placeholder) | client | file |
 |-----|--------------------------|--------|------|
-| dc8pksrfukkkrchk8khg | dc8pksrfukkkrchk8ki0 | dc8pksrfukkkrchk8kh0 | apps/tenancy/migrations/0001/20261203_04_service_payment_paysafe.sql |
+| dc8pksrfukkkrchk8khg | dc8pksrfukkkrchk8ki0 | dc8pksrfukkkrchk8kh0 | apps/tenancy/migrations/0001/20261204_03_service_payment_paysafe.sql |
 | dc689rjfukkntmrkk3bg | dc689pjfukknnoahohm0 | dc689rjfukkntmrkk3ag | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
 | dbfc76cpf2t8llgjlgq0 | dbfc74kpf2t8jtt127bg | dbfc76cpf2t8llgjlgp0 | apps/tenancy/migrations/0001/20261026_service_notification_ussd.sql |
 | db5iu14pf2t15n40lj30 | db5iu14pf2t15n40lj40 | db5iu14pf2t15n40lj2g | apps/tenancy/migrations/0001/20261010_02_service_settlement.sql |
@@ -1002,14 +1002,35 @@ configuration.
 | dc689rrfukknv8u4dbv0 | service_payment_fincra SA grant service_setting partition_tree | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
 | dc689rrfukknv8u4dbvg | service_payment_fincra SA permission service_setting.setting_view | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
 
-## service_payment_paysafe integration SA (2026-12-03)
+## Billing subscription grants: service-billing → checkout/trustage, opportunities-matching → billing (2026-12-04)
 | xid | purpose | file |
 |-----|---------|------|
-| dc8pksrfukkkrchk8kig | service_payment_paysafe SA authorization policy | apps/tenancy/migrations/0001/20261203_04_service_payment_paysafe.sql |
-| dc8pksrfukkkrchk8kj0 | service_payment_paysafe SA recipient https://api.stawi.org/payment | apps/tenancy/migrations/0001/20261203_04_service_payment_paysafe.sql |
-| dc8pksrfukkkrchk8kjg | service_payment_paysafe SA recipient https://api.stawi.org/settings | apps/tenancy/migrations/0001/20261203_04_service_payment_paysafe.sql |
-| dc8pksrfukkkrchk8kk0 | service_payment_paysafe SA grant service_payment partition_tree | apps/tenancy/migrations/0001/20261203_04_service_payment_paysafe.sql |
-| dc8pksrfukkkrchk8kkg | service_payment_paysafe SA permission service_payment.payment_status_update | apps/tenancy/migrations/0001/20261203_04_service_payment_paysafe.sql |
-| dc8pksrfukkkrchk8kl0 | service_payment_paysafe SA permission service_payment.payment_status_view | apps/tenancy/migrations/0001/20261203_04_service_payment_paysafe.sql |
-| dc8pksrfukkkrchk8klg | service_payment_paysafe SA grant service_setting partition_tree | apps/tenancy/migrations/0001/20261203_04_service_payment_paysafe.sql |
-| dc8pksrfukkkrchk8km0 | service_payment_paysafe SA permission service_setting.setting_view | apps/tenancy/migrations/0001/20261203_04_service_payment_paysafe.sql |
+| dc8or5jfukku0goj51c0 | service_billing SA recipient https://api.stawi.org/trustage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51cg | service_billing SA grant service_checkout partition_tree | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51d0 | service_billing SA permission service_checkout.checkout_session_create | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51dg | service_billing SA permission service_checkout.checkout_session_view | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51e0 | service_billing SA grant service_trustage partition_tree | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51eg | service_billing SA permission service_trustage.workflow_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51f0 | service_billing SA permission service_trustage.workflow_view | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51fg | opportunities_matching SA recipient https://api.stawi.org/billing | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51g0 | opportunities_matching SA grant service_billing partition_tree | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51gg | opportunities_matching SA permission service_billing.subscription_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51h0 | opportunities_matching SA permission service_billing.subscription_view | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51hg | opportunities_matching SA permission service_billing.payment_collect | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51i0 | opportunities_matching SA permission service_billing.catalog_view | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51ig | opportunities_matching SA permission service_billing.catalog_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51j0 | opportunities_matching SA permission service_billing.plan_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51jg | opportunities_matching SA permission service_billing.component_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+| dc8or5jfukku0goj51k0 | opportunities_matching SA permission service_billing.tier_manage | apps/tenancy/migrations/0001/20261204_01_billing_subscription_grants.sql |
+
+## service_payment_paysafe integration SA (2026-12-04)
+| xid | purpose | file |
+|-----|---------|------|
+| dc8pksrfukkkrchk8kig | service_payment_paysafe SA authorization policy | apps/tenancy/migrations/0001/20261204_03_service_payment_paysafe.sql |
+| dc8pksrfukkkrchk8kj0 | service_payment_paysafe SA recipient https://api.stawi.org/payment | apps/tenancy/migrations/0001/20261204_03_service_payment_paysafe.sql |
+| dc8pksrfukkkrchk8kjg | service_payment_paysafe SA recipient https://api.stawi.org/settings | apps/tenancy/migrations/0001/20261204_03_service_payment_paysafe.sql |
+| dc8pksrfukkkrchk8kk0 | service_payment_paysafe SA grant service_payment partition_tree | apps/tenancy/migrations/0001/20261204_03_service_payment_paysafe.sql |
+| dc8pksrfukkkrchk8kkg | service_payment_paysafe SA permission service_payment.payment_status_update | apps/tenancy/migrations/0001/20261204_03_service_payment_paysafe.sql |
+| dc8pksrfukkkrchk8kl0 | service_payment_paysafe SA permission service_payment.payment_status_view | apps/tenancy/migrations/0001/20261204_03_service_payment_paysafe.sql |
+| dc8pksrfukkkrchk8klg | service_payment_paysafe SA grant service_setting partition_tree | apps/tenancy/migrations/0001/20261204_03_service_payment_paysafe.sql |
+| dc8pksrfukkkrchk8km0 | service_payment_paysafe SA permission service_setting.setting_view | apps/tenancy/migrations/0001/20261204_03_service_payment_paysafe.sql |
