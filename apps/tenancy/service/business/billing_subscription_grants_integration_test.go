@@ -270,6 +270,11 @@ func (s *BusinessTestSuite) undoBillingSubscriptionMigration(ctx context.Context
 	ids := billingSubscriptionRowIDs
 	_, err = conn.Exec(ctx, `DELETE FROM service_account_authorization_permissions WHERE id = ANY($1)`, ids.permissions)
 	s.Require().NoError(err)
+	// 20261204_06 extends matching's anchored grants with invoice_manage and
+	// invoice_view; production holds neither before these migrations.
+	_, err = conn.Exec(ctx, `DELETE FROM service_account_authorization_permissions WHERE id = ANY($1)`,
+		billingInvoicesRowIDs.matchingPermissions)
+	s.Require().NoError(err)
 	_, err = conn.Exec(ctx, `DELETE FROM service_account_authorization_grants WHERE id = ANY($1)`, ids.grants)
 	s.Require().NoError(err)
 	_, err = conn.Exec(ctx, `DELETE FROM oauth_client_recipients WHERE id = ANY($1)`, ids.recipients)

@@ -18,6 +18,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
@@ -32,13 +33,15 @@ import (
 // paymentAccountMigrations are the data migrations that retire the Stripe and
 // Flutterwave accounts and narrow the remaining payment accounts, then the
 // later ones that grant service-billing its checkout and Trustage calls and
-// anchor opportunities-matching's billing catalog grants, in the order the
-// runner applies them.
+// anchor opportunities-matching's billing catalog grants, and the one that
+// grants checkout its contact and tenancy calls and service-billing its
+// document delivery, in the order the runner applies them.
 var paymentAccountMigrations = []string{
 	"20261130_04_retire_payment_stripe_flutterwave.sql",
 	"20261130_05_payment_service_accounts_least_privilege.sql",
 	billingSubscriptionMigration,
 	billingCatalogAnchorMigration,
+	billingInvoicesDocumentsMigration,
 }
 
 var retiredPaymentClients = []string{"service-payment-stripe", "service-payment-flutterwave"}
@@ -57,6 +60,9 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
 		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_view"},
 		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_update"},
+		// 20261204_06_billing_invoices_documents_grants.sql
+		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "contact_manage"},
+		{Object: security.ObjectRef{Namespace: "service_tenancy"}, Permission: "partition_view"},
 	},
 	"service-billing": {
 		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "prompt_initiate"},
@@ -67,6 +73,9 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 		{Object: security.ObjectRef{Namespace: "service_checkout"}, Permission: "checkout_session_view"},
 		{Object: security.ObjectRef{Namespace: "service_trustage"}, Permission: "workflow_manage"},
 		{Object: security.ObjectRef{Namespace: "service_trustage"}, Permission: "workflow_view"},
+		// 20261204_06_billing_invoices_documents_grants.sql
+		{Object: security.ObjectRef{Namespace: "service_notification"}, Permission: "notification_send"},
+		{Object: security.ObjectRef{Namespace: "service_tenancy"}, Permission: "partition_view"},
 	},
 	"service-ledger": nil,
 	"service-payment-airtel": {
@@ -98,6 +107,11 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
 	},
 }
+
+// paymentNotificationSenders are the payment clients that call the
+// notification service: service-billing delivers its documents
+// (20261204_06). Every other payment client sends nothing.
+var paymentNotificationSenders = []string{"service-billing"}
 
 // tenancyEscalations are the service_tenancy permissions that let a holder
 // make anyone an admin of a partition. No payment account may hold them.
@@ -176,15 +190,18 @@ func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
 			"%s keeps no bootstrap-written data access", clientID)
 	}
 
-	s.Zero(s.paymentNotificationAudiences(ctx), "no payment client keeps the notification audience")
+	s.Zero(s.paymentNotificationAudiences(ctx), "no payment client but billing keeps the notification audience")
 
 	generations := s.paymentPolicyGenerations(ctx)
 
 	// Re-running the migrations and the reconciliation changes nothing, but
-	// for one generation of service-billing: replayed, 20261130_05 withdraws
-	// the checkout and Trustage grants the later migration then restores.
+	// for one generation of service-billing and of checkout: replayed,
+	// 20261130_05 withdraws the grants the later migrations then restore
+	// (billing's checkout, Trustage, notification and tenancy grants,
+	// checkout's contact_manage and tenancy grant).
 	s.runPaymentAccountMigrations(ctx)
 	generations["service-billing"]++
+	generations["service-payment-checkout"]++
 	s.Equal(generations, s.paymentPolicyGenerations(ctx), "a re-run bumps no other policy")
 	s.reconcilePaymentAccounts(ctx, reconciler)
 	s.Equal(generations, s.paymentPolicyGenerations(ctx))
@@ -209,7 +226,7 @@ func (s *BusinessTestSuite) registerPeerNamespaces(ctx context.Context) {
 	for namespace, permissions := range map[string][]string{
 		"service_payment":      {"payment_status_update", "payment_status_view", "prompt_initiate"},
 		"service_ledger":       {"account_manage", "account_view", "transaction_manage"},
-		"service_notification": {"notification_send", "notification_status_update"},
+		"service_notification": {"notification_send", "notification_status_update", "template_manage"},
 		"service_profile":      {"contact_manage", "profile_update", "profile_view"},
 		"service_setting":      {"setting_view"},
 		"service_checkout":     {"checkout_link_create", "checkout_session_create", "checkout_session_view"},
@@ -352,8 +369,10 @@ func (s *BusinessTestSuite) assertPaymentAccountsLocked(
 				s.False(s.allowed(ctx, auth, "service_tenancy", path, permission, profileID),
 					"%s is refused %s on %s", clientID, permission, path)
 			}
-			s.False(s.allowed(ctx, auth, "service_notification", path, "notification_send", profileID),
-				"%s sends no notifications", clientID)
+			if !slices.Contains(paymentNotificationSenders, clientID) {
+				s.False(s.allowed(ctx, auth, "service_notification", path, "notification_send", profileID),
+					"%s sends no notifications", clientID)
+			}
 		}
 		for _, check := range checks {
 			s.True(s.allowed(ctx, auth, check.Object.Namespace, otherPath, check.Permission, profileID),
@@ -410,7 +429,7 @@ func (s *BusinessTestSuite) runMigrations(ctx context.Context, names []string) {
 }
 
 // paymentNotificationAudiences counts notification recipients left on the
-// payment clients.
+// payment clients that send no notification.
 func (s *BusinessTestSuite) paymentNotificationAudiences(ctx context.Context) int {
 	conn, err := pgx.Connect(ctx, s.SuiteDeps.AdminDSN)
 	s.Require().NoError(err)
@@ -418,8 +437,9 @@ func (s *BusinessTestSuite) paymentNotificationAudiences(ctx context.Context) in
 	var count int
 	s.Require().NoError(conn.QueryRow(ctx, `SELECT count(*) FROM oauth_client_recipients r
 		JOIN clients c ON c.id = r.client_ref
-		WHERE c.client_id = ANY($1) AND r.resource_audience = 'https://api.stawi.org/notification'`,
-		paymentClients()).Scan(&count))
+		WHERE c.client_id = ANY($1) AND NOT c.client_id = ANY($2)
+		  AND r.resource_audience = 'https://api.stawi.org/notification'`,
+		paymentClients(), paymentNotificationSenders).Scan(&count))
 	return count
 }
 
