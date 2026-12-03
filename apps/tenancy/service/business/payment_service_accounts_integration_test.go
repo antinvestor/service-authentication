@@ -31,12 +31,14 @@ import (
 
 // paymentAccountMigrations are the data migrations that retire the Stripe and
 // Flutterwave accounts and narrow the remaining payment accounts, then the
-// later one that grants service-billing its checkout and Trustage calls, in
-// the order the runner applies them.
+// later ones that grant service-billing its checkout and Trustage calls and
+// anchor opportunities-matching's billing catalog grants, in the order the
+// runner applies them.
 var paymentAccountMigrations = []string{
 	"20261130_04_retire_payment_stripe_flutterwave.sql",
 	"20261130_05_payment_service_accounts_least_privilege.sql",
 	billingSubscriptionMigration,
+	billingCatalogAnchorMigration,
 }
 
 var retiredPaymentClients = []string{"service-payment-stripe", "service-payment-flutterwave"}
