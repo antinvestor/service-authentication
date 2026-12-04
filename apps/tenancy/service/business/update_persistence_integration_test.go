@@ -423,6 +423,9 @@ func (s *BusinessTestSuite) TestMigrations_ServiceATSGrantsAreAnchoredInStawiCV(
 	)
 	// Sorted by namespace, scope, target (…reg before …rhg, dc6f… before dc6g…).
 	want := []grantRow{
+		// 20261204_06: invoices for paid posts in the Stawi CV partition.
+		{"service_billing", "partition_only", stawiCV, "invoice_manage,payment_collect"},
+		{"service_billing", "partition_only", devStawiCV, "invoice_manage,payment_collect"},
 		{"service_calendar", "partition_descendants", hire, calendar},
 		{"service_calendar", "partition_descendants", devHire, calendar},
 		{"service_notification", "partition_descendants", hire, "notification_send,template_view"},
