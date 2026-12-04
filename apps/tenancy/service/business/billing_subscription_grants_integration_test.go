@@ -189,6 +189,11 @@ func (s *BusinessTestSuite) TestBillingSubscriptionGrants() {
 	s.reconcileBillingSubscriptionAccounts(ctx, reconciler)
 	s.Equal(generations, s.policyGenerations(ctx, billingSubscriptionClients()))
 	s.assertBillingCatalogAnchored(ctx, auth, otherPath)
+
+	// Leave service-billing as production holds it after 20261204_09, which
+	// the undo above removed: later tests check its checkout cancel.
+	s.runMigrations(ctx, []string{billingCheckoutCancelMigration})
+	s.reconcileBillingSubscriptionAccounts(ctx, reconciler)
 }
 
 // assertBillingCatalogAnchored checks the Keto state after 20261204_02.
@@ -274,6 +279,11 @@ func (s *BusinessTestSuite) undoBillingSubscriptionMigration(ctx context.Context
 	// invoice_view; production holds neither before these migrations.
 	_, err = conn.Exec(ctx, `DELETE FROM service_account_authorization_permissions WHERE id = ANY($1)`,
 		billingInvoicesRowIDs.matchingPermissions)
+	s.Require().NoError(err)
+	// 20261204_09 extends service-billing's service_checkout grant with
+	// checkout_session_cancel; production holds it only after that migration.
+	_, err = conn.Exec(ctx, `DELETE FROM service_account_authorization_permissions WHERE id = $1`,
+		billingCheckoutCancelPermissionID)
 	s.Require().NoError(err)
 	_, err = conn.Exec(ctx, `DELETE FROM service_account_authorization_grants WHERE id = ANY($1)`, ids.grants)
 	s.Require().NoError(err)

@@ -35,8 +35,9 @@ import (
 // later ones that grant service-billing its checkout and Trustage calls and
 // anchor opportunities-matching's billing catalog grants, and the one that
 // grants checkout its contact and tenancy calls and service-billing its
-// document delivery, and the one that lets service-payment read the ledger it
-// posts to, in the order the runner applies them.
+// document delivery, the one that lets service-payment read the ledger it
+// posts to, and the one that lets service-billing cancel checkout sessions, in
+// the order the runner applies them.
 var paymentAccountMigrations = []string{
 	"20261130_04_retire_payment_stripe_flutterwave.sql",
 	"20261130_05_payment_service_accounts_least_privilege.sql",
@@ -44,6 +45,7 @@ var paymentAccountMigrations = []string{
 	billingCatalogAnchorMigration,
 	billingInvoicesDocumentsMigration,
 	paymentLedgerReadMigration,
+	billingCheckoutCancelMigration,
 }
 
 var retiredPaymentClients = []string{"service-payment-stripe", "service-payment-flutterwave"}
@@ -81,6 +83,8 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 		// 20261204_06_billing_invoices_documents_grants.sql
 		{Object: security.ObjectRef{Namespace: "service_notification"}, Permission: "notification_send"},
 		{Object: security.ObjectRef{Namespace: "service_tenancy"}, Permission: "partition_view"},
+		// 20261204_09_billing_checkout_session_cancel.sql
+		{Object: security.ObjectRef{Namespace: "service_checkout"}, Permission: "checkout_session_cancel"},
 	},
 	"service-ledger": nil,
 	"service-payment-airtel": {
@@ -130,7 +134,9 @@ var peerNamespacePermissions = map[string][]string{
 	"service_notification": {"notification_send", "notification_status_update", "template_manage"},
 	"service_profile":      {"contact_manage", "profile_update", "profile_view"},
 	"service_setting":      {"setting_view"},
-	"service_checkout":     {"checkout_link_create", "checkout_session_create", "checkout_session_view"},
+	"service_checkout": {
+		"checkout_link_create", "checkout_session_cancel", "checkout_session_create", "checkout_session_view",
+	},
 	"service_trustage": {
 		"event_ingest", "execution_resume", "execution_retry", "execution_view", "instance_retry",
 		"instance_view", "signal_send", "workflow_manage", "workflow_view",
@@ -233,8 +239,8 @@ func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
 	// for one generation of service-billing, of checkout and of
 	// service-payment: replayed, 20261130_05 withdraws the grants the later
 	// migrations then restore (billing's checkout, Trustage, notification and
-	// tenancy grants, checkout's contact_manage and tenancy grant,
-	// service-payment's transaction_view and report_view).
+	// tenancy grants and checkout_session_cancel, checkout's contact_manage
+	// and tenancy grant, service-payment's transaction_view and report_view).
 	s.runPaymentAccountMigrations(ctx)
 	generations["service-billing"]++
 	generations["service-payment-checkout"]++
