@@ -1094,6 +1094,7 @@ configuration.
 | dc67t6rfukkr4fkdu4bg | service_ats SA permission service_notification.template_view | apps/tenancy/migrations/0001/20261129_03_service_ats_notification.sql |
 | dc91jpjfukklqucr77ag | service_payment SA permission service_ledger.transaction_view | apps/tenancy/migrations/0001/20261204_08_payment_ledger_read_grants.sql |
 | dc91jpjfukklqucr77b0 | service_payment SA permission service_ledger.report_view | apps/tenancy/migrations/0001/20261204_08_payment_ledger_read_grants.sql |
+| dc95m2jfukkhtaunfp9g | service_billing SA permission service_checkout.checkout_session_cancel | apps/tenancy/migrations/0001/20261204_09_billing_checkout_session_cancel.sql |
 
 ## stawi_dev_billing_sandbox TEST SA: sandbox billing e2e on stawi.dev (2026-12-04)
 | xid | purpose | file |
