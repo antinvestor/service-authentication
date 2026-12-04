@@ -6,7 +6,7 @@
 -- the sandbox payment rails: catalog and plan setup, subscriptions, renewals,
 -- invoices, payment collection and the refunds/credits that follow a sandbox
 -- payment. Owner-approved on 2026-12-04. The sandbox rails are offered to the
--- stawi.dev partitions only, so the tests run there, under an account of
+-- stawi.dev production partition only, so the tests run there, under an account of
 -- their own instead of borrowing a product service account of another
 -- tenant (opportunities-matching, service-ats) whose grants and audit trail
 -- belong to that product.
@@ -30,19 +30,24 @@
 --   service_checkout
 --     CreateCheckoutSession                        -> checkout_session_create
 --     GetCheckoutSession, ListPaymentMethods       -> checkout_session_view
--- No usage, billing-run, credit, discount, credit-note or payment-record
--- permission, no checkout links, and no namespace outside billing/checkout.
+-- No usage, billing-run, credit, discount, credit-note (credit_note_issue)
+-- or payment-record permission: refunds are exercised through the real path
+-- (a refund at the provider sandbox, reported on the payment's refund extras,
+-- then billing's automatic credit note and ledger reversal), never by
+-- issuing a credit note directly, no checkout links, and no namespace outside billing/checkout.
 -- Audiences: https://api.stawi.org/billing and https://api.stawi.org/checkout
 -- only.
 --
 -- Anchoring: every grant is partition_only with target_partition_id on the
--- stawi.dev partitions, the pattern of 20261204_02:
+-- stawi.dev production partition, the pattern of 20261204_02:
 --   d7j42dspf2tfev9jfh40  stawi.dev            (tenant 9bsv0s0hijjg02z5lr4g)
---   9bsv0s0hijjb83qksr20  dev.stawi.dev        (tenant 9bsv0s0hijjghdbz96dg)
--- The account calls with X-Tenant-Id / X-Partition-Id of one of them; billing
+-- the only partition checkout offers the sandbox rails to (and the only one
+-- with a receipts route in service-payment). Not dev.stawi.dev
+-- (9bsv0s0hijjb83qksr20): no sandbox rail is offered there.
+-- The account calls with X-Tenant-Id / X-Partition-Id of that partition; billing
 -- and checkout adopt them for an internal service account and check the
 -- permission on that partition. partition_only, not partition_tree: no
--- partition below them is tested. Never the platform root tree (that would
+-- partition below it is tested. Never the platform root tree (that would
 -- reach every tenant's billing) and never the Stawi CV partitions
 -- (d7gi6lkpf2t67dlsqreg, d7gi6lkpf2t67dlsqrhg), whose catalog and
 -- subscribers belong to opportunities.
@@ -57,9 +62,9 @@
 -- the same flow the deployment smoke tests use (95-identity-e2e.sh). No
 -- client secret exists.
 --
--- Retire this account (a migration soft-deleting the client and service
--- account and withdrawing the policy, as 20261203_03 did for
--- service-payment-paddle) when sandbox billing testing on stawi.dev ends.
+-- TEMPORARY: a retire migration follows once sandbox billing testing on
+-- stawi.dev ends (soft-deleting the client and service account and
+-- withdrawing the policy, as 20261203_03 did for service-payment-paddle).
 --
 -- Rows are resolved by client_id and inserted with ON CONFLICT DO NOTHING, as
 -- in 20261204_05_service_payment_paysafe.sql, so the migration is also safe
@@ -149,16 +154,14 @@ FROM service_accounts sa
 WHERE sa.client_id = 'stawi-dev-billing-sandbox'
 ON CONFLICT DO NOTHING;
 
--- Grants anchored on the stawi.dev partitions only.
+-- Grants anchored on the stawi.dev production partition only.
 INSERT INTO service_account_authorization_grants (id, tenant_id, partition_id, policy_id, namespace, scope, target_partition_id, version)
 SELECT v.id, p.tenant_id, p.partition_id, p.id, v.ns, 'partition_only', v.target, 1
 FROM service_account_authorization_policies p
 JOIN service_accounts sa ON sa.id = p.service_account_id
 CROSS JOIN (VALUES
     ('dc90q2jfukkn5upksfn0', 'service_billing',  'd7j42dspf2tfev9jfh40'),
-    ('dc90q2jfukkn5upksfsg', 'service_checkout', 'd7j42dspf2tfev9jfh40'),
-    ('dc90q2jfukkn6bq8vum0', 'service_billing',  '9bsv0s0hijjb83qksr20'),
-    ('dc90q2jfukkn6bq8vurg', 'service_checkout', '9bsv0s0hijjb83qksr20')
+    ('dc90q2jfukkn5upksfsg', 'service_checkout', 'd7j42dspf2tfev9jfh40')
 ) AS v(id, ns, target)
 WHERE sa.client_id = 'stawi-dev-billing-sandbox'
   AND sa.deleted_at IS NULL
@@ -181,19 +184,7 @@ JOIN (VALUES
     ('dc90q2jfukkn5upksfrg', 'd7j42dspf2tfev9jfh40', 'service_billing',  'subscription_view'),
     ('dc90q2jfukkn5upksfs0', 'd7j42dspf2tfev9jfh40', 'service_billing',  'tier_manage'),
     ('dc90q2jfukkn5upksft0', 'd7j42dspf2tfev9jfh40', 'service_checkout', 'checkout_session_create'),
-    ('dc90q2jfukkn5upksftg', 'd7j42dspf2tfev9jfh40', 'service_checkout', 'checkout_session_view'),
-    ('dc90q2jfukkn6bq8vumg', '9bsv0s0hijjb83qksr20', 'service_billing',  'catalog_manage'),
-    ('dc90q2jfukkn6bq8vun0', '9bsv0s0hijjb83qksr20', 'service_billing',  'catalog_view'),
-    ('dc90q2jfukkn6bq8vung', '9bsv0s0hijjb83qksr20', 'service_billing',  'component_manage'),
-    ('dc90q2jfukkn6bq8vuo0', '9bsv0s0hijjb83qksr20', 'service_billing',  'invoice_manage'),
-    ('dc90q2jfukkn6bq8vuog', '9bsv0s0hijjb83qksr20', 'service_billing',  'invoice_view'),
-    ('dc90q2jfukkn6bq8vup0', '9bsv0s0hijjb83qksr20', 'service_billing',  'payment_collect'),
-    ('dc90q2jfukkn6bq8vupg', '9bsv0s0hijjb83qksr20', 'service_billing',  'plan_manage'),
-    ('dc90q2jfukkn6bq8vuq0', '9bsv0s0hijjb83qksr20', 'service_billing',  'subscription_manage'),
-    ('dc90q2jfukkn6bq8vuqg', '9bsv0s0hijjb83qksr20', 'service_billing',  'subscription_view'),
-    ('dc90q2jfukkn6bq8vur0', '9bsv0s0hijjb83qksr20', 'service_billing',  'tier_manage'),
-    ('dc90q2jfukkn6bq8vus0', '9bsv0s0hijjb83qksr20', 'service_checkout', 'checkout_session_create'),
-    ('dc90q2jfukkn6bq8vusg', '9bsv0s0hijjb83qksr20', 'service_checkout', 'checkout_session_view')
+    ('dc90q2jfukkn5upksftg', 'd7j42dspf2tfev9jfh40', 'service_checkout', 'checkout_session_view')
 ) AS v(id, target, ns, perm) ON v.target = g.target_partition_id AND v.ns = g.namespace
 WHERE sa.client_id = 'stawi-dev-billing-sandbox'
   AND sa.deleted_at IS NULL

@@ -28,8 +28,8 @@ const (
 	stawiDevBillingSandboxMigration = "20261204_07_stawi_dev_billing_sandbox.sql"
 	stawiDevBillingSandboxClient    = "stawi-dev-billing-sandbox"
 
-	// The stawi.dev partitions (and their tenants) the sandbox payment rails
-	// are offered to, production and development.
+	// The stawi.dev production partition (and its tenant), the only one the
+	// sandbox payment rails are offered to; dev.stawi.dev holds no grant.
 	stawiDevTenant       = "9bsv0s0hijjg02z5lr4g"
 	stawiDevPartition    = "d7j42dspf2tfev9jfh40"
 	devStawiDevTenant    = "9bsv0s0hijjghdbz96dg"
@@ -37,7 +37,7 @@ const (
 )
 
 // stawiDevBillingSandboxGrants are the permissions the sandbox tester holds,
-// partition_only on each stawi.dev partition.
+// partition_only on the stawi.dev production partition.
 var stawiDevBillingSandboxGrants = map[string][]string{
 	"service_billing": {
 		"catalog_manage", "catalog_view", "component_manage", "invoice_manage", "invoice_view",
@@ -48,9 +48,10 @@ var stawiDevBillingSandboxGrants = map[string][]string{
 
 // TestStawiDevBillingSandboxAccount checks the seeded sandbox billing tester:
 // a root-homed internal private_key_jwt account with the billing and checkout
-// audiences only, whose grants are partition_only on the two stawi.dev
-// partitions. After tenancy's setup reconciliation every granted permission
-// passes there and nowhere else (root, Stawi CV, another tenant), and every
+// audiences only, whose grants are partition_only on the stawi.dev production
+// partition. After tenancy's setup reconciliation every granted permission
+// passes there and nowhere else (root, dev.stawi.dev, Stawi CV, another
+// tenant), and every
 // other permission of those namespaces is refused everywhere. A re-run of the
 // migration inserts nothing and leaves the access unchanged.
 func (s *BusinessTestSuite) TestStawiDevBillingSandboxAccount() {
@@ -99,13 +100,13 @@ func (s *BusinessTestSuite) TestStawiDevBillingSandboxAccount() {
 	s.assertStawiDevBillingSandboxAccess(ctx, auth, sa.ID, sa.ProfileID, otherPath)
 }
 
-// assertStawiDevBillingSandboxRows checks the policy holds exactly the four
+// assertStawiDevBillingSandboxRows checks the policy holds exactly the two
 // anchored grants and their permissions.
 func (s *BusinessTestSuite) assertStawiDevBillingSandboxRows(ctx context.Context, serviceAccountID string) {
 	state, err := s.SuiteDeps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, serviceAccountID)
 	s.Require().NoError(err)
 	want := map[grantKey][]string{}
-	for _, target := range []string{stawiDevPartition, devStawiDevPartition} {
+	for _, target := range []string{stawiDevPartition} {
 		for namespace, permissions := range stawiDevBillingSandboxGrants {
 			want[grantKey{namespace, models.AuthorizationScopePartitionOnly, target}] = permissions
 		}
@@ -132,9 +133,9 @@ func (s *BusinessTestSuite) assertStawiDevBillingSandboxAccess(
 
 	allowedOn := []string{
 		stawiDevTenant + "/" + stawiDevPartition,
-		devStawiDevTenant + "/" + devStawiDevPartition,
 	}
 	refusedOn := []string{
+		devStawiDevTenant + "/" + devStawiDevPartition,
 		rootPath,
 		otherPath,
 		stawiCVTenant + "/" + stawiCVPartition,
