@@ -1090,3 +1090,5 @@ configuration.
 | dc67t6rfukkr4fkdu4ag | service_ats SA grant service_notification partition_tree | apps/tenancy/migrations/0001/20261129_03_service_ats_notification.sql |
 | dc67t6rfukkr4fkdu4b0 | service_ats SA permission service_notification.notification_send | apps/tenancy/migrations/0001/20261129_03_service_ats_notification.sql |
 | dc67t6rfukkr4fkdu4bg | service_ats SA permission service_notification.template_view | apps/tenancy/migrations/0001/20261129_03_service_ats_notification.sql |
+| dc91jpjfukklqucr77ag | service_payment SA permission service_ledger.transaction_view | apps/tenancy/migrations/0001/20261204_08_payment_ledger_read_grants.sql |
+| dc91jpjfukklqucr77b0 | service_payment SA permission service_ledger.report_view | apps/tenancy/migrations/0001/20261204_08_payment_ledger_read_grants.sql |
