@@ -35,13 +35,15 @@ import (
 // later ones that grant service-billing its checkout and Trustage calls and
 // anchor opportunities-matching's billing catalog grants, and the one that
 // grants checkout its contact and tenancy calls and service-billing its
-// document delivery, in the order the runner applies them.
+// document delivery, and the one that lets service-payment read the ledger it
+// posts to, in the order the runner applies them.
 var paymentAccountMigrations = []string{
 	"20261130_04_retire_payment_stripe_flutterwave.sql",
 	"20261130_05_payment_service_accounts_least_privilege.sql",
 	billingSubscriptionMigration,
 	billingCatalogAnchorMigration,
 	billingInvoicesDocumentsMigration,
+	paymentLedgerReadMigration,
 }
 
 var retiredPaymentClients = []string{"service-payment-stripe", "service-payment-flutterwave"}
@@ -54,6 +56,9 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 		{Object: security.ObjectRef{Namespace: "service_ledger"}, Permission: "account_view"},
 		{Object: security.ObjectRef{Namespace: "service_ledger"}, Permission: "transaction_manage"},
 		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_view"},
+		// 20261204_08_payment_ledger_read_grants.sql
+		{Object: security.ObjectRef{Namespace: "service_ledger"}, Permission: "transaction_view"},
+		{Object: security.ObjectRef{Namespace: "service_ledger"}, Permission: "report_view"},
 	},
 	"service-payment-checkout": {
 		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "prompt_initiate"},
@@ -117,8 +122,11 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 // least-privilege tests register. A payment account is refused every one of
 // them its flows do not list.
 var peerNamespacePermissions = map[string][]string{
-	"service_payment":      {"payment_status_update", "payment_status_view", "prompt_initiate"},
-	"service_ledger":       {"account_manage", "account_view", "transaction_manage"},
+	"service_payment": {"payment_status_update", "payment_status_view", "prompt_initiate"},
+	"service_ledger": {
+		"account_manage", "account_view", "book_manage", "book_view", "ledger_manage", "ledger_view",
+		"report_view", "transaction_manage", "transaction_view",
+	},
 	"service_notification": {"notification_send", "notification_status_update", "template_manage"},
 	"service_profile":      {"contact_manage", "profile_update", "profile_view"},
 	"service_setting":      {"setting_view"},
@@ -222,13 +230,15 @@ func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
 	generations := s.paymentPolicyGenerations(ctx)
 
 	// Re-running the migrations and the reconciliation changes nothing, but
-	// for one generation of service-billing and of checkout: replayed,
-	// 20261130_05 withdraws the grants the later migrations then restore
-	// (billing's checkout, Trustage, notification and tenancy grants,
-	// checkout's contact_manage and tenancy grant).
+	// for one generation of service-billing, of checkout and of
+	// service-payment: replayed, 20261130_05 withdraws the grants the later
+	// migrations then restore (billing's checkout, Trustage, notification and
+	// tenancy grants, checkout's contact_manage and tenancy grant,
+	// service-payment's transaction_view and report_view).
 	s.runPaymentAccountMigrations(ctx)
 	generations["service-billing"]++
 	generations["service-payment-checkout"]++
+	generations["service-payment"]++
 	s.Equal(generations, s.paymentPolicyGenerations(ctx), "a re-run bumps no other policy")
 	s.reconcilePaymentAccounts(ctx, reconciler)
 	s.Equal(generations, s.paymentPolicyGenerations(ctx))

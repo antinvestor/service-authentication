@@ -1078,3 +1078,17 @@ configuration.
 | dc8vobrfukktjf3deqc0 | service_billing SA permission service_notification.notification_send | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
 | dc8vobrfukktjf3deqcg | service_billing SA permission service_notification.template_manage (home partition only) | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
 | dc8vobrfukktjf3deqd0 | service_billing SA permission service_tenancy.partition_view | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| d75qclkpf2t1uum8ijag | platform bot profile binding (root tenant) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8ijb0 | platform bot profile binding (root tenant) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8ijd0 | platform bot profile binding (root tenant) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8ijeg | platform bot profile binding (root tenant) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8ijhg | platform bot profile binding (root tenant) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8iji0 | platform bot profile binding (root tenant) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8ijig | platform bot profile binding (root tenant) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8ijj0 | platform bot profile binding (root tenant) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| dc67t6rfukkr4fkdu4a0 | service-ats recipient https://api.stawi.org/matching | apps/tenancy/migrations/0001/20261129_03_service_ats_notification.sql |
+| dc67t6rfukkr4fkdu4ag | service_ats SA grant service_notification partition_tree | apps/tenancy/migrations/0001/20261129_03_service_ats_notification.sql |
+| dc67t6rfukkr4fkdu4b0 | service_ats SA permission service_notification.notification_send | apps/tenancy/migrations/0001/20261129_03_service_ats_notification.sql |
+| dc67t6rfukkr4fkdu4bg | service_ats SA permission service_notification.template_view | apps/tenancy/migrations/0001/20261129_03_service_ats_notification.sql |
+| dc91jpjfukklqucr77ag | service_payment SA permission service_ledger.transaction_view | apps/tenancy/migrations/0001/20261204_08_payment_ledger_read_grants.sql |
+| dc91jpjfukklqucr77b0 | service_payment SA permission service_ledger.report_view | apps/tenancy/migrations/0001/20261204_08_payment_ledger_read_grants.sql |
