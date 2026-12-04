@@ -1053,3 +1053,28 @@ configuration.
 | dc8pksrfukkkrchk8kl0 | service_payment_paysafe SA permission service_payment.payment_status_view | apps/tenancy/migrations/0001/20261204_05_service_payment_paysafe.sql |
 | dc8pksrfukkkrchk8klg | service_payment_paysafe SA grant service_setting partition_tree | apps/tenancy/migrations/0001/20261204_05_service_payment_paysafe.sql |
 | dc8pksrfukkkrchk8km0 | service_payment_paysafe SA permission service_setting.setting_view | apps/tenancy/migrations/0001/20261204_05_service_payment_paysafe.sql |
+
+## Billing invoices and documents grants: ATS/matching invoices, checkout contacts, billing delivery (2026-12-04)
+| xid | purpose | file |
+|-----|---------|------|
+| dc8vobrfukktjf3deq30 | service_ats SA recipient https://api.stawi.org/billing | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deq3g | service_billing SA recipient https://api.stawi.org/notification | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deq40 | service_ats SA grant service_billing partition_only @ d7gi6lkpf2t67dlsqreg | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deq4g | service_ats SA grant service_billing partition_only @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deq50 | service_checkout SA grant service_tenancy partition_tree | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deq5g | service_billing SA grant service_notification partition_tree | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deq60 | service_billing SA grant service_notification partition_only (home) | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deq6g | service_billing SA grant service_tenancy partition_tree | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deq70 | service_ats SA permission service_billing.invoice_manage @ d7gi6lkpf2t67dlsqreg | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deq7g | service_ats SA permission service_billing.payment_collect @ d7gi6lkpf2t67dlsqreg | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deq80 | service_ats SA permission service_billing.invoice_manage @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deq8g | service_ats SA permission service_billing.payment_collect @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deq90 | opportunities_matching SA permission service_billing.invoice_manage @ d7gi6lkpf2t67dlsqreg | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deq9g | opportunities_matching SA permission service_billing.invoice_view @ d7gi6lkpf2t67dlsqreg | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deqa0 | opportunities_matching SA permission service_billing.invoice_manage @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deqag | opportunities_matching SA permission service_billing.invoice_view @ d7gi6lkpf2t67dlsqrhg | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deqb0 | service_checkout SA permission service_profile.contact_manage | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deqbg | service_checkout SA permission service_tenancy.partition_view | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deqc0 | service_billing SA permission service_notification.notification_send | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deqcg | service_billing SA permission service_notification.template_manage (home partition only) | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+| dc8vobrfukktjf3deqd0 | service_billing SA permission service_tenancy.partition_view | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
