@@ -53,6 +53,7 @@ configuration.
 ## Clients (OAuth2)
 | xid | client_id (xid) | partition | file |
 |-----|-----------------|-----------|------|
+| dc90q2bfukkn4jaqk0pg | stawi-dev-billing-sandbox | (SA: stawi_dev_billing_sandbox) | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
 | dc8pksrfukkkrchk8kh0 | service-payment-paysafe | (SA: service_payment_paysafe) | apps/tenancy/migrations/0001/20261204_05_service_payment_paysafe.sql |
 | dc689rjfukkntmrkk3ag | service-payment-fincra | (SA: service_payment_fincra) | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
 | dbfc76cpf2t8llgjlgp0 | service-notification-ussd | (SA: service_notification_ussd) | apps/tenancy/migrations/0001/20261026_service_notification_ussd.sql |
@@ -110,6 +111,7 @@ configuration.
 ## Service accounts
 | xid | profile_id (placeholder) | client | file |
 |-----|--------------------------|--------|------|
+| dc90q2bfukkn4jaqk0qg | dc90q2bfukkn3np2h1s0 | dc90q2bfukkn4jaqk0pg | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
 | dc8pksrfukkkrchk8khg | dc8pksrfukkkrchk8ki0 | dc8pksrfukkkrchk8kh0 | apps/tenancy/migrations/0001/20261204_05_service_payment_paysafe.sql |
 | dc689rjfukkntmrkk3bg | dc689pjfukknnoahohm0 | dc689rjfukkntmrkk3ag | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
 | dbfc76cpf2t8llgjlgq0 | dbfc74kpf2t8jtt127bg | dbfc76cpf2t8llgjlgp0 | apps/tenancy/migrations/0001/20261026_service_notification_ussd.sql |
@@ -1078,3 +1080,54 @@ configuration.
 | dc8vobrfukktjf3deqc0 | service_billing SA permission service_notification.notification_send | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
 | dc8vobrfukktjf3deqcg | service_billing SA permission service_notification.template_manage (home partition only) | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
 | dc8vobrfukktjf3deqd0 | service_billing SA permission service_tenancy.partition_view | apps/tenancy/migrations/0001/20261204_06_billing_invoices_documents_grants.sql |
+
+## stawi_dev_billing_sandbox TEST SA: sandbox billing e2e on stawi.dev (2026-12-04)
+| xid | purpose | file |
+|-----|---------|------|
+| dc90q2bfukkn4jaqk0r0 | stawi_dev_billing_sandbox SA authorization policy | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfm0 | stawi_dev_billing_sandbox SA recipient https://api.stawi.org/billing | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfmg | stawi_dev_billing_sandbox SA recipient https://api.stawi.org/checkout | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfn0 | stawi_dev_billing_sandbox SA grant service_billing partition_only @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfsg | stawi_dev_billing_sandbox SA grant service_checkout partition_only @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vum0 | stawi_dev_billing_sandbox SA grant service_billing partition_only @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vurg | stawi_dev_billing_sandbox SA grant service_checkout partition_only @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfng | stawi_dev_billing_sandbox SA permission service_billing.catalog_manage @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfo0 | stawi_dev_billing_sandbox SA permission service_billing.catalog_view @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfog | stawi_dev_billing_sandbox SA permission service_billing.component_manage @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfp0 | stawi_dev_billing_sandbox SA permission service_billing.invoice_manage @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfpg | stawi_dev_billing_sandbox SA permission service_billing.invoice_view @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfq0 | stawi_dev_billing_sandbox SA permission service_billing.payment_collect @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfqg | stawi_dev_billing_sandbox SA permission service_billing.plan_manage @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfr0 | stawi_dev_billing_sandbox SA permission service_billing.subscription_manage @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfrg | stawi_dev_billing_sandbox SA permission service_billing.subscription_view @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksfs0 | stawi_dev_billing_sandbox SA permission service_billing.tier_manage @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksft0 | stawi_dev_billing_sandbox SA permission service_checkout.checkout_session_create @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn5upksftg | stawi_dev_billing_sandbox SA permission service_checkout.checkout_session_view @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vumg | stawi_dev_billing_sandbox SA permission service_billing.catalog_manage @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vun0 | stawi_dev_billing_sandbox SA permission service_billing.catalog_view @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vung | stawi_dev_billing_sandbox SA permission service_billing.component_manage @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vuo0 | stawi_dev_billing_sandbox SA permission service_billing.invoice_manage @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vuog | stawi_dev_billing_sandbox SA permission service_billing.invoice_view @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vup0 | stawi_dev_billing_sandbox SA permission service_billing.payment_collect @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vupg | stawi_dev_billing_sandbox SA permission service_billing.plan_manage @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vuq0 | stawi_dev_billing_sandbox SA permission service_billing.subscription_manage @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vuqg | stawi_dev_billing_sandbox SA permission service_billing.subscription_view @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vur0 | stawi_dev_billing_sandbox SA permission service_billing.tier_manage @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vus0 | stawi_dev_billing_sandbox SA permission service_checkout.checkout_session_create @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+| dc90q2jfukkn6bq8vusg | stawi_dev_billing_sandbox SA permission service_checkout.checkout_session_view @ 9bsv0s0hijjb83qksr20 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+
+## Unregistered earlier xids: platform bot profile bindings and service_ats notification (2026-11-29)
+| xid | purpose | file |
+|-----|---------|------|
+| d75qclkpf2t1uum8ijag | foundry bot profile binding (root) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8ijb0 | gitvault bot profile binding (root) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8ijd0 | service-lender bot profile binding (root) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8ijeg | service-origination bot profile binding (root) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8ijhg | stawi-jobs-candidates bot profile binding (root) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8iji0 | stawi-jobs-crawler bot profile binding (root) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8ijig | stawi-jobs-api bot profile binding (root) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| d75qclkpf2t1uum8ijj0 | stawi-jobs-scheduler bot profile binding (root) | apps/tenancy/migrations/0001/20261129_02_platform_bot_profile_bindings.sql |
+| dc67t6rfukkr4fkdu4a0 | service_ats SA recipient https://api.stawi.org/matching | apps/tenancy/migrations/0001/20261129_03_service_ats_notification.sql |
+| dc67t6rfukkr4fkdu4ag | service_ats SA grant service_notification partition_tree | apps/tenancy/migrations/0001/20261129_03_service_ats_notification.sql |
+| dc67t6rfukkr4fkdu4b0 | service_ats SA permission service_notification.notification_send | apps/tenancy/migrations/0001/20261129_03_service_ats_notification.sql |
+| dc67t6rfukkr4fkdu4bg | service_ats SA permission service_notification.template_view | apps/tenancy/migrations/0001/20261129_03_service_ats_notification.sql |
