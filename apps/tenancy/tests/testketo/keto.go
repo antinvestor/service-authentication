@@ -151,7 +151,8 @@ func testPermissionCatalog() map[string][]string {
 			"notification_release", "notification_search", "notification_send", "notification_status_update",
 			"notification_status_view", "template_manage", "template_view",
 		},
-		"service_checkout": {"checkout_link_create", "checkout_session_cancel", "checkout_session_create", "checkout_session_view"},
+		"service_checkout":    {"checkout_link_create", "checkout_session_cancel", "checkout_session_create", "checkout_session_view"},
+		"service_geolocation": {"location_ingest", "scheduler_run", "track_view"},
 		"service_ledger": {
 			"account_manage", "account_view", "book_manage", "book_view", "ledger_manage", "ledger_view",
 			"report_view", "transaction_manage", "transaction_view",
