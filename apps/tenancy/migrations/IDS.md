@@ -1116,3 +1116,14 @@ configuration.
 | dc90q2jfukkn5upksfs0 | stawi_dev_billing_sandbox SA permission service_billing.tier_manage @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
 | dc90q2jfukkn5upksft0 | stawi_dev_billing_sandbox SA permission service_checkout.checkout_session_create @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
 | dc90q2jfukkn5upksftg | stawi_dev_billing_sandbox SA permission service_checkout.checkout_session_view @ d7j42dspf2tfev9jfh40 | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
+
+## Geolocation and Trustage schedule calls (2026-12-08)
+| xid | purpose | file |
+|-----|---------|------|
+| dcc8kfsumab10j0j81fg | service_geolocation SA recipient https://api.stawi.org/trustage | apps/tenancy/migrations/0001/20261208_01_geolocation_trustage_schedules.sql |
+| dcc8kfsumab10j0j81g0 | trustage client recipient https://api.stawi.org/geolocation | apps/tenancy/migrations/0001/20261208_01_geolocation_trustage_schedules.sql |
+| dcc8kfsumab10j0j81gg | service_geolocation SA grant service_trustage partition_tree | apps/tenancy/migrations/0001/20261208_01_geolocation_trustage_schedules.sql |
+| dcc8kfsumab10j0j81h0 | trustage SA grant service_geolocation partition_tree | apps/tenancy/migrations/0001/20261208_01_geolocation_trustage_schedules.sql |
+| dcc8kfsumab10j0j81hg | service_geolocation SA permission service_trustage.workflow_manage | apps/tenancy/migrations/0001/20261208_01_geolocation_trustage_schedules.sql |
+| dcc8kfsumab10j0j81i0 | service_geolocation SA permission service_trustage.workflow_view | apps/tenancy/migrations/0001/20261208_01_geolocation_trustage_schedules.sql |
+| dcc8kfsumab10j0j81ig | trustage SA permission service_geolocation.scheduler_run | apps/tenancy/migrations/0001/20261208_01_geolocation_trustage_schedules.sql |
