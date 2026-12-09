@@ -146,10 +146,11 @@ var peerNamespacePermissions = map[string][]string{
 		"instance_view", "signal_send", "workflow_manage", "workflow_view",
 	},
 	"service_billing": {
-		"billing_run_manage", "billing_run_view", "catalog_manage", "catalog_view", "component_manage",
-		"credit_manage", "credit_note_issue", "credit_view", "discount_manage", "discount_view",
-		"invoice_manage", "invoice_view", "layaway_policy_manage", "payment_collect", "payment_record",
-		"plan_manage", "provider_subscription_sync", "subscription_manage", "subscription_view",
+		"billing_run_manage", "billing_run_view", "catalog_manage", "catalog_view",
+		"component_manage", "credit_manage", "credit_note_issue", "credit_view",
+		"discount_manage", "discount_view", "invoice_manage", "invoice_refund", "invoice_view",
+		"layaway_policy_manage", "payment_collect", "payment_record", "plan_manage",
+		"provider_subscription_sync", "subscription_manage", "subscription_view",
 		"tier_manage", "usage_ingest", "usage_view",
 	},
 }

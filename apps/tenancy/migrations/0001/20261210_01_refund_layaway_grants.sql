@@ -40,6 +40,12 @@
 --   of commerce's peer grants (20260906_01, 20261019_02, 20261029_01). The
 --   client lacks https://api.stawi.org/billing; it is added.
 --
+-- The billing permissions are coarse: invoice_manage also allows IssueInvoice
+-- and VoidInvoice, invoice_view the invoice, receipt and credit note reads,
+-- in any partition commerce calls in. That is the proto's granularity;
+-- invoice_refund (RefundInvoicePayment) and the catalog, plan, subscription
+-- and layaway policy permissions stay withheld.
+--
 -- Not granted: service-billing service_tenancy partition_manage
 -- (UpdateLayawayPolicy writing a partition's layaway policy). No partition
 -- has layaway enabled, and 20261130_05 removed service_tenancy from the
@@ -97,15 +103,16 @@ WITH added AS (
     JOIN service_account_authorization_policies p ON p.id = g.policy_id
     JOIN service_accounts sa ON sa.id = p.service_account_id
     JOIN (VALUES
-        ('dccsrgjfukkhc4qe87k0', 'service-billing', 'service_payment', 'payment_refund'),
         ('dccsrgjfukkhc4qe87i0', 'service-commerce', 'service_billing', 'invoice_view'),
         ('dccsrgjfukkhc4qe87ig', 'service-commerce', 'service_billing', 'invoice_manage'),
         ('dccsrgjfukkhc4qe87j0', 'service-commerce', 'service_billing', 'payment_record'),
-        ('dccsrgjfukkhc4qe87jg', 'service-commerce', 'service_billing', 'credit_note_issue')
+        ('dccsrgjfukkhc4qe87jg', 'service-commerce', 'service_billing', 'credit_note_issue'),
+        ('dccsrgjfukkhc4qe87k0', 'service-billing', 'service_payment', 'payment_refund')
     ) AS v(id, client_id, ns, perm)
       ON v.client_id = sa.client_id
      AND v.ns = g.namespace
     WHERE sa.deleted_at IS NULL
+      AND p.deleted_at IS NULL
       AND g.deleted_at IS NULL
       AND g.scope = 'partition_tree'
       AND g.target_partition_id = ''

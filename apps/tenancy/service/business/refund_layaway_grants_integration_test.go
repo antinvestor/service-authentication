@@ -16,6 +16,7 @@ package business_test
 
 import (
 	"context"
+	"slices"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
@@ -43,18 +44,6 @@ var refundLayawayGrants = map[string]map[string][]string{
 	"service-billing": {"service_payment": {"payment_refund"}},
 	"service-commerce": {
 		"service_billing": {"credit_note_issue", "invoice_manage", "invoice_view", "payment_record"},
-	},
-}
-
-// refundLayawayRefused are permissions in the same namespaces the code never
-// calls; the new grants must not reach them.
-var refundLayawayRefused = map[string]map[string][]string{
-	"service-billing": {"service_payment": {"payment_status_update"}},
-	"service-commerce": {
-		"service_billing": {
-			"billing_run_manage", "catalog_manage", "credit_manage", "layaway_policy_manage",
-			"payment_collect", "subscription_manage",
-		},
 	},
 }
 
@@ -129,8 +118,8 @@ func (s *BusinessTestSuite) TestRefundLayawayGrants() {
 }
 
 // assertRefundLayawayAccess checks the new permissions pass (granted) or are
-// refused (!granted) on every path; the namespaces' other permissions are
-// refused either way.
+// refused (!granted) on every path; every other permission registered in
+// those namespaces, and not held before, is refused either way.
 func (s *BusinessTestSuite) assertRefundLayawayAccess(
 	ctx context.Context,
 	auth security.Authorizer,
@@ -147,8 +136,13 @@ func (s *BusinessTestSuite) assertRefundLayawayAccess(
 						"%s %s/%s on %s (granted: %t)", clientID, namespace, permission, path, granted)
 				}
 			}
-			for namespace, permissions := range refundLayawayRefused[clientID] {
-				for _, permission := range permissions {
+			// Every other registered permission in those namespaces stays
+			// refused, invoice_refund and layaway_policy_manage included.
+			for namespace, held := range refundLayawayRootGrants[clientID] {
+				for _, permission := range peerNamespacePermissions[namespace] {
+					if slices.Contains(held, permission) {
+						continue
+					}
 					s.False(s.allowed(ctx, auth, namespace, path, permission, sa.ProfileID),
 						"%s is refused %s/%s on %s", clientID, namespace, permission, path)
 				}
@@ -200,9 +194,17 @@ func (s *BusinessTestSuite) reconcileRefundLayawayAccounts(
 			"generation": float64(state.Policy.Generation),
 			"reason":     "startup_reconciliation",
 		}
-		if execErr := reconciler.Execute(ctx, &payload); execErr != nil {
+		execErr := reconciler.Execute(ctx, &payload)
+		if clientID == "service-billing" {
+			// Every namespace billing holds a grant in is registered.
+			s.Require().NoError(execErr, clientID)
+			continue
+		}
+		if execErr != nil {
 			s.Contains(execErr.Error(), "invalid authorization policy grant",
 				"%s: only grants in unregistered namespaces may stay pending", clientID)
+			s.NotContains(execErr.Error(), "service_billing",
+				"%s: its billing grant resolves", clientID)
 		}
 	}
 }
