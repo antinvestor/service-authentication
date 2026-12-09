@@ -1127,3 +1127,14 @@ configuration.
 | dcc8kfsumab10j0j81hg | service_geolocation SA permission service_trustage.workflow_manage | apps/tenancy/migrations/0001/20261208_01_geolocation_trustage_schedules.sql |
 | dcc8kfsumab10j0j81i0 | service_geolocation SA permission service_trustage.workflow_view | apps/tenancy/migrations/0001/20261208_01_geolocation_trustage_schedules.sql |
 | dcc8kfsumab10j0j81ig | trustage SA permission service_geolocation.scheduler_run | apps/tenancy/migrations/0001/20261208_01_geolocation_trustage_schedules.sql |
+
+## Refund and layaway grants: service-billing → payment refund, service-commerce → billing (2026-12-10)
+| xid | purpose | file |
+|-----|---------|------|
+| dccsrgjfukkhc4qe87h0 | service_commerce SA recipient https://api.stawi.org/billing | apps/tenancy/migrations/0001/20261210_01_refund_layaway_grants.sql |
+| dccsrgjfukkhc4qe87hg | service_commerce SA grant service_billing partition_tree | apps/tenancy/migrations/0001/20261210_01_refund_layaway_grants.sql |
+| dccsrgjfukkhc4qe87i0 | service_commerce SA permission service_billing.invoice_view | apps/tenancy/migrations/0001/20261210_01_refund_layaway_grants.sql |
+| dccsrgjfukkhc4qe87ig | service_commerce SA permission service_billing.invoice_manage | apps/tenancy/migrations/0001/20261210_01_refund_layaway_grants.sql |
+| dccsrgjfukkhc4qe87j0 | service_commerce SA permission service_billing.payment_record | apps/tenancy/migrations/0001/20261210_01_refund_layaway_grants.sql |
+| dccsrgjfukkhc4qe87jg | service_commerce SA permission service_billing.credit_note_issue | apps/tenancy/migrations/0001/20261210_01_refund_layaway_grants.sql |
+| dccsrgjfukkhc4qe87k0 | service_billing SA permission service_payment.payment_refund | apps/tenancy/migrations/0001/20261210_01_refund_layaway_grants.sql |

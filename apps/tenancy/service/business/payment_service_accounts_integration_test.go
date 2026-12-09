@@ -36,8 +36,9 @@ import (
 // anchor opportunities-matching's billing catalog grants, and the one that
 // grants checkout its contact and tenancy calls and service-billing its
 // document delivery, the one that lets service-payment read the ledger it
-// posts to, and the one that lets service-billing cancel checkout sessions, in
-// the order the runner applies them.
+// posts to, the one that lets service-billing cancel checkout sessions, and
+// the one that lets service-billing refund payments, in the order the runner
+// applies them.
 var paymentAccountMigrations = []string{
 	"20261130_04_retire_payment_stripe_flutterwave.sql",
 	"20261130_05_payment_service_accounts_least_privilege.sql",
@@ -46,6 +47,7 @@ var paymentAccountMigrations = []string{
 	billingInvoicesDocumentsMigration,
 	paymentLedgerReadMigration,
 	billingCheckoutCancelMigration,
+	refundLayawayMigration,
 }
 
 var retiredPaymentClients = []string{"service-payment-stripe", "service-payment-flutterwave"}
@@ -85,6 +87,8 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 		{Object: security.ObjectRef{Namespace: "service_tenancy"}, Permission: "partition_view"},
 		// 20261204_09_billing_checkout_session_cancel.sql
 		{Object: security.ObjectRef{Namespace: "service_checkout"}, Permission: "checkout_session_cancel"},
+		// 20261210_01_refund_layaway_grants.sql
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_refund"},
 	},
 	"service-ledger": nil,
 	"service-payment-airtel": {
@@ -126,7 +130,7 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 // least-privilege tests register. A payment account is refused every one of
 // them its flows do not list.
 var peerNamespacePermissions = map[string][]string{
-	"service_payment": {"payment_status_update", "payment_status_view", "prompt_initiate"},
+	"service_payment": {"payment_refund", "payment_status_update", "payment_status_view", "prompt_initiate"},
 	"service_ledger": {
 		"account_manage", "account_view", "book_manage", "book_view", "ledger_manage", "ledger_view",
 		"report_view", "transaction_manage", "transaction_view",
@@ -142,10 +146,12 @@ var peerNamespacePermissions = map[string][]string{
 		"instance_view", "signal_send", "workflow_manage", "workflow_view",
 	},
 	"service_billing": {
-		"billing_run_manage", "billing_run_view", "catalog_manage", "catalog_view", "component_manage",
-		"credit_manage", "credit_view", "discount_manage", "discount_view", "invoice_manage", "invoice_view",
-		"payment_collect", "payment_record", "plan_manage", "provider_subscription_sync",
-		"subscription_manage", "subscription_view", "tier_manage", "usage_ingest", "usage_view",
+		"billing_run_manage", "billing_run_view", "catalog_manage", "catalog_view",
+		"component_manage", "credit_manage", "credit_note_issue", "credit_view",
+		"discount_manage", "discount_view", "invoice_manage", "invoice_refund", "invoice_view",
+		"layaway_policy_manage", "payment_collect", "payment_record", "plan_manage",
+		"provider_subscription_sync", "subscription_manage", "subscription_view",
+		"tier_manage", "usage_ingest", "usage_view",
 	},
 }
 
@@ -239,8 +245,9 @@ func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
 	// for one generation of service-billing, of checkout and of
 	// service-payment: replayed, 20261130_05 withdraws the grants the later
 	// migrations then restore (billing's checkout, Trustage, notification and
-	// tenancy grants and checkout_session_cancel, checkout's contact_manage
-	// and tenancy grant, service-payment's transaction_view and report_view).
+	// tenancy grants, checkout_session_cancel and payment_refund, checkout's
+	// contact_manage and tenancy grant, service-payment's transaction_view and
+	// report_view).
 	s.runPaymentAccountMigrations(ctx)
 	generations["service-billing"]++
 	generations["service-payment-checkout"]++

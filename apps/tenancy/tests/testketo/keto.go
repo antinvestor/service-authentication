@@ -138,10 +138,12 @@ func renderOPLNamespaces() string {
 func testPermissionCatalog() map[string][]string {
 	return map[string][]string{
 		"service_billing": {
-			"billing_run_manage", "billing_run_view", "catalog_manage", "catalog_view", "component_manage",
-			"credit_manage", "credit_view", "discount_manage", "discount_view", "invoice_manage", "invoice_view",
-			"payment_collect", "payment_record", "plan_manage", "provider_subscription_sync",
-			"subscription_manage", "subscription_view", "tier_manage", "usage_ingest", "usage_view",
+			"billing_run_manage", "billing_run_view", "catalog_manage", "catalog_view",
+			"component_manage", "credit_manage", "credit_note_issue", "credit_view",
+			"discount_manage", "discount_view", "invoice_manage", "invoice_refund",
+			"invoice_view", "layaway_policy_manage", "payment_collect", "payment_record",
+			"plan_manage", "provider_subscription_sync", "subscription_manage",
+			"subscription_view", "tier_manage", "usage_ingest", "usage_view",
 		},
 		"service_calendar": {
 			"calendar_availability_manage", "calendar_booking_manage", "calendar_booking_view",
@@ -159,7 +161,7 @@ func testPermissionCatalog() map[string][]string {
 			"account_manage", "account_view", "book_manage", "book_view", "ledger_manage", "ledger_view",
 			"report_view", "transaction_manage", "transaction_view",
 		},
-		"service_payment": {"payment_status_update", "payment_status_view", "prompt_initiate"},
+		"service_payment": {"payment_refund", "payment_status_update", "payment_status_view", "prompt_initiate"},
 		"service_profile": {
 			"contact_manage", "profile_create", "profile_merge", "profile_update", "profile_view",
 		},
