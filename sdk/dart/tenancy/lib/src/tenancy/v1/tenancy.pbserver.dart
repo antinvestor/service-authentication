@@ -81,6 +81,10 @@ abstract class TenancyServiceBase extends $pb.GeneratedService {
       $pb.ServerContext ctx, $3.GrantPermissionRequest request);
   $async.Future<$3.RevokePermissionResponse> revokePermission(
       $pb.ServerContext ctx, $3.RevokePermissionRequest request);
+  $async.Future<$3.ListAdminManifestsResponse> listAdminManifests(
+      $pb.ServerContext ctx, $3.ListAdminManifestsRequest request);
+  $async.Future<$3.CheckPartitionSetupResponse> checkPartitionSetup(
+      $pb.ServerContext ctx, $3.CheckPartitionSetupRequest request);
 
   $pb.GeneratedMessage createRequest($core.String methodName) {
     switch (methodName) {
@@ -144,6 +148,10 @@ abstract class TenancyServiceBase extends $pb.GeneratedService {
         return $3.GrantPermissionRequest();
       case 'RevokePermission':
         return $3.RevokePermissionRequest();
+      case 'ListAdminManifests':
+        return $3.ListAdminManifestsRequest();
+      case 'CheckPartitionSetup':
+        return $3.CheckPartitionSetupRequest();
       default:
         throw $core.ArgumentError('Unknown method: $methodName');
     }
@@ -217,6 +225,11 @@ abstract class TenancyServiceBase extends $pb.GeneratedService {
         return grantPermission(ctx, request as $3.GrantPermissionRequest);
       case 'RevokePermission':
         return revokePermission(ctx, request as $3.RevokePermissionRequest);
+      case 'ListAdminManifests':
+        return listAdminManifests(ctx, request as $3.ListAdminManifestsRequest);
+      case 'CheckPartitionSetup':
+        return checkPartitionSetup(
+            ctx, request as $3.CheckPartitionSetupRequest);
       default:
         throw $core.ArgumentError('Unknown method: $methodName');
     }

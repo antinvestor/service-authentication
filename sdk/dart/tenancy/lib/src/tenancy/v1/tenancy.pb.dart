@@ -175,6 +175,7 @@ class PartitionObject extends $pb.GeneratedMessage {
     $0.Struct? properties,
     $1.Timestamp? createdAt,
     $core.String? domain,
+    $core.int? version,
   }) {
     final result = PartitionObject._();
     if (id != null) result.id = id;
@@ -186,6 +187,7 @@ class PartitionObject extends $pb.GeneratedMessage {
     if (properties != null) result.properties = properties;
     if (createdAt != null) result.createdAt = createdAt;
     if (domain != null) result.domain = domain;
+    if (version != null) result.version = version;
     return result;
   }
 
@@ -214,6 +216,7 @@ class PartitionObject extends $pb.GeneratedMessage {
     ..aOM<$1.Timestamp>(8, _omitFieldNames ? '' : 'createdAt',
         subBuilder: $1.Timestamp.$_createMessage)
     ..aOS(9, _omitFieldNames ? '' : 'domain')
+    ..aI(10, _omitFieldNames ? '' : 'version', fieldType: $pb.PbFieldType.OU3)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -322,6 +325,17 @@ class PartitionObject extends $pb.GeneratedMessage {
   $core.bool hasDomain() => $_has(8);
   @$pb.TagNumber(9)
   void clearDomain() => $_clearField(9);
+
+  /// Row version. Send it back in UpdatePartitionRequest.version to update
+  /// only if nobody changed the partition in between.
+  @$pb.TagNumber(10)
+  $core.int get version => $_getIZ(9);
+  @$pb.TagNumber(10)
+  set version($core.int value) => $_setUnsignedInt32(9, value);
+  @$pb.TagNumber(10)
+  $core.bool hasVersion() => $_has(9);
+  @$pb.TagNumber(10)
+  void clearVersion() => $_clearField(10);
 }
 
 /// PartitionRoleObject represents a role within a partition.
@@ -2156,6 +2170,7 @@ class UpdatePartitionRequest extends $pb.GeneratedMessage {
     $2.STATE? state,
     $0.Struct? properties,
     $core.String? domain,
+    $core.int? version,
   }) {
     final result = UpdatePartitionRequest._();
     if (id != null) result.id = id;
@@ -2164,6 +2179,7 @@ class UpdatePartitionRequest extends $pb.GeneratedMessage {
     if (state != null) result.state = state;
     if (properties != null) result.properties = properties;
     if (domain != null) result.domain = domain;
+    if (version != null) result.version = version;
     return result;
   }
 
@@ -2188,6 +2204,7 @@ class UpdatePartitionRequest extends $pb.GeneratedMessage {
     ..aOM<$0.Struct>(5, _omitFieldNames ? '' : 'properties',
         subBuilder: $0.Struct.$_createMessage)
     ..aOS(6, _omitFieldNames ? '' : 'domain')
+    ..aI(7, _omitFieldNames ? '' : 'version', fieldType: $pb.PbFieldType.OU3)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -2250,6 +2267,8 @@ class UpdatePartitionRequest extends $pb.GeneratedMessage {
   @$pb.TagNumber(4)
   void clearState() => $_clearField(4);
 
+  /// Properties to change. Keys present are set, a key whose value is null is
+  /// removed, and keys left out keep their stored value.
   @$pb.TagNumber(5)
   $0.Struct get properties => $_getN(4);
   @$pb.TagNumber(5)
@@ -2269,6 +2288,17 @@ class UpdatePartitionRequest extends $pb.GeneratedMessage {
   $core.bool hasDomain() => $_has(5);
   @$pb.TagNumber(6)
   void clearDomain() => $_clearField(6);
+
+  /// The PartitionObject.version this update is based on. When set and the
+  /// stored version differs, the update fails with ABORTED. 0 skips the check.
+  @$pb.TagNumber(7)
+  $core.int get version => $_getIZ(6);
+  @$pb.TagNumber(7)
+  set version($core.int value) => $_setUnsignedInt32(6, value);
+  @$pb.TagNumber(7)
+  $core.bool hasVersion() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearVersion() => $_clearField(7);
 }
 
 class UpdatePartitionResponse extends $pb.GeneratedMessage {
@@ -5195,6 +5225,330 @@ class RevokePermissionResponse extends $pb.GeneratedMessage {
   void clearSucceeded() => $_clearField(1);
 }
 
+class ListAdminManifestsRequest extends $pb.GeneratedMessage {
+  factory ListAdminManifestsRequest({
+    $core.String? partitionId,
+  }) {
+    final result = ListAdminManifestsRequest._();
+    if (partitionId != null) result.partitionId = partitionId;
+    return result;
+  }
+
+  ListAdminManifestsRequest._();
+
+  factory ListAdminManifestsRequest.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      ListAdminManifestsRequest()..mergeFromBuffer(data, registry);
+  factory ListAdminManifestsRequest.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      ListAdminManifestsRequest()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ListAdminManifestsRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'tenancy.v1'),
+      createEmptyInstance: ListAdminManifestsRequest.$_createMessage)
+    ..aOS(1, _omitFieldNames ? '' : 'partitionId')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  ListAdminManifestsRequest clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  ListAdminManifestsRequest copyWith(
+          void Function(ListAdminManifestsRequest) updates) =>
+      super.copyWith((message) => updates(message as ListAdminManifestsRequest))
+          as ListAdminManifestsRequest;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated(
+      'Use ListAdminManifestsRequest() / ListAdminManifestsRequest.new instead')
+  static ListAdminManifestsRequest create() => ListAdminManifestsRequest._();
+  static $pb.GeneratedMessage $_createMessage() =>
+      ListAdminManifestsRequest._();
+  @$core.override
+  ListAdminManifestsRequest createEmptyInstance() =>
+      ListAdminManifestsRequest._();
+  @$core.pragma('dart2js:noInline')
+  static ListAdminManifestsRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ListAdminManifestsRequest>(
+          ListAdminManifestsRequest.$_createMessage);
+  static ListAdminManifestsRequest? _defaultInstance;
+
+  /// Partition the admin console is working on. Empty means the caller's own
+  /// partition. Only platform operators may name another partition.
+  @$pb.TagNumber(1)
+  $core.String get partitionId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set partitionId($core.String value) => $_setString(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasPartitionId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearPartitionId() => $_clearField(1);
+}
+
+class ListAdminManifestsResponse extends $pb.GeneratedMessage {
+  factory ListAdminManifestsResponse({
+    $core.Iterable<$0.Struct>? manifests,
+  }) {
+    final result = ListAdminManifestsResponse._();
+    if (manifests != null) result.manifests.addAll(manifests);
+    return result;
+  }
+
+  ListAdminManifestsResponse._();
+
+  factory ListAdminManifestsResponse.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      ListAdminManifestsResponse()..mergeFromBuffer(data, registry);
+  factory ListAdminManifestsResponse.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      ListAdminManifestsResponse()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ListAdminManifestsResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'tenancy.v1'),
+      createEmptyInstance: ListAdminManifestsResponse.$_createMessage)
+    ..pPM<$0.Struct>(1, _omitFieldNames ? '' : 'manifests',
+        subBuilder: $0.Struct.$_createMessage)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  ListAdminManifestsResponse clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  ListAdminManifestsResponse copyWith(
+          void Function(ListAdminManifestsResponse) updates) =>
+      super.copyWith(
+              (message) => updates(message as ListAdminManifestsResponse))
+          as ListAdminManifestsResponse;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated(
+      'Use ListAdminManifestsResponse() / ListAdminManifestsResponse.new instead')
+  static ListAdminManifestsResponse create() => ListAdminManifestsResponse._();
+  static $pb.GeneratedMessage $_createMessage() =>
+      ListAdminManifestsResponse._();
+  @$core.override
+  ListAdminManifestsResponse createEmptyInstance() =>
+      ListAdminManifestsResponse._();
+  @$core.pragma('dart2js:noInline')
+  static ListAdminManifestsResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<ListAdminManifestsResponse>(
+          ListAdminManifestsResponse.$_createMessage);
+  static ListAdminManifestsResponse? _defaultInstance;
+
+  /// Registered admin manifests (common.v1.AdminManifest in its JSON form),
+  /// reduced to the wizards, steps and actions the caller may use on the
+  /// partition. Services with nothing left are omitted.
+  @$pb.TagNumber(1)
+  $pb.PbList<$0.Struct> get manifests => $_getList(0);
+}
+
+class CheckPartitionSetupRequest extends $pb.GeneratedMessage {
+  factory CheckPartitionSetupRequest({
+    $core.String? partitionId,
+  }) {
+    final result = CheckPartitionSetupRequest._();
+    if (partitionId != null) result.partitionId = partitionId;
+    return result;
+  }
+
+  CheckPartitionSetupRequest._();
+
+  factory CheckPartitionSetupRequest.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      CheckPartitionSetupRequest()..mergeFromBuffer(data, registry);
+  factory CheckPartitionSetupRequest.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      CheckPartitionSetupRequest()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'CheckPartitionSetupRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'tenancy.v1'),
+      createEmptyInstance: CheckPartitionSetupRequest.$_createMessage)
+    ..aOS(1, _omitFieldNames ? '' : 'partitionId')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  CheckPartitionSetupRequest clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  CheckPartitionSetupRequest copyWith(
+          void Function(CheckPartitionSetupRequest) updates) =>
+      super.copyWith(
+              (message) => updates(message as CheckPartitionSetupRequest))
+          as CheckPartitionSetupRequest;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated(
+      'Use CheckPartitionSetupRequest() / CheckPartitionSetupRequest.new instead')
+  static CheckPartitionSetupRequest create() => CheckPartitionSetupRequest._();
+  static $pb.GeneratedMessage $_createMessage() =>
+      CheckPartitionSetupRequest._();
+  @$core.override
+  CheckPartitionSetupRequest createEmptyInstance() =>
+      CheckPartitionSetupRequest._();
+  @$core.pragma('dart2js:noInline')
+  static CheckPartitionSetupRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<CheckPartitionSetupRequest>(
+          CheckPartitionSetupRequest.$_createMessage);
+  static CheckPartitionSetupRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get partitionId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set partitionId($core.String value) => $_setString(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasPartitionId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearPartitionId() => $_clearField(1);
+}
+
+/// PartitionSetupStatus has the shape of common.v1.ProbeResult.
+class PartitionSetupStatus extends $pb.GeneratedMessage {
+  factory PartitionSetupStatus({
+    PartitionSetupStatus_State? state,
+    $core.String? message,
+  }) {
+    final result = PartitionSetupStatus._();
+    if (state != null) result.state = state;
+    if (message != null) result.message = message;
+    return result;
+  }
+
+  PartitionSetupStatus._();
+
+  factory PartitionSetupStatus.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PartitionSetupStatus()..mergeFromBuffer(data, registry);
+  factory PartitionSetupStatus.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PartitionSetupStatus()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'PartitionSetupStatus',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'tenancy.v1'),
+      createEmptyInstance: PartitionSetupStatus.$_createMessage)
+    ..aE<PartitionSetupStatus_State>(1, _omitFieldNames ? '' : 'state',
+        enumValues: PartitionSetupStatus_State.values)
+    ..aOS(2, _omitFieldNames ? '' : 'message')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PartitionSetupStatus clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PartitionSetupStatus copyWith(void Function(PartitionSetupStatus) updates) =>
+      super.copyWith((message) => updates(message as PartitionSetupStatus))
+          as PartitionSetupStatus;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated(
+      'Use PartitionSetupStatus() / PartitionSetupStatus.new instead')
+  static PartitionSetupStatus create() => PartitionSetupStatus._();
+  static $pb.GeneratedMessage $_createMessage() => PartitionSetupStatus._();
+  @$core.override
+  PartitionSetupStatus createEmptyInstance() => PartitionSetupStatus._();
+  @$core.pragma('dart2js:noInline')
+  static PartitionSetupStatus getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<PartitionSetupStatus>(
+          PartitionSetupStatus.$_createMessage);
+  static PartitionSetupStatus? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  PartitionSetupStatus_State get state => $_getN(0);
+  @$pb.TagNumber(1)
+  set state(PartitionSetupStatus_State value) => $_setField(1, value);
+  @$pb.TagNumber(1)
+  $core.bool hasState() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearState() => $_clearField(1);
+
+  /// What is missing, when the state is INCOMPLETE or ERROR.
+  @$pb.TagNumber(2)
+  $core.String get message => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set message($core.String value) => $_setString(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasMessage() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearMessage() => $_clearField(2);
+}
+
+class CheckPartitionSetupResponse extends $pb.GeneratedMessage {
+  factory CheckPartitionSetupResponse({
+    PartitionSetupStatus? status,
+  }) {
+    final result = CheckPartitionSetupResponse._();
+    if (status != null) result.status = status;
+    return result;
+  }
+
+  CheckPartitionSetupResponse._();
+
+  factory CheckPartitionSetupResponse.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      CheckPartitionSetupResponse()..mergeFromBuffer(data, registry);
+  factory CheckPartitionSetupResponse.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      CheckPartitionSetupResponse()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'CheckPartitionSetupResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'tenancy.v1'),
+      createEmptyInstance: CheckPartitionSetupResponse.$_createMessage)
+    ..aOM<PartitionSetupStatus>(1, _omitFieldNames ? '' : 'status',
+        subBuilder: PartitionSetupStatus.$_createMessage)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  CheckPartitionSetupResponse clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  CheckPartitionSetupResponse copyWith(
+          void Function(CheckPartitionSetupResponse) updates) =>
+      super.copyWith(
+              (message) => updates(message as CheckPartitionSetupResponse))
+          as CheckPartitionSetupResponse;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated(
+      'Use CheckPartitionSetupResponse() / CheckPartitionSetupResponse.new instead')
+  static CheckPartitionSetupResponse create() =>
+      CheckPartitionSetupResponse._();
+  static $pb.GeneratedMessage $_createMessage() =>
+      CheckPartitionSetupResponse._();
+  @$core.override
+  CheckPartitionSetupResponse createEmptyInstance() =>
+      CheckPartitionSetupResponse._();
+  @$core.pragma('dart2js:noInline')
+  static CheckPartitionSetupResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<CheckPartitionSetupResponse>(
+          CheckPartitionSetupResponse.$_createMessage);
+  static CheckPartitionSetupResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  PartitionSetupStatus get status => $_getN(0);
+  @$pb.TagNumber(1)
+  set status(PartitionSetupStatus value) => $_setField(1, value);
+  @$pb.TagNumber(1)
+  $core.bool hasStatus() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearStatus() => $_clearField(1);
+  @$pb.TagNumber(1)
+  PartitionSetupStatus ensureStatus() => $_ensure(0);
+}
+
 /// TenancyService provides multi-tenancy and data isolation.
 /// All RPCs require authentication via Bearer token.
 class TenancyServiceApi {
@@ -5381,6 +5735,19 @@ class TenancyServiceApi {
           $pb.ClientContext? ctx, RevokePermissionRequest request) =>
       _client.invoke<RevokePermissionResponse>(ctx, 'TenancyService',
           'RevokePermission', request, RevokePermissionResponse());
+
+  /// ListAdminManifests returns the admin wizards the caller may use on a
+  /// partition.
+  $async.Future<ListAdminManifestsResponse> listAdminManifests(
+          $pb.ClientContext? ctx, ListAdminManifestsRequest request) =>
+      _client.invoke<ListAdminManifestsResponse>(ctx, 'TenancyService',
+          'ListAdminManifests', request, ListAdminManifestsResponse());
+
+  /// CheckPartitionSetup reports whether a partition's setup is complete.
+  $async.Future<CheckPartitionSetupResponse> checkPartitionSetup(
+          $pb.ClientContext? ctx, CheckPartitionSetupRequest request) =>
+      _client.invoke<CheckPartitionSetupResponse>(ctx, 'TenancyService',
+          'CheckPartitionSetup', request, CheckPartitionSetupResponse());
 }
 
 const $core.bool _omitFieldNames =

@@ -128,6 +128,9 @@ message PartitionObject {
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.max_len = 255
   ]; // Custom domain for the partition (unique across all partitions)
+  // Row version. Send it back in UpdatePartitionRequest.version to update
+  // only if nobody changed the partition in between.
+  uint32 version = 10;
 }
 
 // PartitionRoleObject represents a role within a partition.
@@ -386,11 +389,16 @@ message UpdatePartitionRequest {
     (buf.validate.field).string.max_len = 500
   ];
   common.v1.STATE state = 4;
+  // Properties to change. Keys present are set, a key whose value is null is
+  // removed, and keys left out keep their stored value.
   google.protobuf.Struct properties = 5;
   string domain = 6 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.max_len = 255
   ];
+  // The PartitionObject.version this update is based on. When set and the
+  // stored version differs, the update fails with ABORTED. 0 skips the check.
+  uint32 version = 7;
 }
 
 message UpdatePartitionResponse {
@@ -772,6 +780,54 @@ message RevokePermissionRequest {
 
 message RevokePermissionResponse {
   bool succeeded = 1;
+}
+
+// -----------------------------------------------------
+// Admin Console Messages
+// -----------------------------------------------------
+
+message ListAdminManifestsRequest {
+  // Partition the admin console is working on. Empty means the caller's own
+  // partition. Only platform operators may name another partition.
+  string partition_id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.min_len = 3,
+    (buf.validate.field).string.max_len = 40,
+    (buf.validate.field).string.pattern = "[0-9a-z_-]{3,40}"
+  ];
+}
+
+message ListAdminManifestsResponse {
+  // Registered admin manifests (common.v1.AdminManifest in its JSON form),
+  // reduced to the wizards, steps and actions the caller may use on the
+  // partition. Services with nothing left are omitted.
+  repeated google.protobuf.Struct manifests = 1;
+}
+
+message CheckPartitionSetupRequest {
+  string partition_id = 1 [
+    (buf.validate.field).string.min_len = 3,
+    (buf.validate.field).string.max_len = 40,
+    (buf.validate.field).string.pattern = "[0-9a-z_-]{3,40}"
+  ];
+}
+
+// PartitionSetupStatus has the shape of common.v1.ProbeResult.
+message PartitionSetupStatus {
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    COMPLETE = 1;
+    INCOMPLETE = 2;
+    ERROR = 3;
+  }
+  State state = 1;
+  // What is missing, when the state is INCOMPLETE or ERROR.
+  string message = 2;
+}
+
+message CheckPartitionSetupResponse {
+  PartitionSetupStatus status = 1;
 }
 
 // -----------------------------------------------------
@@ -1285,6 +1341,35 @@ service TenancyService {
       summary: "Revoke permission"
       description: "Deletes the granted_* Keto tuple removing a specific permission from a profile in the given service namespace."
       tags: "Permissions"
+    };
+  }
+
+  // ListAdminManifests returns the admin wizards the caller may use on a
+  // partition.
+  rpc ListAdminManifests(ListAdminManifestsRequest) returns (ListAdminManifestsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {
+      permissions: ["partition_view"]
+    };
+    option (gnostic.openapi.v3.operation) = {
+      operation_id: "listAdminManifests"
+      summary: "List admin manifests"
+      description: "Returns the registered admin manifests, reduced to the wizards, steps and actions whose permissions the caller holds on the partition."
+      tags: "Admin"
+    };
+  }
+
+  // CheckPartitionSetup reports whether a partition's setup is complete.
+  rpc CheckPartitionSetup(CheckPartitionSetupRequest) returns (CheckPartitionSetupResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {
+      permissions: ["partition_view"]
+    };
+    option (gnostic.openapi.v3.operation) = {
+      operation_id: "checkPartitionSetup"
+      summary: "Check partition setup"
+      description: "Complete when the partition has a branding name, a primary colour and at least one active owner."
+      tags: "Admin"
     };
   }
 }

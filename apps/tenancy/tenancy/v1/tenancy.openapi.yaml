@@ -11,6 +11,96 @@ info:
     url: https://github.com/antinvestor/apis/blob/master/LICENSE
   version: v1.0.0
 paths:
+  /tenancy.v1.TenancyService/CheckPartitionSetup:
+    get:
+      tags:
+        - Admin
+        - tenancy.v1.TenancyService
+      summary: Check partition setup
+      description: Complete when the partition has a branding name, a primary colour and at least one active owner.
+      operationId: checkPartitionSetup
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+        - name: message
+          in: query
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.CheckPartitionSetupRequest'
+        - name: encoding
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/encoding'
+        - name: base64
+          in: query
+          schema:
+            $ref: '#/components/schemas/base64'
+        - name: compression
+          in: query
+          schema:
+            $ref: '#/components/schemas/compression'
+        - name: connect
+          in: query
+          schema:
+            $ref: '#/components/schemas/connect'
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.CheckPartitionSetupResponse'
+    post:
+      tags:
+        - Admin
+        - tenancy.v1.TenancyService
+      summary: Check partition setup
+      description: Complete when the partition has a branding name, a primary colour and at least one active owner.
+      operationId: checkPartitionSetup
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/tenancy.v1.CheckPartitionSetupRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.CheckPartitionSetupResponse'
   /tenancy.v1.TenancyService/CreateAccess:
     post:
       tags:
@@ -722,6 +812,96 @@ paths:
                 $ref: '#/components/schemas/tenancy.v1.GrantPermissionResponse'
   /tenancy.v1.TenancyService/ListAccess: {}
   /tenancy.v1.TenancyService/ListAccessRole: {}
+  /tenancy.v1.TenancyService/ListAdminManifests:
+    get:
+      tags:
+        - Admin
+        - tenancy.v1.TenancyService
+      summary: List admin manifests
+      description: Returns the registered admin manifests, reduced to the wizards, steps and actions whose permissions the caller holds on the partition.
+      operationId: listAdminManifests
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+        - name: message
+          in: query
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.ListAdminManifestsRequest'
+        - name: encoding
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/encoding'
+        - name: base64
+          in: query
+          schema:
+            $ref: '#/components/schemas/base64'
+        - name: compression
+          in: query
+          schema:
+            $ref: '#/components/schemas/compression'
+        - name: connect
+          in: query
+          schema:
+            $ref: '#/components/schemas/connect'
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.ListAdminManifestsResponse'
+    post:
+      tags:
+        - Admin
+        - tenancy.v1.TenancyService
+      summary: List admin manifests
+      description: Returns the registered admin manifests, reduced to the wizards, steps and actions whose permissions the caller holds on the partition.
+      operationId: listAdminManifests
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/tenancy.v1.ListAdminManifestsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.ListAdminManifestsResponse'
   /tenancy.v1.TenancyService/ListPage: {}
   /tenancy.v1.TenancyService/ListPartition: {}
   /tenancy.v1.TenancyService/ListPartitionRole: {}
@@ -1563,6 +1743,25 @@ components:
       title: AccessRoleObject
       additionalProperties: false
       description: AccessRoleObject links an access grant to a partition role.
+    tenancy.v1.CheckPartitionSetupRequest:
+      type: object
+      properties:
+        partitionId:
+          type: string
+          title: partition_id
+          maxLength: 40
+          minLength: 3
+          pattern: '[0-9a-z_-]{3,40}'
+      title: CheckPartitionSetupRequest
+      additionalProperties: false
+    tenancy.v1.CheckPartitionSetupResponse:
+      type: object
+      properties:
+        status:
+          title: status
+          $ref: '#/components/schemas/tenancy.v1.PartitionSetupStatus'
+      title: CheckPartitionSetupResponse
+      additionalProperties: false
     tenancy.v1.CreateAccessRequest:
       type: object
       properties:
@@ -1969,6 +2168,34 @@ components:
           title: data
       title: ListAccessRoleResponse
       additionalProperties: false
+    tenancy.v1.ListAdminManifestsRequest:
+      type: object
+      properties:
+        partitionId:
+          type: string
+          title: partition_id
+          maxLength: 40
+          minLength: 3
+          pattern: '[0-9a-z_-]{3,40}'
+          description: |-
+            Partition the admin console is working on. Empty means the caller's own
+             partition. Only platform operators may name another partition.
+      title: ListAdminManifestsRequest
+      additionalProperties: false
+    tenancy.v1.ListAdminManifestsResponse:
+      type: object
+      properties:
+        manifests:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Struct'
+          title: manifests
+          description: |-
+            Registered admin manifests (common.v1.AdminManifest in its JSON form),
+             reduced to the wizards, steps and actions the caller may use on the
+             partition. Services with nothing left are omitted.
+      title: ListAdminManifestsResponse
+      additionalProperties: false
     tenancy.v1.ListPageRequest:
       type: object
       properties:
@@ -2200,6 +2427,12 @@ components:
           title: domain
           maxLength: 255
           description: Custom domain for the partition (unique across all partitions)
+        version:
+          type: integer
+          title: version
+          description: |-
+            Row version. Send it back in UpdatePartitionRequest.version to update
+             only if nobody changed the partition in between.
       title: PartitionObject
       additionalProperties: false
       description: PartitionObject represents a data partition within a tenant.
@@ -2241,6 +2474,28 @@ components:
       title: PartitionRoleObject
       additionalProperties: false
       description: PartitionRoleObject represents a role within a partition.
+    tenancy.v1.PartitionSetupStatus:
+      type: object
+      properties:
+        state:
+          title: state
+          $ref: '#/components/schemas/tenancy.v1.PartitionSetupStatus.State'
+        message:
+          type: string
+          title: message
+          description: What is missing, when the state is INCOMPLETE or ERROR.
+      title: PartitionSetupStatus
+      additionalProperties: false
+      description: PartitionSetupStatus has the shape of common.v1.ProbeResult.
+    tenancy.v1.PartitionSetupStatus.State:
+      type: string
+      title: State
+      enum:
+        - STATE_UNSPECIFIED
+        - COMPLETE
+        - INCOMPLETE
+        - ERROR
+      description: buf:lint:ignore ENUM_VALUE_PREFIX
     tenancy.v1.RemoveAccessRequest:
       type: object
       properties:
@@ -2540,11 +2795,20 @@ components:
           $ref: '#/components/schemas/common.v1.STATE'
         properties:
           title: properties
+          description: |-
+            Properties to change. Keys present are set, a key whose value is null is
+             removed, and keys left out keep their stored value.
           $ref: '#/components/schemas/google.protobuf.Struct'
         domain:
           type: string
           title: domain
           maxLength: 255
+        version:
+          type: integer
+          title: version
+          description: |-
+            The PartitionObject.version this update is based on. When set and the
+             stored version differs, the update fails with ABORTED. 0 skips the check.
       title: UpdatePartitionRequest
       additionalProperties: false
     tenancy.v1.UpdatePartitionResponse:
