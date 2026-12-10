@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/security/authorizer"
 	"github.com/stretchr/testify/require"
@@ -67,11 +69,24 @@ func storedNamespaces(tuples []security.RelationTuple) []string {
 	return out
 }
 
+// registered is the skip predicate for a registry holding the service
+// namespaces the tests use, and tenancy's own namespaces.
+func registered() func(string) bool {
+	names := []string{"service_a", "service_b", "service_c", "service_missing",
+		authz.NamespaceTenancyAccess, authz.NamespaceTenancy}
+	namespaces := make([]*models.ServiceNamespace, 0, len(names))
+	for _, name := range names {
+		namespaces = append(namespaces, &models.ServiceNamespace{Namespace: name})
+	}
+	return skippableServiceNamespaces(namespaces)
+}
+
 func TestWriteTuplesSkippingUnknown(t *testing.T) {
-	unknown := authorizer.NewAuthzServiceError("read_exact_tuple", status.Error(codes.NotFound, "namespace not found"))
+	unknown := authorizer.NewAuthzServiceError("write_tuples", status.Error(codes.NotFound, "namespace not found"))
 	cases := []struct {
 		name       string
 		failing    map[string]error
+		tuples     []string
 		wantErr    bool
 		wantStored []string
 		// maxMissingCalls bounds the writes that touched the failing
@@ -95,6 +110,24 @@ func TestWriteTuplesSkippingUnknown(t *testing.T) {
 			maxMissingCalls: 2,
 		},
 		{
+			name:    "malformed tuple in tenancy_access is returned",
+			failing: map[string]error{authz.NamespaceTenancyAccess: status.Error(codes.InvalidArgument, "empty object id")},
+			tuples:  []string{"service_a", authz.NamespaceTenancyAccess, "service_b"},
+			wantErr: true,
+		},
+		{
+			name:    "service_tenancy is never skipped",
+			failing: map[string]error{authz.NamespaceTenancy: unknown},
+			tuples:  []string{"service_a", authz.NamespaceTenancy, "service_b"},
+			wantErr: true,
+		},
+		{
+			name:    "unregistered namespace is not skipped",
+			failing: map[string]error{"service_stray": unknown},
+			tuples:  []string{"service_a", "service_stray", "service_b"},
+			wantErr: true,
+		},
+		{
 			name:    "permission denied is returned",
 			failing: map[string]error{"service_missing": status.Error(codes.PermissionDenied, "denied")},
 			wantErr: true,
@@ -109,9 +142,12 @@ func TestWriteTuplesSkippingUnknown(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			keto := &schemaKeto{failing: tc.failing, calls: map[string]int{}}
-			tuples := roleTuples("service_a", "service_missing", "service_b", "service_c")
+			names := tc.tuples
+			if names == nil {
+				names = []string{"service_a", "service_missing", "service_b", "service_c"}
+			}
 
-			err := writeTuplesSkippingUnknown(context.Background(), "test", tuples, keto.write)
+			err := writeTuplesSkippingUnknown(context.Background(), "test", roleTuples(names...), registered(), keto.write)
 
 			if tc.wantErr {
 				require.Error(t, err)
@@ -138,7 +174,8 @@ func TestWriteTuplesSkippingUnknown_LaterChunksWritten(t *testing.T) {
 		namespaces = append(namespaces, fmt.Sprintf("service_%d", i))
 	}
 
-	require.NoError(t, writeTuplesSkippingUnknown(context.Background(), "test", roleTuples(namespaces...), keto.write))
+	require.NoError(t, writeTuplesSkippingUnknown(context.Background(), "test", roleTuples(namespaces...),
+		anyNamespace, keto.write))
 	require.Len(t, keto.stored, ketoWriteChunkSize*2)
 }
 
@@ -153,7 +190,7 @@ func TestWriteTuplesSkippingUnknown_TransientOnRetryReturns(t *testing.T) {
 		}
 		return status.Error(codes.Unavailable, "keto down")
 	}
-	err := writeTuplesSkippingUnknown(context.Background(), "test", roleTuples("service_a", "service_b"), write)
+	err := writeTuplesSkippingUnknown(context.Background(), "test", roleTuples("service_a", "service_b"), registered(), write)
 	require.Error(t, err)
 	require.Equal(t, codes.Unavailable, status.Code(err))
 	require.Equal(t, 2, calls, "one chunk write, then one tuple write that fails")

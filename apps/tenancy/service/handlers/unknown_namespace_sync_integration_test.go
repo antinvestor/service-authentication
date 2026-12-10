@@ -127,7 +127,7 @@ func (s *MemberManagementTestSuite) TestAccessSync_UnknownNamespaceIsSkipped() {
 	counting := newCountingAuthorizer(s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx))
 	sync := events.NewAuthzAccessSync(srv.AccessRepo, srv.AccessRoleRepo, srv.PartitionRoleRepo,
 		srv.ServiceNamespaceRepo, counting)
-	s.Require().NoError(sync.SyncAccess(s.SuiteCtx, access.GetId()), "the sync succeeds, so its event is acked")
+	s.Require().NoError(sync.SyncAccess(s.SuiteCtx, access.GetId()), "the access sync succeeds, so its event is acked")
 
 	s.True(s.holdsAccessRelation(path, authz.RoleMember, access.GetProfileId()))
 	s.True(s.holdsAccessRelation(path, authz.RoleAdmin, access.GetProfileId()))
@@ -155,8 +155,17 @@ func (s *MemberManagementTestSuite) TestPartitionSync_UnknownNamespaceIsSkipped(
 	handler := events.NewAuthzPartitionSyncEventHandler(srv.PartitionRepo, srv.ServiceNamespaceRepo,
 		srv.AuthorizationPolicyRepo, s.SuiteSvc.EventsManager(), auth)
 	payload := map[string]any{"id": childID, "reason": "partition_updated"}
-	s.Require().NoError(handler.Execute(s.SuiteCtx, &payload), "the sync succeeds, so its event is acked")
+	s.Require().NoError(handler.Execute(s.SuiteCtx, &payload), "the partition sync succeeds, so its event is acked")
 
-	s.True(s.holdsAccessRelation(fmt.Sprintf("%s/%s", child.TenantID, childID),
-		authz.RoleMember, inheritor), "parent members inherit the child")
+	childPath := fmt.Sprintf("%s/%s", child.TenantID, childID)
+	s.True(s.holdsAccessRelation(childPath, authz.RoleMember, inheritor), "parent members inherit the child")
+	// The role inheritance of a namespace Keto knows is written too: the
+	// child's members are members in service_tenancy there.
+	result, err := auth.Check(s.SuiteCtx, security.CheckRequest{
+		Object:     security.ObjectRef{Namespace: authz.NamespaceTenancy, ID: childPath},
+		Permission: authz.RoleMember,
+		Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: inheritor},
+	})
+	s.Require().NoError(err)
+	s.True(result.Allowed, "service_tenancy role inheritance written despite the unknown namespace")
 }

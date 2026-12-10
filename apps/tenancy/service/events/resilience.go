@@ -19,6 +19,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/security/authorizer"
 	"github.com/pitabwire/util"
@@ -158,18 +160,22 @@ func writeTupleChunks(
 }
 
 // writeTuplesSkippingUnknown writes tuples like writeTupleChunks, for syncs
-// that write role tuples across every registered namespace. A namespace can
-// be registered before Keto's schema defines it (or a relation before the
-// schema binds it); Keto then refuses every chunk holding one of its tuples.
-// Such a chunk is written once more, tuple by tuple, with no further retry:
-// each tuple Keto refuses as undefined (isUndefinedRelation) is skipped with a
-// warning naming its namespace and relation, and the others are written. So
-// one schema gap neither fails the sync nor has the event redelivered. Every
-// other error (availability, credentials, permission) is returned.
+// that write role tuples across every registered namespace. A service can
+// register a namespace before Keto's schema (the production OPL) defines it,
+// or bind a role whose relation the schema lacks; Keto then refuses every
+// chunk holding one of its tuples. Such a chunk is written once more, tuple
+// by tuple, with no further retry. A tuple Keto refuses as undefined
+// (isUndefinedRelation) is skipped only when skippable accepts its namespace
+// (a registered service namespace); the others are written, so one schema gap
+// neither fails the sync nor has the event redelivered. A refusal in any
+// other namespace (tenancy's own, always in the schema, where InvalidArgument
+// means a malformed tuple) and every other error (availability, credentials,
+// permission) is returned.
 func writeTuplesSkippingUnknown(
 	ctx context.Context,
 	eventName string,
 	tuples []security.RelationTuple,
+	skippable func(namespace string) bool,
 	write func(ctx context.Context, chunk []security.RelationTuple) error,
 ) error {
 	for start := 0; start < len(tuples); start += ketoWriteChunkSize {
@@ -186,15 +192,46 @@ func writeTuplesSkippingUnknown(
 			if tupleErr == nil {
 				continue
 			}
-			if !isUndefinedRelation(tupleErr) {
+			if !isUndefinedRelation(tupleErr) || !skippable(tuple.Object.Namespace) {
 				return tupleErr
 			}
-			util.Log(ctx).WithError(tupleErr).WithFields(map[string]any{
-				"event":     eventName,
-				"namespace": tuple.Object.Namespace,
-				"relation":  tuple.Relation,
-			}).Warn("authorization tuple skipped: Keto's schema does not define its namespace or relation")
+			logSkippedTuple(ctx, eventName, tuple, tupleErr)
 		}
 	}
 	return nil
+}
+
+// logSkippedTuple records a tuple skipped for a schema gap: a namespace Keto
+// does not know (NotFound) is a warning; InvalidArgument, which can also mean
+// a malformed tuple, is an error.
+func logSkippedTuple(ctx context.Context, eventName string, tuple security.RelationTuple, err error) {
+	entry := util.Log(ctx).WithError(err).WithFields(map[string]any{
+		"event":     eventName,
+		"namespace": tuple.Object.Namespace,
+		"relation":  tuple.Relation,
+	})
+	if status.Code(unwrapAuthzError(err)) == codes.InvalidArgument {
+		entry.Error("authorization tuple skipped: Keto refuses its relation")
+		return
+	}
+	entry.Warn("authorization tuple skipped: Keto's schema does not define its namespace")
+}
+
+// anyNamespace accepts every namespace.
+func anyNamespace(string) bool { return true }
+
+// skippableServiceNamespaces accepts the namespaces services registered,
+// except tenancy's own (tenancy_access and service_tenancy), which are always
+// in Keto's schema.
+func skippableServiceNamespaces(registered []*models.ServiceNamespace) func(namespace string) bool {
+	names := make(map[string]struct{}, len(registered))
+	for _, namespace := range registered {
+		names[namespace.Namespace] = struct{}{}
+	}
+	delete(names, authz.NamespaceTenancyAccess)
+	delete(names, authz.NamespaceTenancy)
+	return func(namespace string) bool {
+		_, ok := names[namespace]
+		return ok
+	}
 }

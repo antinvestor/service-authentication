@@ -158,7 +158,8 @@ func (e *AuthzPartitionSyncEvent) Execute(ictx context.Context, payload any) err
 	}
 	if len(schemaTuples) > 0 {
 		authz.SortRelationTuples(schemaTuples)
-		if writeErr := writeTuplesSkippingUnknown(ctx, e.Name()+".schema", schemaTuples, e.authorizer.WriteTuples); writeErr != nil {
+		if writeErr := writeTuplesSkippingUnknown(ctx, e.Name()+".schema", schemaTuples,
+			skippableServiceNamespaces(namespaces), e.authorizer.WriteTuples); writeErr != nil {
 			return fmt.Errorf("failed to write schema-validated partition tuples: %w", writeErr)
 		}
 	}

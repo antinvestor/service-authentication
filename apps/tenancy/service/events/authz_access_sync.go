@@ -191,7 +191,7 @@ func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string)
 		tuples = append(tuples, authz.BuildServiceAccessTuple(tenancyPath, profileID))
 	}
 
-	if err = writeTuplesSkippingUnknown(ctx, e.Name(), tuples, e.authorizer.WriteTuples); err != nil {
+	if err = writeTuplesSkippingUnknown(ctx, e.Name(), tuples, skippableServiceNamespaces(registeredNS), e.authorizer.WriteTuples); err != nil {
 		return err
 	}
 	if rolesErr != nil {
@@ -208,9 +208,11 @@ func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string)
 		keep = append(slices.Clone(held), authz.RoleMember)
 	}
 	stale := staleRoleTuples(tenancyPath, profileID, keep, registeredNS)
-	// A namespace or relation Keto's schema lacks is skipped with a warning
-	// (see writeTuplesSkippingUnknown), so it cannot keep the others in place.
-	return writeTuplesSkippingUnknown(ctx, e.Name()+".stale", stale, e.authorizer.DeleteTuples)
+	// Keto refuses to delete a tuple whose relation its schema lacks (a role
+	// registered before the OPL defines it), in any namespace. Such a delete
+	// is skipped (see writeTuplesSkippingUnknown) so it cannot keep the
+	// others in place: deleting removes access, so skipping one never grants.
+	return writeTuplesSkippingUnknown(ctx, e.Name()+".stale", stale, anyNamespace, e.authorizer.DeleteTuples)
 }
 
 // isUndefinedRelation reports a Keto refusal of the tuple itself (NotFound or
@@ -218,12 +220,18 @@ func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string)
 // a credential or availability failure included, is returned so the event is
 // retried.
 func isUndefinedRelation(err error) bool {
+	st, ok := status.FromError(unwrapAuthzError(err))
+	return ok && (st.Code() == codes.NotFound || st.Code() == codes.InvalidArgument)
+}
+
+// unwrapAuthzError returns the Keto status error inside an
+// authorizer.AuthzServiceError, or err itself.
+func unwrapAuthzError(err error) error {
 	var authzErr *authorizer.AuthzServiceError
 	if errors.As(err, &authzErr) {
-		err = authzErr.Unwrap()
+		return authzErr.Unwrap()
 	}
-	st, ok := status.FromError(err)
-	return ok && (st.Code() == codes.NotFound || st.Code() == codes.InvalidArgument)
+	return err
 }
 
 // staleRoleTuples lists the tuples of the assignable roles not in held, never
