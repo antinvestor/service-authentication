@@ -20,6 +20,7 @@ import 'package:protobuf/well_known_types/google/protobuf/struct.pbjson.dart'
 import 'package:protobuf/well_known_types/google/protobuf/timestamp.pbjson.dart'
     as $1;
 
+import '../../common/v1/admin.pbjson.dart' as $3;
 import '../../common/v1/common.pbjson.dart' as $2;
 
 @$core.Deprecated('Use tenantEnvironmentDescriptor instead')
@@ -125,6 +126,7 @@ const PartitionObject$json = {
       '10': 'createdAt'
     },
     {'1': 'domain', '3': 9, '4': 1, '5': 9, '8': {}, '10': 'domain'},
+    {'1': 'version', '3': 10, '4': 1, '5': 13, '10': 'version'},
   ],
 };
 
@@ -138,7 +140,7 @@ final $typed_data.Uint8List partitionObjectDescriptor = $convert.base64Decode(
     '1vbi52MS5TVEFURVIFc3RhdGUSNwoKcHJvcGVydGllcxgHIAEoCzIXLmdvb2dsZS5wcm90b2J1'
     'Zi5TdHJ1Y3RSCnByb3BlcnRpZXMSOQoKY3JlYXRlZF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2'
     'J1Zi5UaW1lc3RhbXBSCWNyZWF0ZWRBdBIjCgZkb21haW4YCSABKAlCC7pICNgBAXIDGP8BUgZk'
-    'b21haW4=');
+    'b21haW4SGAoHdmVyc2lvbhgKIAEoDVIHdmVyc2lvbg==');
 
 @$core.Deprecated('Use partitionRoleObjectDescriptor instead')
 const PartitionRoleObject$json = {
@@ -734,6 +736,7 @@ const UpdatePartitionRequest$json = {
       '10': 'properties'
     },
     {'1': 'domain', '3': 6, '4': 1, '5': 9, '8': {}, '10': 'domain'},
+    {'1': 'version', '3': 7, '4': 1, '5': 13, '10': 'version'},
   ],
 };
 
@@ -744,7 +747,7 @@ final $typed_data.Uint8List updatePartitionRequestDescriptor = $convert.base64De
     'cmlwdGlvbhgDIAEoCUINukgK2AEBcgUQChj0A1ILZGVzY3JpcHRpb24SJgoFc3RhdGUYBCABKA'
     '4yEC5jb21tb24udjEuU1RBVEVSBXN0YXRlEjcKCnByb3BlcnRpZXMYBSABKAsyFy5nb29nbGUu'
     'cHJvdG9idWYuU3RydWN0Ugpwcm9wZXJ0aWVzEiMKBmRvbWFpbhgGIAEoCUILukgI2AEBcgMY/w'
-    'FSBmRvbWFpbg==');
+    'FSBmRvbWFpbhIYCgd2ZXJzaW9uGAcgASgNUgd2ZXJzaW9u');
 
 @$core.Deprecated('Use updatePartitionResponseDescriptor instead')
 const UpdatePartitionResponse$json = {
@@ -1686,6 +1689,76 @@ final $typed_data.Uint8List revokePermissionResponseDescriptor =
         'ChhSZXZva2VQZXJtaXNzaW9uUmVzcG9uc2USHAoJc3VjY2VlZGVkGAEgASgIUglzdWNjZWVkZW'
         'Q=');
 
+@$core.Deprecated('Use listAdminManifestsRequestDescriptor instead')
+const ListAdminManifestsRequest$json = {
+  '1': 'ListAdminManifestsRequest',
+  '2': [
+    {'1': 'partition_id', '3': 1, '4': 1, '5': 9, '8': {}, '10': 'partitionId'},
+  ],
+};
+
+/// Descriptor for `ListAdminManifestsRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List listAdminManifestsRequestDescriptor =
+    $convert.base64Decode(
+        'ChlMaXN0QWRtaW5NYW5pZmVzdHNSZXF1ZXN0EkEKDHBhcnRpdGlvbl9pZBgBIAEoCUIeukgb2A'
+        'EBchYQAxgoMhBbMC05YS16Xy1dezMsNDB9UgtwYXJ0aXRpb25JZA==');
+
+@$core.Deprecated('Use listAdminManifestsResponseDescriptor instead')
+const ListAdminManifestsResponse$json = {
+  '1': 'ListAdminManifestsResponse',
+  '2': [
+    {
+      '1': 'manifests',
+      '3': 1,
+      '4': 3,
+      '5': 11,
+      '6': '.google.protobuf.Struct',
+      '10': 'manifests'
+    },
+  ],
+};
+
+/// Descriptor for `ListAdminManifestsResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List listAdminManifestsResponseDescriptor =
+    $convert.base64Decode(
+        'ChpMaXN0QWRtaW5NYW5pZmVzdHNSZXNwb25zZRI1CgltYW5pZmVzdHMYASADKAsyFy5nb29nbG'
+        'UucHJvdG9idWYuU3RydWN0UgltYW5pZmVzdHM=');
+
+@$core.Deprecated('Use checkPartitionSetupRequestDescriptor instead')
+const CheckPartitionSetupRequest$json = {
+  '1': 'CheckPartitionSetupRequest',
+  '2': [
+    {'1': 'partition_id', '3': 1, '4': 1, '5': 9, '8': {}, '10': 'partitionId'},
+  ],
+};
+
+/// Descriptor for `CheckPartitionSetupRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List checkPartitionSetupRequestDescriptor =
+    $convert.base64Decode(
+        'ChpDaGVja1BhcnRpdGlvblNldHVwUmVxdWVzdBI+CgxwYXJ0aXRpb25faWQYASABKAlCG7pIGH'
+        'IWEAMYKDIQWzAtOWEtel8tXXszLDQwfVILcGFydGl0aW9uSWQ=');
+
+@$core.Deprecated('Use checkPartitionSetupResponseDescriptor instead')
+const CheckPartitionSetupResponse$json = {
+  '1': 'CheckPartitionSetupResponse',
+  '2': [
+    {
+      '1': 'result',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.common.v1.ProbeResult',
+      '10': 'result'
+    },
+  ],
+};
+
+/// Descriptor for `CheckPartitionSetupResponse`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List checkPartitionSetupResponseDescriptor =
+    $convert.base64Decode(
+        'ChtDaGVja1BhcnRpdGlvblNldHVwUmVzcG9uc2USLgoGcmVzdWx0GAEgASgLMhYuY29tbW9uLn'
+        'YxLlByb2JlUmVzdWx0UgZyZXN1bHQ=');
+
 const $core.Map<$core.String, $core.dynamic> TenancyServiceBase$json = {
   '1': 'TenancyService',
   '2': [
@@ -1887,6 +1960,18 @@ const $core.Map<$core.String, $core.dynamic> TenancyServiceBase$json = {
       '3': '.tenancy.v1.RevokePermissionResponse',
       '4': {}
     },
+    {
+      '1': 'ListAdminManifests',
+      '2': '.tenancy.v1.ListAdminManifestsRequest',
+      '3': '.tenancy.v1.ListAdminManifestsResponse',
+      '4': {'34': 1},
+    },
+    {
+      '1': 'CheckPartitionSetup',
+      '2': '.tenancy.v1.CheckPartitionSetupRequest',
+      '3': '.tenancy.v1.CheckPartitionSetupResponse',
+      '4': {'34': 1},
+    },
   ],
   '3': {},
 };
@@ -1975,6 +2060,11 @@ const $core.Map<$core.String, $core.Map<$core.String, $core.dynamic>>
   '.tenancy.v1.GrantPermissionResponse': GrantPermissionResponse$json,
   '.tenancy.v1.RevokePermissionRequest': RevokePermissionRequest$json,
   '.tenancy.v1.RevokePermissionResponse': RevokePermissionResponse$json,
+  '.tenancy.v1.ListAdminManifestsRequest': ListAdminManifestsRequest$json,
+  '.tenancy.v1.ListAdminManifestsResponse': ListAdminManifestsResponse$json,
+  '.tenancy.v1.CheckPartitionSetupRequest': CheckPartitionSetupRequest$json,
+  '.tenancy.v1.CheckPartitionSetupResponse': CheckPartitionSetupResponse$json,
+  '.common.v1.ProbeResult': $3.ProbeResult$json,
 };
 
 /// Descriptor for `TenancyService`. Decode as a `google.protobuf.ServiceDescriptorProto`.
@@ -2127,23 +2217,52 @@ final $typed_data.Uint8List tenancyServiceDescriptor = $convert.base64Decode(
     'eiAQoLUGVybWlzc2lvbnMSEVJldm9rZSBwZXJtaXNzaW9uGm5EZWxldGVzIHRoZSBncmFudGVk'
     'XyogS2V0byB0dXBsZSByZW1vdmluZyBhIHNwZWNpZmljIHBlcm1pc3Npb24gZnJvbSBhIHByb2'
     'ZpbGUgaW4gdGhlIGdpdmVuIHNlcnZpY2UgbmFtZXNwYWNlLioQcmV2b2tlUGVybWlzc2lvboK1'
-    'GBIKEHBlcm1pc3Npb25fZ3JhbnQatgiCtRixCAoPc2VydmljZV90ZW5hbmN5Egt0ZW5hbnRfdm'
-    'lldxINdGVuYW50X21hbmFnZRIOcGFydGl0aW9uX3ZpZXcSEHBhcnRpdGlvbl9tYW5hZ2USC2Fj'
-    'Y2Vzc192aWV3Eg1hY2Nlc3NfbWFuYWdlEgtyb2xlX21hbmFnZRIJcGFnZV92aWV3EgtwYWdlX2'
-    '1hbmFnZRIQcGVybWlzc2lvbl9ncmFudBIUc2VydmljZV9hY2NvdW50X3ZpZXcSFnNlcnZpY2Vf'
-    'YWNjb3VudF9tYW5hZ2USC2NsaWVudF92aWV3Eg1jbGllbnRfbWFuYWdlGt0BCAESC3RlbmFudF'
-    '92aWV3Eg10ZW5hbnRfbWFuYWdlEg5wYXJ0aXRpb25fdmlldxIQcGFydGl0aW9uX21hbmFnZRIL'
-    'YWNjZXNzX3ZpZXcSDWFjY2Vzc19tYW5hZ2USC3JvbGVfbWFuYWdlEglwYWdlX3ZpZXcSC3BhZ2'
-    'VfbWFuYWdlEhBwZXJtaXNzaW9uX2dyYW50EhRzZXJ2aWNlX2FjY291bnRfdmlldxIWc2Vydmlj'
-    'ZV9hY2NvdW50X21hbmFnZRILY2xpZW50X3ZpZXcSDWNsaWVudF9tYW5hZ2UazgEIAhILdGVuYW'
-    '50X3ZpZXcSDnBhcnRpdGlvbl92aWV3EhBwYXJ0aXRpb25fbWFuYWdlEgthY2Nlc3NfdmlldxIN'
-    'YWNjZXNzX21hbmFnZRILcm9sZV9tYW5hZ2USCXBhZ2VfdmlldxILcGFnZV9tYW5hZ2USEHBlcm'
-    '1pc3Npb25fZ3JhbnQSFHNlcnZpY2VfYWNjb3VudF92aWV3EhZzZXJ2aWNlX2FjY291bnRfbWFu'
-    'YWdlEgtjbGllbnRfdmlldxINY2xpZW50X21hbmFnZRpaCAMSC3RlbmFudF92aWV3Eg5wYXJ0aX'
-    'Rpb25fdmlldxILYWNjZXNzX3ZpZXcSCXBhZ2VfdmlldxIUc2VydmljZV9hY2NvdW50X3ZpZXcS'
-    'C2NsaWVudF92aWV3GioIBBILdGVuYW50X3ZpZXcSDnBhcnRpdGlvbl92aWV3EglwYWdlX3ZpZX'
-    'caKggFEgt0ZW5hbnRfdmlldxIOcGFydGl0aW9uX3ZpZXcSCXBhZ2VfdmlldxrdAQgGEgt0ZW5h'
-    'bnRfdmlldxINdGVuYW50X21hbmFnZRIOcGFydGl0aW9uX3ZpZXcSEHBhcnRpdGlvbl9tYW5hZ2'
-    'USC2FjY2Vzc192aWV3Eg1hY2Nlc3NfbWFuYWdlEgtyb2xlX21hbmFnZRIJcGFnZV92aWV3Egtw'
-    'YWdlX21hbmFnZRIQcGVybWlzc2lvbl9ncmFudBIUc2VydmljZV9hY2NvdW50X3ZpZXcSFnNlcn'
-    'ZpY2VfYWNjb3VudF9tYW5hZ2USC2NsaWVudF92aWV3Eg1jbGllbnRfbWFuYWdl');
+    'GBIKEHBlcm1pc3Npb25fZ3JhbnQSuwIKEkxpc3RBZG1pbk1hbmlmZXN0cxIlLnRlbmFuY3kudj'
+    'EuTGlzdEFkbWluTWFuaWZlc3RzUmVxdWVzdBomLnRlbmFuY3kudjEuTGlzdEFkbWluTWFuaWZl'
+    'c3RzUmVzcG9uc2Ui1QGQAgG6R7oBCgVBZG1pbhIUTGlzdCBhZG1pbiBtYW5pZmVzdHMahgFSZX'
+    'R1cm5zIHRoZSByZWdpc3RlcmVkIGFkbWluIG1hbmlmZXN0cywgcmVkdWNlZCB0byB0aGUgd2l6'
+    'YXJkcywgc3RlcHMgYW5kIGFjdGlvbnMgd2hvc2UgcGVybWlzc2lvbnMgdGhlIGNhbGxlciBob2'
+    'xkcyBvbiB0aGUgcGFydGl0aW9uLioSbGlzdEFkbWluTWFuaWZlc3RzgrUYEAoOcGFydGl0aW9u'
+    'X3ZpZXcSmQIKE0NoZWNrUGFydGl0aW9uU2V0dXASJi50ZW5hbmN5LnYxLkNoZWNrUGFydGl0aW'
+    '9uU2V0dXBSZXF1ZXN0GicudGVuYW5jeS52MS5DaGVja1BhcnRpdGlvblNldHVwUmVzcG9uc2Ui'
+    'sAGQAgG6R5UBCgVBZG1pbhIVQ2hlY2sgcGFydGl0aW9uIHNldHVwGmBDb21wbGV0ZSB3aGVuIH'
+    'RoZSBwYXJ0aXRpb24gaGFzIGEgYnJhbmRpbmcgbmFtZSwgYSBwcmltYXJ5IGNvbG91ciBhbmQg'
+    'YXQgbGVhc3Qgb25lIGFjdGl2ZSBvd25lci4qE2NoZWNrUGFydGl0aW9uU2V0dXCCtRgQCg5wYX'
+    'J0aXRpb25fdmlldxqIEIK1GLEICg9zZXJ2aWNlX3RlbmFuY3kSC3RlbmFudF92aWV3Eg10ZW5h'
+    'bnRfbWFuYWdlEg5wYXJ0aXRpb25fdmlldxIQcGFydGl0aW9uX21hbmFnZRILYWNjZXNzX3ZpZX'
+    'cSDWFjY2Vzc19tYW5hZ2USC3JvbGVfbWFuYWdlEglwYWdlX3ZpZXcSC3BhZ2VfbWFuYWdlEhBw'
+    'ZXJtaXNzaW9uX2dyYW50EhRzZXJ2aWNlX2FjY291bnRfdmlldxIWc2VydmljZV9hY2NvdW50X2'
+    '1hbmFnZRILY2xpZW50X3ZpZXcSDWNsaWVudF9tYW5hZ2Ua3QEIARILdGVuYW50X3ZpZXcSDXRl'
+    'bmFudF9tYW5hZ2USDnBhcnRpdGlvbl92aWV3EhBwYXJ0aXRpb25fbWFuYWdlEgthY2Nlc3Nfdm'
+    'lldxINYWNjZXNzX21hbmFnZRILcm9sZV9tYW5hZ2USCXBhZ2VfdmlldxILcGFnZV9tYW5hZ2US'
+    'EHBlcm1pc3Npb25fZ3JhbnQSFHNlcnZpY2VfYWNjb3VudF92aWV3EhZzZXJ2aWNlX2FjY291bn'
+    'RfbWFuYWdlEgtjbGllbnRfdmlldxINY2xpZW50X21hbmFnZRrOAQgCEgt0ZW5hbnRfdmlldxIO'
+    'cGFydGl0aW9uX3ZpZXcSEHBhcnRpdGlvbl9tYW5hZ2USC2FjY2Vzc192aWV3Eg1hY2Nlc3NfbW'
+    'FuYWdlEgtyb2xlX21hbmFnZRIJcGFnZV92aWV3EgtwYWdlX21hbmFnZRIQcGVybWlzc2lvbl9n'
+    'cmFudBIUc2VydmljZV9hY2NvdW50X3ZpZXcSFnNlcnZpY2VfYWNjb3VudF9tYW5hZ2USC2NsaW'
+    'VudF92aWV3Eg1jbGllbnRfbWFuYWdlGloIAxILdGVuYW50X3ZpZXcSDnBhcnRpdGlvbl92aWV3'
+    'EgthY2Nlc3NfdmlldxIJcGFnZV92aWV3EhRzZXJ2aWNlX2FjY291bnRfdmlldxILY2xpZW50X3'
+    'ZpZXcaKggEEgt0ZW5hbnRfdmlldxIOcGFydGl0aW9uX3ZpZXcSCXBhZ2VfdmlldxoqCAUSC3Rl'
+    'bmFudF92aWV3Eg5wYXJ0aXRpb25fdmlldxIJcGFnZV92aWV3Gt0BCAYSC3RlbmFudF92aWV3Eg'
+    '10ZW5hbnRfbWFuYWdlEg5wYXJ0aXRpb25fdmlldxIQcGFydGl0aW9uX21hbmFnZRILYWNjZXNz'
+    'X3ZpZXcSDWFjY2Vzc19tYW5hZ2USC3JvbGVfbWFuYWdlEglwYWdlX3ZpZXcSC3BhZ2VfbWFuYW'
+    'dlEhBwZXJtaXNzaW9uX2dyYW50EhRzZXJ2aWNlX2FjY291bnRfdmlldxIWc2VydmljZV9hY2Nv'
+    'dW50X21hbmFnZRILY2xpZW50X3ZpZXcSDWNsaWVudF9tYW5hZ2WKtRjNBwgBEg9zZXJ2aWNlX3'
+    'RlbmFuY3kaCC90ZW5hbmN5Iq0HCglwYXJ0aXRpb24SCVBhcnRpdGlvbhgCIjAKLi90ZW5hbmN5'
+    'LnYxLlRlbmFuY3lTZXJ2aWNlL0NoZWNrUGFydGl0aW9uU2V0dXAqiAEKB2RldGFpbHMSB0RldG'
+    'FpbHMaKQonL3RlbmFuY3kudjEuVGVuYW5jeVNlcnZpY2UvR2V0UGFydGl0aW9uIiwKKi90ZW5h'
+    'bmN5LnYxLlRlbmFuY3lTZXJ2aWNlL1VwZGF0ZVBhcnRpdGlvbjIKCgRuYW1lEAEYATIPCgtkZX'
+    'NjcmlwdGlvbhABKs8DCghicmFuZGluZxIIQnJhbmRpbmcaKQonL3RlbmFuY3kudjEuVGVuYW5j'
+    'eVNlcnZpY2UvR2V0UGFydGl0aW9uIiwKKi90ZW5hbmN5LnYxLlRlbmFuY3lTZXJ2aWNlL1VwZG'
+    'F0ZVBhcnRpdGlvbjIeChhwcm9wZXJ0aWVzLmJyYW5kaW5nX25hbWUQARgBMiAKHHByb3BlcnRp'
+    'ZXMuYnJhbmRpbmdfbG9nb191cmwQAzIgChxwcm9wZXJ0aWVzLmJyYW5kaW5nX2ljb25fdXJsEA'
+    'MyKAoicHJvcGVydGllcy5icmFuZGluZ19wcmltYXJ5X2NvbG91chAEGAEyKQolcHJvcGVydGll'
+    'cy5icmFuZGluZ19iYWNrZ3JvdW5kX2NvbG91chAEMiUKIXByb3BlcnRpZXMuYnJhbmRpbmdfYW'
+    'NjZW50X2NvbG91chAEMhwKGHByb3BlcnRpZXMuc3VwcG9ydF9lbWFpbBACMhoKFnByb3BlcnRp'
+    'ZXMuc3VwcG9ydF91cmwQAzIhCh1wcm9wZXJ0aWVzLnByaXZhY3lfcG9saWN5X3VybBADMiMKH3'
+    'Byb3BlcnRpZXMudGVybXNfb2Zfc2VydmljZV91cmwQAyqDAgoGbG9jYWxlEhVMb2NhbGUgYW5k'
+    'IGN1cnJlbmNpZXMaKQonL3RlbmFuY3kudjEuVGVuYW5jeVNlcnZpY2UvR2V0UGFydGl0aW9uIi'
+    'wKKi90ZW5hbmN5LnYxLlRlbmFuY3lTZXJ2aWNlL1VwZGF0ZVBhcnRpdGlvbjIVChFwcm9wZXJ0'
+    'aWVzLmxvY2FsZRAFMjoKFXByb3BlcnRpZXMuY3VycmVuY2llcxALMh9JU08gNDIxNyBjb2Rlcy'
+    'wgcHJlZmVycmVkIGZpcnN0MjYKG3Byb3BlcnRpZXMuZGVmYXVsdF9jdXJyZW5jeRAGMhVPbmUg'
+    'b2YgdGhlIGN1cnJlbmNpZXM=');

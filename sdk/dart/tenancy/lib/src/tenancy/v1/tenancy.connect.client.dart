@@ -586,4 +586,41 @@ extension type TenancyServiceClient (connect.Transport _transport) {
       onTrailer: onTrailer,
     );
   }
+
+  /// ListAdminManifests returns the admin wizards the caller may use on a
+  /// partition.
+  Future<tenancyv1tenancy.ListAdminManifestsResponse> listAdminManifests(
+    tenancyv1tenancy.ListAdminManifestsRequest input, {
+    connect.Headers? headers,
+    connect.AbortSignal? signal,
+    Function(connect.Headers)? onHeader,
+    Function(connect.Headers)? onTrailer,
+  }) {
+    return connect.Client(_transport).unary(
+      specs.TenancyService.listAdminManifests,
+      input,
+      signal: signal,
+      headers: headers,
+      onHeader: onHeader,
+      onTrailer: onTrailer,
+    );
+  }
+
+  /// CheckPartitionSetup reports whether a partition's setup is complete.
+  Future<tenancyv1tenancy.CheckPartitionSetupResponse> checkPartitionSetup(
+    tenancyv1tenancy.CheckPartitionSetupRequest input, {
+    connect.Headers? headers,
+    connect.AbortSignal? signal,
+    Function(connect.Headers)? onHeader,
+    Function(connect.Headers)? onTrailer,
+  }) {
+    return connect.Client(_transport).unary(
+      specs.TenancyService.checkPartitionSetup,
+      input,
+      signal: signal,
+      headers: headers,
+      onHeader: onHeader,
+      onTrailer: onTrailer,
+    );
+  }
 }

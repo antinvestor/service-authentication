@@ -280,4 +280,23 @@ abstract final class TenancyService {
     tenancyv1tenancy.RevokePermissionRequest.new,
     tenancyv1tenancy.RevokePermissionResponse.new,
   );
+
+  /// ListAdminManifests returns the admin wizards the caller may use on a
+  /// partition.
+  static const listAdminManifests = connect.Spec(
+    '/$name/ListAdminManifests',
+    connect.StreamType.unary,
+    tenancyv1tenancy.ListAdminManifestsRequest.new,
+    tenancyv1tenancy.ListAdminManifestsResponse.new,
+    idempotency: connect.Idempotency.noSideEffects,
+  );
+
+  /// CheckPartitionSetup reports whether a partition's setup is complete.
+  static const checkPartitionSetup = connect.Spec(
+    '/$name/CheckPartitionSetup',
+    connect.StreamType.unary,
+    tenancyv1tenancy.CheckPartitionSetupRequest.new,
+    tenancyv1tenancy.CheckPartitionSetupResponse.new,
+    idempotency: connect.Idempotency.noSideEffects,
+  );
 }
