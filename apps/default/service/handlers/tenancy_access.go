@@ -25,6 +25,7 @@ import (
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	tenancyv2 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v2"
 	"github.com/antinvestor/service-authentication/apps/default/service/models"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/pkg/partitionpolicy"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/data"
@@ -388,24 +389,20 @@ func (h *AuthServer) resolvePartitionForLoginEventClaims(
 
 // fetchAccessRoleNames calls ListAccessRole for the given access ID and collects role names.
 // The defaultRole is read from partition properties ("default_role"); falls back to "user" if unset.
+// Reserved names never pass (see TokenRoleNames).
 // Non-fatal: falls back to [defaultRole] on error.
 func (h *AuthServer) fetchAccessRoleNames(ctx context.Context, accessID string, defaultRole string) []string {
-	if defaultRole == "" {
-		defaultRole = "user"
-	}
-
-	roles := []string{defaultRole}
 	if accessID == "" || h.partitionCli == nil {
-		return roles
+		return TokenRoleNames(defaultRole, nil)
 	}
 
 	stream, err := h.partitionCli.ListAccessRole(ctx, &tenancyv1.ListAccessRoleRequest{AccessId: accessID})
 	if err != nil {
 		util.Log(ctx).WithError(err).Warn("failed to list access roles")
-		return roles
+		return TokenRoleNames(defaultRole, nil)
 	}
 
-	seen := map[string]bool{defaultRole: true}
+	var stored []string
 	for {
 		msg, err := stream.Receive()
 		if err != nil {
@@ -415,13 +412,32 @@ func (h *AuthServer) fetchAccessRoleNames(ctx context.Context, accessID string, 
 			break
 		}
 		for _, ar := range msg.GetData() {
-			if r := ar.GetRole(); r != nil && r.GetName() != "" && !seen[r.GetName()] {
-				seen[r.GetName()] = true
-				roles = append(roles, r.GetName())
+			if r := ar.GetRole(); r != nil {
+				stored = append(stored, r.GetName())
 			}
 		}
 	}
 
+	return TokenRoleNames(defaultRole, stored)
+}
+
+// TokenRoleNames is the roles claim for a partition's default role (user when
+// unset or reserved) and an access's stored role names, deduplicated. A
+// reserved name (authz.IsReservedRoleName: internal, service, system_*, …)
+// is dropped wherever it was stored: a partition admin can name roles, and
+// internal in a token makes Frame treat the caller as an internal system.
+// The internal role is added only by UserTokenRoles.
+func TokenRoleNames(defaultRole string, stored []string) []string {
+	if defaultRole == "" || authz.IsReservedRoleName(defaultRole) {
+		defaultRole = "user"
+	}
+	roles := []string{defaultRole}
+	for _, name := range stored {
+		if name == "" || authz.IsReservedRoleName(name) || slices.Contains(roles, name) {
+			continue
+		}
+		roles = append(roles, name)
+	}
 	return roles
 }
 
