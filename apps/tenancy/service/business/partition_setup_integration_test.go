@@ -25,7 +25,7 @@ import (
 	"github.com/pitabwire/util"
 )
 
-func (s *BusinessTestSuite) setupStatus(partitionID string) business.PartitionSetupResult {
+func (s *BusinessTestSuite) setupStatus(partitionID string) *commonv1.ProbeResult {
 	ctx := s.WithAuthClaims(s.SuiteCtx, util.IDString(), util.IDString(), util.IDString())
 	result, err := business.CheckPartitionSetup(ctx, business.PartitionSetupDeps{
 		PartitionRepo:  s.SuiteDeps.PartitionRepo,
@@ -61,10 +61,10 @@ func (s *BusinessTestSuite) TestCheckPartitionSetup_CompleteNeedsBrandingAndAnAc
 	partition := s.createTestPartition(tenant.GetID())
 
 	result := s.setupStatus(partition.GetID())
-	s.Equal(business.PartitionSetupIncomplete, result.State)
-	s.Contains(result.Message, "branding name")
-	s.Contains(result.Message, "primary colour")
-	s.Contains(result.Message, "owner")
+	s.Equal(commonv1.ProbeResult_INCOMPLETE, result.GetState())
+	s.Contains(result.GetMessage(), "branding name")
+	s.Contains(result.GetMessage(), "primary colour")
+	s.Contains(result.GetMessage(), "owner")
 
 	partition.Properties = data.JSONMap{"branding_name": "Acme", "branding_primary_colour": "#112233"}
 	s.Require().NoError(repository.UpdateVersioned(ctx, s.SuiteDeps.PartitionRepo, partition, "properties"))
@@ -72,14 +72,14 @@ func (s *BusinessTestSuite) TestCheckPartitionSetup_CompleteNeedsBrandingAndAnAc
 	s.grantPartitionRole(partition, authz.RoleOwner, commonv1.STATE_INACTIVE)
 
 	result = s.setupStatus(partition.GetID())
-	s.Equal(business.PartitionSetupIncomplete, result.State, "admins and inactive owners do not count")
-	s.NotContains(result.Message, "branding")
-	s.Contains(result.Message, "owner")
+	s.Equal(commonv1.ProbeResult_INCOMPLETE, result.GetState(), "admins and inactive owners do not count")
+	s.NotContains(result.GetMessage(), "branding")
+	s.Contains(result.GetMessage(), "owner")
 
 	s.grantPartitionRole(partition, authz.RoleOwner, commonv1.STATE_CREATED)
 	result = s.setupStatus(partition.GetID())
-	s.Equal(business.PartitionSetupComplete, result.State)
-	s.Empty(result.Message)
+	s.Equal(commonv1.ProbeResult_COMPLETE, result.GetState())
+	s.Empty(result.GetMessage())
 }
 
 func (s *BusinessTestSuite) TestCheckPartitionSetup_InvalidColourIsIncomplete() {
@@ -91,6 +91,6 @@ func (s *BusinessTestSuite) TestCheckPartitionSetup_InvalidColourIsIncomplete() 
 	s.grantPartitionRole(partition, authz.RoleOwner, commonv1.STATE_ACTIVE)
 
 	result := s.setupStatus(partition.GetID())
-	s.Equal(business.PartitionSetupIncomplete, result.State)
-	s.Contains(result.Message, "primary colour")
+	s.Equal(commonv1.ProbeResult_INCOMPLETE, result.GetState())
+	s.Contains(result.GetMessage(), "primary colour")
 }

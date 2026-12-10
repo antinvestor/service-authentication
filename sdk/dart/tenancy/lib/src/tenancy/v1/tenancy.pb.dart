@@ -5701,6 +5701,8 @@ class CheckPartitionSetupRequest extends $pb.GeneratedMessage {
           CheckPartitionSetupRequest.$_createMessage);
   static CheckPartitionSetupRequest? _defaultInstance;
 
+  /// Partition to check. Empty means the caller's own partition. Only
+  /// platform operators may name another partition.
   @$pb.TagNumber(1)
   $core.String get partitionId => $_getSZ(0);
   @$pb.TagNumber(1)

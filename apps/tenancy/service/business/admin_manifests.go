@@ -81,7 +81,7 @@ func ListAdminManifests(
 			"only platform operators may list admin manifests for another partition",
 		)
 	}
-	target, err := deps.PartitionRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), partitionID)
+	target, err := deps.PartitionRepo.GetByID(repository.PlatformScope(ctx), partitionID)
 	if err != nil {
 		return nil, err
 	}

@@ -1,3 +1,7 @@
+## 3.2.1
+
+- `CheckPartitionSetupRequest.partitionId` may be empty (the caller's own partition).
+
 ## 3.2.0
 
 - Add `ListAdminManifests` (admin console manifests filtered to what the caller may use) and `CheckPartitionSetup` (`common.v1.ProbeResult`). `TenancyService` declares its admin manifest (`common.v1.admin_manifest`).

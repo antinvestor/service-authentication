@@ -17,20 +17,12 @@ package main
 import (
 	"context"
 	"errors"
-	"net/http"
 
 	"github.com/antinvestor/common/v3/servicecatalog"
 
 	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
-	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
-	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v2/tenancyv2connect"
-	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
-	tenancyv2 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v2"
-	"connectrpc.com/connect/v2"
-	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/antinvestor/common/v3"
 	"github.com/antinvestor/common/v3/connection"
-	"github.com/antinvestor/common/v3/permissions"
 	aconfig "github.com/antinvestor/service-authentication/apps/tenancy/config"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
@@ -40,10 +32,6 @@ import (
 	"github.com/antinvestor/service-authentication/pkg/hydraadmin"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/config"
-	"github.com/pitabwire/frame/v3/security"
-	"github.com/pitabwire/frame/v3/security/authorizer"
-	connectInterceptors "github.com/pitabwire/frame/v3/security/interceptors/connect"
-	securityhttp "github.com/pitabwire/frame/v3/security/interceptors/httptor"
 	"github.com/pitabwire/frame/v3/setup"
 	"github.com/pitabwire/util"
 )
@@ -100,6 +88,7 @@ func main() {
 			},
 			AuthContractRepo:      setupPartSrv.AuthContractRepo,
 			PermissionDescriptors: business.TenancyPermissionDescriptors(),
+			AdminManifestRepo:     setupPartSrv.AdminManifestRepo,
 			AccessGrants:          accessGrants,
 			// No events manager: the setup queue is not running, the bootstrap
 			// syncs each granted access's tuples itself.
@@ -157,7 +146,10 @@ func main() {
 	)
 
 	// Runtime: fast start — no setup steps, no permission registration.
-	connectHandler := setupConnectServer(ctx, sm, partSrv, authContractSrv)
+	connectHandler, err := handlers.NewHTTPHandler(ctx, sm.GetAuthenticator(ctx), sm.GetAuthorizer(ctx), partSrv, authContractSrv)
+	if err != nil {
+		util.Log(ctx).WithError(err).Fatal("could not set up the connect server")
+	}
 	serviceOptions := []frame.Option{
 		frame.WithHTTPHandler(connectHandler),
 		frame.WithRegisterEvents(
@@ -233,75 +225,4 @@ func setupContactLookup(
 		return nil
 	}
 	return business.NewProfileServiceContactLookup(profileCli)
-}
-
-// setupConnectServer initialises and configures the connect server.
-func setupConnectServer(
-	ctx context.Context,
-	sm security.Manager,
-	implementation *handlers.TenancyServer,
-	authContractImplementation *handlers.AuthContractServer,
-) http.Handler {
-
-	authenticator := sm.GetAuthenticator(ctx)
-	auth := sm.GetAuthorizer(ctx)
-	tenancyAccessChecker := authorizer.NewTenancyAccessChecker(auth, authz.NamespaceTenancyAccess)
-
-	tenancyAccessInterceptor := connectInterceptors.NewTenancyAccessInterceptor(tenancyAccessChecker)
-
-	sd := tenancyv1.File_tenancy_v1_tenancy_proto.Services().ByName("TenancyService")
-	// Partition-mutating RPCs are authorised on their target partition by the
-	// handlers instead of on the caller's own tenancy path.
-	procMap := handlers.FunctionAccessProcedures(permissions.BuildProcedureMap(sd))
-	svcPerms := permissions.ForService(sd)
-	functionChecker := authorizer.NewFunctionChecker(auth, svcPerms.Namespace)
-	functionAccessInterceptor := connectInterceptors.NewFunctionAccessInterceptor(functionChecker, procMap)
-
-	defaultInterceptorList, err := connectInterceptors.DefaultList(ctx, authenticator,
-		tenancyAccessInterceptor, functionAccessInterceptor)
-	if err != nil {
-		util.Log(ctx).WithError(err).Fatal("failed to create default interceptors")
-	}
-
-	server := connect.NewServer(defaultInterceptorList...)
-	tenancyv1connect.RegisterTenancyServiceHandler(server, implementation)
-
-	v2ServiceDescriptor := tenancyv2.File_tenancy_v2_auth_contract_proto.Services().ByName("AuthContractService")
-	v2ProcedureMap := permissions.BuildProcedureMap(v2ServiceDescriptor)
-	v2ServicePermissions := permissions.ForService(v2ServiceDescriptor)
-	v2FunctionChecker := authorizer.NewFunctionChecker(auth, v2ServicePermissions.Namespace)
-	v2FunctionInterceptor := connectInterceptors.NewFunctionAccessInterceptor(v2FunctionChecker, v2ProcedureMap)
-	v2Interceptors, err := connectInterceptors.DefaultList(
-		ctx,
-		authenticator,
-		tenancyAccessInterceptor,
-		v2FunctionInterceptor,
-	)
-	if err != nil {
-		util.Log(ctx).WithError(err).Fatal("failed to create tenancy v2 interceptors")
-	}
-	v2Server := connect.NewServer(v2Interceptors...)
-	tenancyv2connect.RegisterAuthContractServiceHandler(v2Server, authContractImplementation)
-
-	publicRestHandler := securityhttp.AuthenticationMiddleware(
-		securityhttp.TenancyAccessMiddleware(implementation.NewSecureRouterV1(), tenancyAccessChecker),
-		authenticator)
-
-	mux := http.NewServeMux()
-	connecthttp.Mount(mux, v2Server)
-	connecthttp.Mount(mux, server)
-	mux.Handle("/public/", http.StripPrefix("/public", publicRestHandler))
-
-	mux.Handle("/_internal/sync/clients", implementation.NewInternalSyncHandler())
-	mux.Handle(handlers.ServiceAccountProfileAuditPath, implementation.NewServiceAccountProfileAuditHandler(authenticator))
-	mux.Handle(
-		"/_internal/register/permissions",
-		securityhttp.AuthenticationMiddleware(implementation.NewPermissionRegistrationHandler(), authenticator),
-	)
-	mux.Handle(
-		handlers.AdminRegistrationPath,
-		securityhttp.AuthenticationMiddleware(implementation.NewAdminRegistrationHandler(), authenticator),
-	)
-
-	return mux
 }
