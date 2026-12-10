@@ -296,6 +296,10 @@ func setupConnectServer(
 		"/_internal/register/permissions",
 		securityhttp.AuthenticationMiddleware(implementation.NewPermissionRegistrationHandler(), authenticator),
 	)
+	mux.Handle(
+		handlers.AdminRegistrationPath,
+		securityhttp.AuthenticationMiddleware(implementation.NewAdminRegistrationHandler(), authenticator),
+	)
 
 	return mux
 }
