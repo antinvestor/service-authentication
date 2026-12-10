@@ -16,6 +16,8 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -47,6 +49,17 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 		log.WithError(err).Error("cache lookup failed for login event")
 		return err
 	}
+	// A FedCM completion persists and consumes the login event when it claims
+	// it. If Hydra's accept then failed, this page is spent: say so before
+	// any contact is resolved or code is sent.
+	if used, usedErr := h.loginEventAlreadyCompleted(parent, loginEventID); usedErr != nil {
+		log.WithError(usedErr).Error("could not check whether the login event was already used")
+		return usedErr
+	} else if used {
+		log.Info("contact submitted on a sign-in page whose login was already completed")
+		return errSignInPageUsed
+	}
+
 	// Profile lookups/creates run as the service bot (JWT home tenancy).
 	// User-partition tenancy is applied only when needed for verification send.
 	parent = serviceBotContext(parent)
@@ -201,6 +214,24 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 
 	h.showVerificationPage(rw, req, loginEvent.GetID(), profileName, contactType.String(), "")
 	return nil
+}
+
+// errSignInPageUsed is shown when a sign-in page's login was already
+// completed another way; only a fresh sign-in can continue.
+var errSignInPageUsed = &userFacingError{
+	title:   "Sign-in already used",
+	message: "This sign-in page has already been used. Please go back to the app and start signing in again.",
+	cause:   errors.New("login event already completed"),
+}
+
+// loginEventAlreadyCompleted reports whether the login event was persisted
+// and consumed by a FedCM completion.
+func (h *AuthServer) loginEventAlreadyCompleted(ctx context.Context, loginEventID string) (bool, error) {
+	stored, err := h.loginEventRepo.GetByID(ctx, loginEventID)
+	if err != nil {
+		return false, fmt.Errorf("look up login event: %w", err)
+	}
+	return stored != nil && stored.FedCMCompletedAt != nil, nil
 }
 
 func (h *AuthServer) storeLoginAttempt(parent context.Context, loginEvt *models.LoginEvent, source models.LoginSource, profileID, contactID string, verificationID string, extra map[string]any) (*models.LoginEvent, error) {

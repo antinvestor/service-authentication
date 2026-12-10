@@ -32,43 +32,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// loginStorageTransport keeps the login-storage session cookie the way a
-// browser does. The cookie is Secure, which net/http's cookie jar never sends
-// to the plain-http test server.
-type loginStorageTransport struct {
-	base    http.RoundTripper
-	mu      sync.Mutex
-	session *http.Cookie
-}
-
-func (lt *loginStorageTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	lt.mu.Lock()
-	session := lt.session
-	lt.mu.Unlock()
-	if session != nil {
-		req = req.Clone(req.Context())
-		req.AddCookie(&http.Cookie{Name: session.Name, Value: session.Value})
-	}
-	resp, err := lt.base.RoundTrip(req)
-	if err != nil {
-		return nil, err
-	}
-	for _, c := range resp.Cookies() {
-		if c.Name == handlers.SessionKeySessionStorageName {
-			lt.mu.Lock()
-			lt.session = c
-			lt.mu.Unlock()
-		}
-	}
-	return resp, nil
-}
-
 // newBrowser returns a client with its own cookies and login-storage session.
 func newBrowser(t *testing.T) *http.Client {
 	t.Helper()
 	return &http.Client{
 		Jar:       newCookieJar(t),
-		Transport: &loginStorageTransport{base: http.DefaultTransport},
+		Transport: tests.NewLoginStorageTransport(),
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -352,7 +321,6 @@ func (s *FedCMFlowSuite) TestFedCMComplete_RefusesRelyingPartyTokensAndNeverReme
 	// X's owner drives its own browser through a login for X.
 	owner := tests.NewOAuth2TestClient(authServer)
 	owner.SetAuthServiceURL(s.baseURL())
-	owner.Client.Transport = &loginStorageTransport{base: http.DefaultTransport}
 	ownerEvent := s.openLoginPageWith(ctx, t, owner, clientX)
 
 	status, redirect := s.completeFedCM(ctx, t, owner.Client, ownerEvent, victimToken)
@@ -463,7 +431,6 @@ func (s *FedCMFlowSuite) TestFedCMComplete_LegitimateCompletionIsNotRemembered()
 	// One browser does everything: IdP sign-in, the login for X, then Y.
 	user := tests.NewOAuth2TestClient(authServer)
 	user.SetAuthServiceURL(s.baseURL())
-	user.Client.Transport = &loginStorageTransport{base: http.DefaultTransport}
 	accountID := s.signIn(ctx, t, authServer, setupCli, user.Client)
 
 	eventX := s.openLoginPageWith(ctx, t, user, clientX)
@@ -558,4 +525,59 @@ func (s *FedCMFlowSuite) TestFedCMComplete_ReauthRefusalOnlyReachesTheBoundBrows
 		require.Equal(t, http.StatusOK, status)
 		require.Contains(t, redirect, "login_verifier=")
 	})
+}
+
+// TestFedCMComplete_OneTokenCompletesOneLogin posts the same id_token to two
+// login events of the same browser and client at once: only one may sign in.
+func (s *FedCMFlowSuite) TestFedCMComplete_OneTokenCompletesOneLogin() {
+	t := s.T()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	authServer := s.Handler()
+	authServer.ResetLoginRateLimit(ctx, "127.0.0.1")
+	authServer.ResetLoginRateLimit(ctx, "::1")
+
+	oauthCli := tests.NewOAuth2TestClient(authServer)
+	oauthCli.SetAuthServiceURL(s.baseURL())
+	oauthCli.SetTestingT(t)
+	client, err := oauthCli.CreateFedCMOAuth2Client(ctx, "fedcm_one_token",
+		s.baseURL()+"/oauth2/callback", s.baseURL()+"/_internal/fedcm-callback")
+	require.NoError(t, err)
+
+	victim, accountID := s.signedInVictim(ctx, t, authServer, oauthCli)
+	first := s.openLoginPage(ctx, t, oauthCli, client, victim)
+	second := s.openLoginPage(ctx, t, oauthCli, client, victim)
+	token := s.idAssertionFrom(ctx, t, victim, s.baseURL(), client.ClientID, accountID)
+
+	type outcome struct {
+		status int
+		err    error
+	}
+	outcomes := make(chan outcome, 2)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, event := range []string{first, second} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			status, _, postErr := s.postCompletion(ctx, victim, event, token)
+			outcomes <- outcome{status: status, err: postErr}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(outcomes)
+
+	succeeded := 0
+	for o := range outcomes {
+		require.NoError(t, o.err)
+		if o.status == http.StatusOK {
+			succeeded++
+			continue
+		}
+		require.Equal(t, http.StatusUnauthorized, o.status)
+	}
+	require.Equal(t, 1, succeeded, "one id_token completes one login")
 }

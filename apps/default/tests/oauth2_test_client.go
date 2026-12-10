@@ -125,8 +125,9 @@ func NewOAuth2TestClient(authServer *handlers.AuthServer) *OAuth2TestClient {
 	jar, _ := cookiejar.New(options)
 
 	httpClient := &http.Client{
-		Jar:     jar,
-		Timeout: 10 * time.Second,
+		Jar:       jar,
+		Transport: NewLoginStorageTransport(),
+		Timeout:   10 * time.Second,
 		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
 			util.Log(req.Context()).Info("Redirecting to : " + req.URL.String())
 			return http.ErrUseLastResponse
@@ -152,6 +153,9 @@ func (c *OAuth2TestClient) ClearSession() {
 	newJar, _ := cookiejar.New(options)
 	c.Client.Jar = newJar
 	c.cookieJar = newJar
+	if lt, ok := c.Client.Transport.(*LoginStorageTransport); ok {
+		lt.Reset()
+	}
 
 	// Also clear OAuth2 session state
 	c.currentState = ""
