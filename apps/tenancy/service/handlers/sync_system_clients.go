@@ -36,6 +36,9 @@ const defaultSyncLimit = math.MaxInt32
 
 const SyncClientsHTTPPath = "/_system/sync/clients"
 
+// SynchronizeSystemClients serves the platform-wide sync on the public
+// (gateway-exposed) route. It re-queues every tenant's records, so only a
+// platform caller (isPlatformAuditCaller) may start it.
 func (prtSrv *TenancyServer) SynchronizeSystemClients(rw http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	log := util.Log(ctx)
@@ -45,8 +48,17 @@ func (prtSrv *TenancyServer) SynchronizeSystemClients(rw http.ResponseWriter, re
 		"url":    req.URL.String(),
 	}).Info("synchronise system clients called")
 
+	if !isPlatformAuditCaller(security.ClaimsFromContext(ctx)) {
+		http.Error(rw, "a root-tenant internal caller is required", http.StatusForbidden)
+		return
+	}
+
 	prtSrv.executeSyncClients(rw, req)
 }
+
+// syncStepFailed is the value of a failed step's response key. The cause is
+// logged; it is never returned to the caller.
+const syncStepFailed = "failed"
 
 // executeSyncClients performs the actual sync work. Called by both the
 // authenticated handler and the internal (unauthenticated) handler.
@@ -91,21 +103,21 @@ func (prtSrv *TenancyServer) executeSyncClients(rw http.ResponseWriter, req *htt
 	err := business.ReQueuePartitionsForAuthorizationSync(ctx, prtSrv.PartitionRepo, prtSrv.eventsMan, syncQuery())
 	if err != nil {
 		log.WithError(err).Error("internal service error synchronising partition authorization")
-		response["partition_authz_sync_error"] = err.Error()
+		response["partition_authz_sync_error"] = syncStepFailed
 	}
 
 	// Sync clients — register/update Hydra OAuth2 clients for Client records
 	err = business.ReQueueClientsForHydraSync(ctx, prtSrv.ClientRepo, prtSrv.eventsMan, syncQuery())
 	if err != nil {
 		log.WithError(err).Error("internal service error synchronising clients on Hydra")
-		response["client_hydra_sync_error"] = err.Error()
+		response["client_hydra_sync_error"] = syncStepFailed
 	}
 
 	// Remove the Hydra clients of removed service accounts and deleted clients.
 	err = business.ReQueueDeletedClientsForHydraRemoval(ctx, prtSrv.ClientRepo, prtSrv.eventsMan)
 	if err != nil {
 		log.WithError(err).Error("internal service error queueing Hydra client removals")
-		response["client_hydra_removal_error"] = err.Error()
+		response["client_hydra_removal_error"] = syncStepFailed
 	}
 
 	// Reconcile normalised service-account authorization policies.
@@ -118,14 +130,14 @@ func (prtSrv *TenancyServer) executeSyncClients(rw http.ResponseWriter, req *htt
 	)
 	if err != nil {
 		log.WithError(err).Error("internal service error synchronising service account authz")
-		response["service_account_authz_sync_error"] = err.Error()
+		response["service_account_authz_sync_error"] = syncStepFailed
 	}
 
 	// Sync user access records — ensures migration-seeded accesses get Keto tuples
 	err = business.ReQueueAccessesForSync(ctx, prtSrv.AccessRepo, prtSrv.eventsMan, syncQuery())
 	if err != nil {
 		log.WithError(err).Error("internal service error synchronising user access authz")
-		response["access_authz_sync_error"] = err.Error()
+		response["access_authz_sync_error"] = syncStepFailed
 	}
 
 	// Queue the service-account profile audit after every re-queue. It runs
@@ -136,7 +148,7 @@ func (prtSrv *TenancyServer) executeSyncClients(rw http.ResponseWriter, req *htt
 	// problem is no reason to retry the sync.
 	if err = business.QueueServiceAccountProfileAudit(ctx, prtSrv.eventsMan); err != nil {
 		log.WithError(err).Warn("could not queue the service account profile audit")
-		response["service_account_profile_audit_failure"] = err.Error()
+		response["service_account_profile_audit_failure"] = syncStepFailed
 	} else {
 		response["service_account_profile_audit"] = "queued"
 	}

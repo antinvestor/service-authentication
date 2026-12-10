@@ -19,6 +19,7 @@ import (
 
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
+	"github.com/pitabwire/frame/v3/events"
 )
 
 // The list RPCs stream through generated stream types that tests cannot
@@ -57,4 +58,11 @@ func ListTenantForTest(s *TenancyServer, ctx context.Context, req *tenancyv1.Lis
 // layer (tests use one backed by a fake profile directory).
 func NewAuthContractServerForTest(parent *TenancyServer, businessLayer business.AuthContractBusiness) *AuthContractServer {
 	return &AuthContractServer{business: businessLayer, parent: parent}
+}
+
+// WithEventsManagerForTest returns a copy of s that emits through m.
+func WithEventsManagerForTest(s *TenancyServer, m events.Manager) *TenancyServer {
+	c := *s
+	c.eventsMan = m
+	return &c
 }

@@ -143,11 +143,13 @@ service account (`client_credentials_without_service_account`: its token
 subject falls back to the client id, so the hook refuses it). Each distinct
 profile is looked up once; the profile client's own timeout bounds each
 lookup, and a lookup not made (caller gone) is `profile_lookup_failed`.
-`/_system/sync/clients` and `/_internal/sync/clients` queue the same audit on
+`/_system/sync/clients` (public route, root-tenant internal callers only) and
+`/_internal/sync/clients` (in-cluster) queue the same audit on
 the events queue after every re-queue (`service_account_profile_audit:
 queued`), so it never runs on the sync request path. A queueing failure is
 reported as `service_account_profile_audit_failure`, which does not end in
-`_error`, so the sync CronJob does not count it as a failed sync.
+`_error`, so the sync CronJob does not count it as a failed sync. A failed
+step's value is `failed`; the cause is in the logs, never in the response.
 Per-account findings are logged at error level. Fix a finding by recreating
 the account against a bot profile of its own tenant, or by giving the client
 a service account.
