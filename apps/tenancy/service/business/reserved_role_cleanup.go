@@ -184,7 +184,9 @@ func retireReservedRole(
 		return len(accessIDs), 0, nil
 	}
 
-	if _, err = deps.AccessRoleRepo.SoftDeleteByPartitionRole(ctx, role.GetID()); err != nil {
+	// Bump each holder's roles_version with the retirement, so a sync already
+	// in flight for a holder runs again instead of rewriting the role's tuples.
+	if _, err = deps.PartitionRoleRepo.RetireGrants(ctx, role.GetID(), false); err != nil {
 		log.WithError(err).Error("reserved role cleanup: could not retire the access roles; the next run retries")
 		return len(accessIDs), len(accessIDs), nil
 	}

@@ -304,13 +304,13 @@ func (s *AccessBootstrapTestSuite) TestEnsureAccessGrants_RootGrantNeedsOptIn() 
 	})
 }
 
-// failingRoleNames makes the access sync unable to resolve role names.
+// failingRoleNames makes the access sync unable to load the access's roles.
 type failingRoleNames struct {
-	repository.PartitionRoleRepository
+	repository.AccessRoleRepository
 }
 
-func (failingRoleNames) GetRolesByID(context.Context, ...string) ([]*models.PartitionRole, error) {
-	return nil, errors.New("partition roles unavailable")
+func (failingRoleNames) LiveRoleNames(context.Context, string) ([]string, error) {
+	return nil, errors.New("access roles unavailable")
 }
 
 // When the sync cannot load the access's roles it writes only the member
@@ -321,8 +321,8 @@ func (s *AccessBootstrapTestSuite) TestEnsureAccessGrants_RoleSyncFailureIsParti
 		profileID := util.IDString()
 		grants := []business.AccessGrant{{PartitionID: stawiPartitionID, ProfileID: profileID, Role: authz.RoleOwner}}
 		degraded := e.boot
-		degraded.AccessSync = events.NewAuthzAccessSync(e.deps.AccessRepo, e.deps.AccessRoleRepo,
-			failingRoleNames{e.deps.PartitionRoleRepo}, e.deps.ServiceNamespaceRepo, e.auth)
+		degraded.AccessSync = events.NewAuthzAccessSync(e.deps.AccessRepo, failingRoleNames{e.deps.AccessRoleRepo},
+			e.deps.PartitionRoleRepo, e.deps.ServiceNamespaceRepo, e.auth)
 
 		partial, err := business.EnsureAccessGrants(e.ctx, degraded, grants)
 

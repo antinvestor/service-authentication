@@ -221,8 +221,9 @@ type ServiceAccount struct {
 
 type AccessRole struct {
 	data.BaseModel
-	AccessID        string `gorm:"type:varchar(50);"`
-	PartitionRoleID string `gorm:"type:varchar(50);"`
+	AccessID string `gorm:"type:varchar(50);"`
+	// An access holds a partition role at most once among its live rows.
+	PartitionRoleID string `gorm:"type:varchar(50);uniqueIndex:uq_access_roles_access_role,expression:access_id\\, partition_role_id,where:deleted_at IS NULL"`
 }
 
 func (ar *AccessRole) ToAPI(partitionRoleObj *tenancyv1.PartitionRoleObject) *tenancyv1.AccessRoleObject {
