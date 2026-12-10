@@ -720,6 +720,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/tenancy.v1.GrantPermissionResponse'
+  /tenancy.v1.TenancyService/InviteMember:
+    post:
+      tags:
+        - Access
+        - tenancy.v1.TenancyService
+      summary: Invite member
+      description: Gives the person with this email or phone access to the partition with the given roles. Creates their profile if none exists; replaces their roles if they already have access.
+      operationId: inviteMember
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/tenancy.v1.InviteMemberRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.InviteMemberResponse'
   /tenancy.v1.TenancyService/ListAccess: {}
   /tenancy.v1.TenancyService/ListAccessRole: {}
   /tenancy.v1.TenancyService/ListPage: {}
@@ -1075,6 +1112,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/tenancy.v1.RevokePermissionResponse'
+  /tenancy.v1.TenancyService/SetAccessRoles:
+    post:
+      tags:
+        - Access
+        - tenancy.v1.TenancyService
+      summary: Set access roles
+      description: Replaces the roles held through an access grant. A partition always keeps at least one owner.
+      operationId: setAccessRoles
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/tenancy.v1.SetAccessRolesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.SetAccessRolesResponse'
   /tenancy.v1.TenancyService/UpdatePage:
     post:
       tags:
@@ -1357,33 +1431,40 @@ components:
           description: Repeated field of dynamically typed values.
       title: ListValue
       additionalProperties: false
-      description: |-
-        `ListValue` is a wrapper around a repeated field of values.
-
-         The JSON representation for `ListValue` is JSON array.
+      description: Represents a JSON array.
     google.protobuf.NullValue:
       type: string
       title: NullValue
       enum:
         - NULL_VALUE
       description: |-
-        `NullValue` is a singleton enumeration to represent the null value for the
-         `Value` type union.
+        Represents a JSON `null`.
 
-         The JSON representation for `NullValue` is JSON `null`.
+         `NullValue` is a sentinel, using an enum with only one value to represent
+         the null value for the `Value` type union.
+
+         A field of type `NullValue` with any value other than `0` is considered
+         invalid. Most ProtoJSON serializers will emit a `Value` with a `null_value`
+         set as a JSON `null` regardless of the integer value, and so will round trip
+         to a `0` value.
     google.protobuf.Struct:
       type: object
       additionalProperties:
         $ref: '#/components/schemas/google.protobuf.Value'
       description: |-
-        `Struct` represents a structured data value, consisting of fields
-         which map to dynamically typed values. In some languages, `Struct`
-         might be supported by a native representation. For example, in
-         scripting languages like JS a struct is represented as an
-         object. The details of that representation are described together
-         with the proto support for the language.
+        Represents a JSON object.
 
-         The JSON representation for `Struct` is JSON object.
+         An unordered key-value map, intending to perfectly capture the semantics of a
+         JSON object. This enables parsing any arbitrary JSON payload as a message
+         field in ProtoJSON format.
+
+         This follows RFC 8259 guidelines for interoperable JSON: notably this type
+         cannot represent large Int64 values or `NaN`/`Infinity` numbers,
+         since the JSON format generally does not support those values in its number
+         type.
+
+         If you do not intend to parse arbitrary JSON into your message, a custom
+         typed message should be preferred instead of using this type.
     google.protobuf.Struct.FieldsEntry:
       type: object
       properties:
@@ -1474,8 +1555,8 @@ components:
          {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
          seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
          are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
-         is required. A proto3 JSON serializer should always use UTC (as indicated by
-         "Z") when printing the Timestamp type and a proto3 JSON parser should be
+         is required. A ProtoJSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a ProtoJSON parser should be
          able to accept both UTC and other timezones (as indicated by an offset).
 
          For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
@@ -1501,12 +1582,12 @@ components:
         - type: object
           additionalProperties: true
       description: |-
-        `Value` represents a dynamically typed value which can be either
+        Represents a JSON value.
+
+         `Value` represents a dynamically typed value which can be either
          null, a number, a string, a boolean, a recursive struct value, or a
          list of values. A producer of value is expected to set one of these
-         variants. Absence of any variant indicates an error.
-
-         The JSON representation for `Value` is JSON value.
+         variants. Absence of any variant is an invalid state.
     tenancy.v1.AccessObject:
       type: object
       properties:
@@ -1536,6 +1617,14 @@ components:
           title: created_at
           description: Access grant timestamp
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        roles:
+          type: array
+          items:
+            type: string
+          title: roles
+          description: |-
+            Role names held through this access. Filled by GetAccess, ListAccess,
+             InviteMember and SetAccessRoles.
       title: AccessObject
       additionalProperties: false
       description: AccessObject represents a profile's access to a partition.
@@ -1901,6 +1990,56 @@ components:
           title: succeeded
       title: GrantPermissionResponse
       additionalProperties: false
+    tenancy.v1.InviteMemberRequest:
+      type: object
+      properties:
+        partitionId:
+          type: string
+          title: partition_id
+          maxLength: 40
+          minLength: 3
+          pattern: '[0-9a-z_-]{3,40}'
+        contact:
+          type: string
+          title: contact
+          maxLength: 255
+          description: |
+            Email address or E.164 phone number of the person to invite.
+            contact_email_or_e164 // contact must be an email address or an E.164 phone number
+        roles:
+          type: array
+          items:
+            type: string
+            maxLength: 100
+            minLength: 1
+          title: roles
+          minItems: 1
+          uniqueItems: true
+          description: |-
+            Role names to hold in the partition. They replace any roles the person
+             already holds there.
+      title: InviteMemberRequest
+      required:
+        - partitionId
+        - contact
+      additionalProperties: false
+    tenancy.v1.InviteMemberResponse:
+      type: object
+      properties:
+        access:
+          title: access
+          description: The member's access, with roles
+          $ref: '#/components/schemas/tenancy.v1.AccessObject'
+        profileCreated:
+          type: boolean
+          title: profile_created
+          description: No profile existed for the contact; one was created
+        accessCreated:
+          type: boolean
+          title: access_created
+          description: False when the person already had access (roles were then replaced)
+      title: InviteMemberResponse
+      additionalProperties: false
     tenancy.v1.ListAccessRequest:
       type: object
       allOf:
@@ -1909,8 +2048,7 @@ components:
               title: cursor
               $ref: '#/components/schemas/common.v1.PageCursor'
         - oneOf:
-            - type: object
-              properties:
+            - properties:
                 partitionId:
                   type: string
                   title: partition_id
@@ -1921,8 +2059,7 @@ components:
               title: partition_id
               required:
                 - partitionId
-            - type: object
-              properties:
+            - properties:
                 profileId:
                   type: string
                   title: profile_id
@@ -2432,6 +2569,38 @@ components:
           title: value
           $ref: '#/components/schemas/tenancy.v1.RolePermissionList'
       title: RoleBindingsEntry
+      additionalProperties: false
+    tenancy.v1.SetAccessRolesRequest:
+      type: object
+      properties:
+        accessId:
+          type: string
+          title: access_id
+          maxLength: 40
+          minLength: 3
+          pattern: '[0-9a-z_-]{3,40}'
+        roles:
+          type: array
+          items:
+            type: string
+            maxLength: 100
+            minLength: 1
+          title: roles
+          minItems: 1
+          uniqueItems: true
+          description: The complete role set the access must hold afterwards.
+      title: SetAccessRolesRequest
+      required:
+        - accessId
+      additionalProperties: false
+    tenancy.v1.SetAccessRolesResponse:
+      type: object
+      properties:
+        access:
+          title: access
+          description: The access, with its new roles
+          $ref: '#/components/schemas/tenancy.v1.AccessObject'
+      title: SetAccessRolesResponse
       additionalProperties: false
     tenancy.v1.TenantEnvironment:
       type: string

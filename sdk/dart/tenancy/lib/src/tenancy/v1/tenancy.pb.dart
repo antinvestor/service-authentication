@@ -593,6 +593,7 @@ class AccessObject extends $pb.GeneratedMessage {
     PartitionObject? partition,
     $2.STATE? state,
     $1.Timestamp? createdAt,
+    $core.Iterable<$core.String>? roles,
   }) {
     final result = AccessObject._();
     if (id != null) result.id = id;
@@ -600,6 +601,7 @@ class AccessObject extends $pb.GeneratedMessage {
     if (partition != null) result.partition = partition;
     if (state != null) result.state = state;
     if (createdAt != null) result.createdAt = createdAt;
+    if (roles != null) result.roles.addAll(roles);
     return result;
   }
 
@@ -624,6 +626,7 @@ class AccessObject extends $pb.GeneratedMessage {
         enumValues: $2.STATE.values)
     ..aOM<$1.Timestamp>(5, _omitFieldNames ? '' : 'createdAt',
         subBuilder: $1.Timestamp.$_createMessage)
+    ..pPS(6, _omitFieldNames ? '' : 'roles')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -696,6 +699,11 @@ class AccessObject extends $pb.GeneratedMessage {
   void clearCreatedAt() => $_clearField(5);
   @$pb.TagNumber(5)
   $1.Timestamp ensureCreatedAt() => $_ensure(4);
+
+  /// Role names held through this access. Filled by GetAccess, ListAccess,
+  /// InviteMember and SetAccessRoles.
+  @$pb.TagNumber(6)
+  $pb.PbList<$core.String> get roles => $_getList(5);
 }
 
 /// AccessRoleObject links an access grant to a partition role.
@@ -4530,6 +4538,298 @@ class RemoveAccessRoleResponse extends $pb.GeneratedMessage {
   void clearSucceeded() => $_clearField(1);
 }
 
+class InviteMemberRequest extends $pb.GeneratedMessage {
+  factory InviteMemberRequest({
+    $core.String? partitionId,
+    $core.String? contact,
+    $core.Iterable<$core.String>? roles,
+  }) {
+    final result = InviteMemberRequest._();
+    if (partitionId != null) result.partitionId = partitionId;
+    if (contact != null) result.contact = contact;
+    if (roles != null) result.roles.addAll(roles);
+    return result;
+  }
+
+  InviteMemberRequest._();
+
+  factory InviteMemberRequest.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      InviteMemberRequest()..mergeFromBuffer(data, registry);
+  factory InviteMemberRequest.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      InviteMemberRequest()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'InviteMemberRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'tenancy.v1'),
+      createEmptyInstance: InviteMemberRequest.$_createMessage)
+    ..aOS(1, _omitFieldNames ? '' : 'partitionId')
+    ..aOS(2, _omitFieldNames ? '' : 'contact')
+    ..pPS(3, _omitFieldNames ? '' : 'roles')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  InviteMemberRequest clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  InviteMemberRequest copyWith(void Function(InviteMemberRequest) updates) =>
+      super.copyWith((message) => updates(message as InviteMemberRequest))
+          as InviteMemberRequest;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core
+      .Deprecated('Use InviteMemberRequest() / InviteMemberRequest.new instead')
+  static InviteMemberRequest create() => InviteMemberRequest._();
+  static $pb.GeneratedMessage $_createMessage() => InviteMemberRequest._();
+  @$core.override
+  InviteMemberRequest createEmptyInstance() => InviteMemberRequest._();
+  @$core.pragma('dart2js:noInline')
+  static InviteMemberRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<InviteMemberRequest>(
+          InviteMemberRequest.$_createMessage);
+  static InviteMemberRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get partitionId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set partitionId($core.String value) => $_setString(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasPartitionId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearPartitionId() => $_clearField(1);
+
+  /// Email address or E.164 phone number of the person to invite.
+  @$pb.TagNumber(2)
+  $core.String get contact => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set contact($core.String value) => $_setString(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasContact() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearContact() => $_clearField(2);
+
+  /// Role names to hold in the partition. They replace any roles the person
+  /// already holds there.
+  @$pb.TagNumber(3)
+  $pb.PbList<$core.String> get roles => $_getList(2);
+}
+
+class InviteMemberResponse extends $pb.GeneratedMessage {
+  factory InviteMemberResponse({
+    AccessObject? access,
+    $core.bool? profileCreated,
+    $core.bool? accessCreated,
+  }) {
+    final result = InviteMemberResponse._();
+    if (access != null) result.access = access;
+    if (profileCreated != null) result.profileCreated = profileCreated;
+    if (accessCreated != null) result.accessCreated = accessCreated;
+    return result;
+  }
+
+  InviteMemberResponse._();
+
+  factory InviteMemberResponse.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      InviteMemberResponse()..mergeFromBuffer(data, registry);
+  factory InviteMemberResponse.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      InviteMemberResponse()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'InviteMemberResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'tenancy.v1'),
+      createEmptyInstance: InviteMemberResponse.$_createMessage)
+    ..aOM<AccessObject>(1, _omitFieldNames ? '' : 'access',
+        subBuilder: AccessObject.$_createMessage)
+    ..aOB(2, _omitFieldNames ? '' : 'profileCreated')
+    ..aOB(3, _omitFieldNames ? '' : 'accessCreated')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  InviteMemberResponse clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  InviteMemberResponse copyWith(void Function(InviteMemberResponse) updates) =>
+      super.copyWith((message) => updates(message as InviteMemberResponse))
+          as InviteMemberResponse;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated(
+      'Use InviteMemberResponse() / InviteMemberResponse.new instead')
+  static InviteMemberResponse create() => InviteMemberResponse._();
+  static $pb.GeneratedMessage $_createMessage() => InviteMemberResponse._();
+  @$core.override
+  InviteMemberResponse createEmptyInstance() => InviteMemberResponse._();
+  @$core.pragma('dart2js:noInline')
+  static InviteMemberResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<InviteMemberResponse>(
+          InviteMemberResponse.$_createMessage);
+  static InviteMemberResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  AccessObject get access => $_getN(0);
+  @$pb.TagNumber(1)
+  set access(AccessObject value) => $_setField(1, value);
+  @$pb.TagNumber(1)
+  $core.bool hasAccess() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearAccess() => $_clearField(1);
+  @$pb.TagNumber(1)
+  AccessObject ensureAccess() => $_ensure(0);
+
+  @$pb.TagNumber(2)
+  $core.bool get profileCreated => $_getBF(1);
+  @$pb.TagNumber(2)
+  set profileCreated($core.bool value) => $_setBool(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasProfileCreated() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearProfileCreated() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.bool get accessCreated => $_getBF(2);
+  @$pb.TagNumber(3)
+  set accessCreated($core.bool value) => $_setBool(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasAccessCreated() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearAccessCreated() => $_clearField(3);
+}
+
+class SetAccessRolesRequest extends $pb.GeneratedMessage {
+  factory SetAccessRolesRequest({
+    $core.String? accessId,
+    $core.Iterable<$core.String>? roles,
+  }) {
+    final result = SetAccessRolesRequest._();
+    if (accessId != null) result.accessId = accessId;
+    if (roles != null) result.roles.addAll(roles);
+    return result;
+  }
+
+  SetAccessRolesRequest._();
+
+  factory SetAccessRolesRequest.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      SetAccessRolesRequest()..mergeFromBuffer(data, registry);
+  factory SetAccessRolesRequest.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      SetAccessRolesRequest()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'SetAccessRolesRequest',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'tenancy.v1'),
+      createEmptyInstance: SetAccessRolesRequest.$_createMessage)
+    ..aOS(1, _omitFieldNames ? '' : 'accessId')
+    ..pPS(2, _omitFieldNames ? '' : 'roles')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  SetAccessRolesRequest clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  SetAccessRolesRequest copyWith(
+          void Function(SetAccessRolesRequest) updates) =>
+      super.copyWith((message) => updates(message as SetAccessRolesRequest))
+          as SetAccessRolesRequest;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated(
+      'Use SetAccessRolesRequest() / SetAccessRolesRequest.new instead')
+  static SetAccessRolesRequest create() => SetAccessRolesRequest._();
+  static $pb.GeneratedMessage $_createMessage() => SetAccessRolesRequest._();
+  @$core.override
+  SetAccessRolesRequest createEmptyInstance() => SetAccessRolesRequest._();
+  @$core.pragma('dart2js:noInline')
+  static SetAccessRolesRequest getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<SetAccessRolesRequest>(
+          SetAccessRolesRequest.$_createMessage);
+  static SetAccessRolesRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get accessId => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set accessId($core.String value) => $_setString(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasAccessId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearAccessId() => $_clearField(1);
+
+  /// The complete role set the access must hold afterwards.
+  @$pb.TagNumber(2)
+  $pb.PbList<$core.String> get roles => $_getList(1);
+}
+
+class SetAccessRolesResponse extends $pb.GeneratedMessage {
+  factory SetAccessRolesResponse({
+    AccessObject? access,
+  }) {
+    final result = SetAccessRolesResponse._();
+    if (access != null) result.access = access;
+    return result;
+  }
+
+  SetAccessRolesResponse._();
+
+  factory SetAccessRolesResponse.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      SetAccessRolesResponse()..mergeFromBuffer(data, registry);
+  factory SetAccessRolesResponse.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      SetAccessRolesResponse()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'SetAccessRolesResponse',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'tenancy.v1'),
+      createEmptyInstance: SetAccessRolesResponse.$_createMessage)
+    ..aOM<AccessObject>(1, _omitFieldNames ? '' : 'access',
+        subBuilder: AccessObject.$_createMessage)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  SetAccessRolesResponse clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  SetAccessRolesResponse copyWith(
+          void Function(SetAccessRolesResponse) updates) =>
+      super.copyWith((message) => updates(message as SetAccessRolesResponse))
+          as SetAccessRolesResponse;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated(
+      'Use SetAccessRolesResponse() / SetAccessRolesResponse.new instead')
+  static SetAccessRolesResponse create() => SetAccessRolesResponse._();
+  static $pb.GeneratedMessage $_createMessage() => SetAccessRolesResponse._();
+  @$core.override
+  SetAccessRolesResponse createEmptyInstance() => SetAccessRolesResponse._();
+  @$core.pragma('dart2js:noInline')
+  static SetAccessRolesResponse getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<SetAccessRolesResponse>(
+          SetAccessRolesResponse.$_createMessage);
+  static SetAccessRolesResponse? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  AccessObject get access => $_getN(0);
+  @$pb.TagNumber(1)
+  set access(AccessObject value) => $_setField(1, value);
+  @$pb.TagNumber(1)
+  $core.bool hasAccess() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearAccess() => $_clearField(1);
+  @$pb.TagNumber(1)
+  AccessObject ensureAccess() => $_ensure(0);
+}
+
 class ListAccessRoleRequest extends $pb.GeneratedMessage {
   factory ListAccessRoleRequest({
     $core.String? accessId,
@@ -5363,6 +5663,19 @@ class TenancyServiceApi {
           $pb.ClientContext? ctx, RemoveAccessRoleRequest request) =>
       _client.invoke<RemoveAccessRoleResponse>(ctx, 'TenancyService',
           'RemoveAccessRole', request, RemoveAccessRoleResponse());
+
+  /// InviteMember gives a person, by email or phone, access to a partition
+  /// with the given roles. A profile is created for an unknown contact.
+  $async.Future<InviteMemberResponse> inviteMember(
+          $pb.ClientContext? ctx, InviteMemberRequest request) =>
+      _client.invoke<InviteMemberResponse>(ctx, 'TenancyService',
+          'InviteMember', request, InviteMemberResponse());
+
+  /// SetAccessRoles replaces the role set of an access grant.
+  $async.Future<SetAccessRolesResponse> setAccessRoles(
+          $pb.ClientContext? ctx, SetAccessRolesRequest request) =>
+      _client.invoke<SetAccessRolesResponse>(ctx, 'TenancyService',
+          'SetAccessRoles', request, SetAccessRolesResponse());
 
   /// ListServiceNamespaces returns all registered service permission namespaces.
   $async.Future<ListServiceNamespacesResponse> listServiceNamespaces(

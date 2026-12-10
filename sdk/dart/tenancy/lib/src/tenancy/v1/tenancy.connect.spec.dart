@@ -239,6 +239,23 @@ abstract final class TenancyService {
     tenancyv1tenancy.RemoveAccessRoleResponse.new,
   );
 
+  /// InviteMember gives a person, by email or phone, access to a partition
+  /// with the given roles. A profile is created for an unknown contact.
+  static const inviteMember = connect.Spec(
+    '/$name/InviteMember',
+    connect.StreamType.unary,
+    tenancyv1tenancy.InviteMemberRequest.new,
+    tenancyv1tenancy.InviteMemberResponse.new,
+  );
+
+  /// SetAccessRoles replaces the role set of an access grant.
+  static const setAccessRoles = connect.Spec(
+    '/$name/SetAccessRoles',
+    connect.StreamType.unary,
+    tenancyv1tenancy.SetAccessRolesRequest.new,
+    tenancyv1tenancy.SetAccessRolesResponse.new,
+  );
+
   /// ListServiceNamespaces returns all registered service permission namespaces.
   static const listServiceNamespaces = connect.Spec(
     '/$name/ListServiceNamespaces',
