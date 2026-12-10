@@ -191,7 +191,7 @@ func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string)
 		tuples = append(tuples, authz.BuildServiceAccessTuple(tenancyPath, profileID))
 	}
 
-	if err = writeTupleChunks(ctx, e.Name(), tuples, e.authorizer.WriteTuples); err != nil {
+	if err = writeTuplesSkippingUnknown(ctx, e.Name(), tuples, e.authorizer.WriteTuples); err != nil {
 		return err
 	}
 	if rolesErr != nil {
@@ -208,42 +208,9 @@ func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string)
 		keep = append(slices.Clone(held), authz.RoleMember)
 	}
 	stale := staleRoleTuples(tenancyPath, profileID, keep, registeredNS)
-	return e.deleteStale(ctx, logger, stale)
-}
-
-// deleteStale deletes the stale tuples in chunks. Keto refuses a delete that
-// names a relation its schema lacks (a role registered before the OPL defines
-// it) for the whole chunk; that chunk is then retried tuple by tuple, so one
-// such relation cannot keep the others in place. Its refusals are logged.
-func (e *AuthzAccessSyncEvent) deleteStale(
-	ctx context.Context, logger *util.LogEntry, stale []security.RelationTuple,
-) error {
-	name := e.Name() + ".stale"
-	for start := 0; start < len(stale); start += ketoWriteChunkSize {
-		chunk := stale[start:min(start+ketoWriteChunkSize, len(stale))]
-		err := writeTupleChunks(ctx, name, chunk, e.authorizer.DeleteTuples)
-		if err == nil {
-			continue
-		}
-		if !isUndefinedRelation(err) {
-			return err
-		}
-		for _, tuple := range chunk {
-			single := []security.RelationTuple{tuple}
-			tupleErr := writeTupleChunks(ctx, name, single, e.authorizer.DeleteTuples)
-			if tupleErr == nil {
-				continue
-			}
-			if !isUndefinedRelation(tupleErr) {
-				return tupleErr
-			}
-			logger.WithError(tupleErr).WithFields(map[string]any{
-				"namespace": tuple.Object.Namespace,
-				"relation":  tuple.Relation,
-			}).Warn("stale role tuple not deleted: Keto refuses the relation")
-		}
-	}
-	return nil
+	// A namespace or relation Keto's schema lacks is skipped with a warning
+	// (see writeTuplesSkippingUnknown), so it cannot keep the others in place.
+	return writeTuplesSkippingUnknown(ctx, e.Name()+".stale", stale, e.authorizer.DeleteTuples)
 }
 
 // isUndefinedRelation reports a Keto refusal of the tuple itself (NotFound or

@@ -156,3 +156,45 @@ func writeTupleChunks(
 	}
 	return nil
 }
+
+// writeTuplesSkippingUnknown writes tuples like writeTupleChunks, for syncs
+// that write role tuples across every registered namespace. A namespace can
+// be registered before Keto's schema defines it (or a relation before the
+// schema binds it); Keto then refuses every chunk holding one of its tuples.
+// Such a chunk is written once more, tuple by tuple, with no further retry:
+// each tuple Keto refuses as undefined (isUndefinedRelation) is skipped with a
+// warning naming its namespace and relation, and the others are written. So
+// one schema gap neither fails the sync nor has the event redelivered. Every
+// other error (availability, credentials, permission) is returned.
+func writeTuplesSkippingUnknown(
+	ctx context.Context,
+	eventName string,
+	tuples []security.RelationTuple,
+	write func(ctx context.Context, chunk []security.RelationTuple) error,
+) error {
+	for start := 0; start < len(tuples); start += ketoWriteChunkSize {
+		chunk := tuples[start:min(start+ketoWriteChunkSize, len(tuples))]
+		err := writeTupleChunks(ctx, eventName, chunk, write)
+		if err == nil {
+			continue
+		}
+		if !isUndefinedRelation(err) {
+			return err
+		}
+		for _, tuple := range chunk {
+			tupleErr := write(ctx, []security.RelationTuple{tuple})
+			if tupleErr == nil {
+				continue
+			}
+			if !isUndefinedRelation(tupleErr) {
+				return tupleErr
+			}
+			util.Log(ctx).WithError(tupleErr).WithFields(map[string]any{
+				"event":     eventName,
+				"namespace": tuple.Object.Namespace,
+				"relation":  tuple.Relation,
+			}).Warn("authorization tuple skipped: Keto's schema does not define its namespace or relation")
+		}
+	}
+	return nil
+}
