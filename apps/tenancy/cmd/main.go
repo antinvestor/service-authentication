@@ -168,6 +168,7 @@ func main() {
 				partSrv.ClientRepo,
 				partSrv.OAuthRecipientRepo,
 				partSrv.ServiceAccountRepo,
+				partSrv.AdminManifestRepo,
 			),
 			events.NewAuthzPartitionSyncEventHandler(
 				partSrv.PartitionRepo,
@@ -180,6 +181,7 @@ func main() {
 			events.NewAuthzAccessSyncEventHandler(partSrv.AccessRepo, partSrv.AccessRoleRepo, partSrv.PartitionRoleRepo, partSrv.ServiceNamespaceRepo, auth),
 			events.NewTupleWriteEventHandler(auth),
 			events.NewTupleDeleteEventHandler(auth),
+			events.NewPartitionUpdatedEventHandler(),
 			business.NewServiceAccountProfileAuditEventHandler(
 				partSrv.ServiceAccountRepo,
 				partSrv.ClientRepo,
@@ -295,6 +297,10 @@ func setupConnectServer(
 	mux.Handle(
 		"/_internal/register/permissions",
 		securityhttp.AuthenticationMiddleware(implementation.NewPermissionRegistrationHandler(), authenticator),
+	)
+	mux.Handle(
+		handlers.AdminRegistrationPath,
+		securityhttp.AuthenticationMiddleware(implementation.NewAdminRegistrationHandler(), authenticator),
 	)
 
 	return mux

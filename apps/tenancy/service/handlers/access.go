@@ -22,6 +22,7 @@ import (
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"connectrpc.com/connect/v2"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/security/authorizer"
@@ -45,6 +46,9 @@ func (prtSrv *TenancyServer) toAPIError(err error) error {
 	}
 	if data.ErrorIsNoRows(err) {
 		return connect.NewError(connect.CodeNotFound, err.Error()).WithCause(err)
+	}
+	if errors.Is(err, business.ErrInvalidPartitionProperties) {
+		return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
 	}
 	if errors.Is(err, repository.ErrUpdateConflict) {
 		return connect.NewError(connect.CodeAborted, err.Error()).WithCause(err)

@@ -32,6 +32,7 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/data"
 	fevents "github.com/pitabwire/frame/v3/events"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -149,7 +150,7 @@ func (b *authContractBusiness) CreateOAuthClient(
 		RedirectURIs:            toJSONMapSlice("uris", redirectURIs),
 		Scopes:                  scopes,
 		TokenEndpointAuthMethod: authMethod,
-		Properties:              protoStructToJSONMap(configuration.GetProperties()),
+		Properties:              guardAdminConsoleProperty(ctx, protoStructToJSONMap(configuration.GetProperties()), nil),
 		BaseModel: data.BaseModel{
 			TenantID:    partition.TenantID,
 			PartitionID: partition.ID,
@@ -252,7 +253,8 @@ func (b *authContractBusiness) UpdateOAuthClient(
 			client.ResponseTypes = toJSONMapSlice("types", responseTypes)
 			client.RedirectURIs = toJSONMapSlice("uris", redirectURIs)
 			client.Scopes = scopes
-			client.Properties = protoStructToJSONMap(configuration.GetProperties())
+			client.Properties = guardAdminConsoleProperty(
+				ctx, protoStructToJSONMap(configuration.GetProperties()), client.Properties)
 			fields = append(fields, "grant_types", "response_types", "redirect_uris", "scopes", "properties")
 		default:
 			return nil, fmt.Errorf("unsupported update path %q", path)
@@ -963,4 +965,27 @@ func timestamppbOrNil(value *time.Time) *timestamppb.Timestamp {
 		return nil
 	}
 	return timestamppb.New(*value)
+}
+
+// AdminConsoleProperty flags an OAuth client as an admin console: at Hydra
+// sync it receives the audience of every service with an admin manifest.
+const AdminConsoleProperty = "admin_console"
+
+// guardAdminConsoleProperty lets only platform operators (internal role) set
+// or change the admin_console flag. For anyone else the requested value is
+// replaced by the current one (absent on create).
+func guardAdminConsoleProperty(ctx context.Context, requested, current data.JSONMap) data.JSONMap {
+	claims := security.ClaimsFromContext(ctx)
+	if claims != nil && claims.IsInternalSystem() {
+		return requested
+	}
+	if requested == nil {
+		requested = data.JSONMap{}
+	}
+	if value, ok := current[AdminConsoleProperty]; ok {
+		requested[AdminConsoleProperty] = value
+	} else {
+		delete(requested, AdminConsoleProperty)
+	}
+	return requested
 }

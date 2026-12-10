@@ -18,6 +18,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"reflect"
+	"slices"
 	"strings"
 
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
@@ -209,6 +211,13 @@ func (pb *partitionBusiness) CreatePartition(
 		return nil, fmt.Errorf("partition name is required")
 	}
 
+	reqProperties := MergePartitionProperties(nil, request.GetProperties().AsMap())
+	domain, _ := reqProperties["domain"].(string)
+	delete(reqProperties, "domain")
+	if err := ValidatePartitionProperties(reqProperties, reqProperties); err != nil {
+		return nil, err
+	}
+
 	tenant, err := pb.tenantRepo.GetByID(ctx, tenantID)
 	if err != nil {
 		return nil, err
@@ -227,9 +236,6 @@ func (pb *partitionBusiness) CreatePartition(
 		}
 	}
 
-	reqProperties := request.GetProperties().AsMap()
-	domain, _ := reqProperties["domain"].(string)
-	delete(reqProperties, "domain")
 	allowAutoAccess := partitionpolicy.AllowAutoAccess(reqProperties, true)
 	reqProperties[partitionpolicy.PropertyAllowAutoAccess] = allowAutoAccess
 	delete(reqProperties, partitionpolicy.PropertyAllowAutoAccessSetup)
@@ -284,28 +290,43 @@ func (pb *partitionBusiness) UpdatePartition(
 	if err != nil {
 		return nil, err
 	}
+	// Compare-and-set on the caller's view: a version it read earlier that is
+	// no longer the stored one is refused before anything is merged. The
+	// versioned write below still refuses a change made after this read.
+	if expected := request.GetVersion(); expected != 0 && uint(expected) != partition.Version {
+		return nil, fmt.Errorf("%w: id=%s version=%d, stored %d",
+			repository.ErrUpdateConflict, partition.GetID(), expected, partition.Version)
+	}
 
-	jsonMap := partition.Properties
-	if jsonMap == nil {
-		jsonMap = make(data.JSONMap)
+	before := partitionPropertiesView(partition)
+	beforeName, beforeDescription, beforeDomain := partition.Name, partition.Description, partition.Domain
+
+	// Properties merge: keys present are set, a null value removes the key,
+	// and keys left out keep their stored value.
+	changes := request.GetProperties().AsMap()
+	if domain, ok := changes["domain"]; ok {
+		if value, isString := domain.(string); isString {
+			partition.Domain = value
+		}
+		delete(changes, "domain")
 	}
-	delete(jsonMap, partitionpolicy.PropertyAllowAutoAccess)
-	delete(jsonMap, partitionpolicy.PropertyAllowAutoAccessSetup)
-	reqProperties := request.GetProperties().AsMap()
-	if domain, ok := reqProperties["domain"].(string); ok {
-		partition.Domain = domain
-		delete(reqProperties, "domain")
+	for _, key := range []string{partitionpolicy.PropertyAllowAutoAccess, partitionpolicy.PropertyAllowAutoAccessSetup} {
+		if _, ok := changes[key]; ok {
+			partition.SetAllowAutoAccess(partitionpolicy.AllowAutoAccess(changes, partition.AutoAccessAllowed()))
+			delete(changes, key)
+		}
 	}
-	if _, ok := reqProperties[partitionpolicy.PropertyAllowAutoAccess]; ok {
-		partition.SetAllowAutoAccess(partitionpolicy.AllowAutoAccess(reqProperties, partition.AutoAccessAllowed()))
-		delete(reqProperties, partitionpolicy.PropertyAllowAutoAccess)
+
+	stored := maps.Clone(partition.Properties)
+	delete(stored, partitionpolicy.PropertyAllowAutoAccess)
+	delete(stored, partitionpolicy.PropertyAllowAutoAccessSetup)
+	merged := MergePartitionProperties(stored, changes)
+	// Only values that change are checked: a caller re-sending the whole map
+	// must not be blocked by a stored value that predates the rules.
+	if err = ValidatePartitionProperties(changedPropertyValues(stored, changes), merged); err != nil {
+		return nil, err
 	}
-	if _, ok := reqProperties[partitionpolicy.PropertyAllowAutoAccessSetup]; ok {
-		partition.SetAllowAutoAccess(partitionpolicy.AllowAutoAccess(reqProperties, partition.AutoAccessAllowed()))
-		delete(reqProperties, partitionpolicy.PropertyAllowAutoAccessSetup)
-	}
-	maps.Copy(jsonMap, reqProperties)
-	jsonMap[partitionpolicy.PropertyAllowAutoAccess] = partition.AutoAccessAllowed()
+	merged[partitionpolicy.PropertyAllowAutoAccess] = partition.AutoAccessAllowed()
 
 	if request.GetName() != "" {
 		partition.Name = request.GetName()
@@ -313,14 +334,84 @@ func (pb *partitionBusiness) UpdatePartition(
 	if request.GetDescription() != "" {
 		partition.Description = request.GetDescription()
 	}
-	partition.Properties = jsonMap
+	partition.Properties = merged
 
 	err = repository.UpdateVersioned(ctx, pb.partitionRepo, partition, "name", "description", "domain", "allow_auto_access", "properties")
 	if err != nil {
 		return nil, err
 	}
 
+	var changedFields []string
+	for field, changed := range map[string]bool{
+		"name":        beforeName != partition.Name,
+		"description": beforeDescription != partition.Description,
+		"domain":      beforeDomain != partition.Domain,
+	} {
+		if changed {
+			changedFields = append(changedFields, field)
+		}
+	}
+	slices.Sort(changedFields)
+	changedKeys := ChangedPartitionPropertyKeys(before, partitionPropertiesView(partition))
+	pb.emitPartitionUpdated(ctx, partition, changedKeys, changedFields)
+
 	return partition.ToAPI(), nil
+}
+
+// changedPropertyValues returns the entries of changes that differ from
+// stored (deletions of present keys included).
+func changedPropertyValues(stored, changes map[string]any) map[string]any {
+	out := make(map[string]any, len(changes))
+	for key, value := range changes {
+		old, present := stored[key]
+		if value == nil && !present {
+			continue
+		}
+		if present && reflect.DeepEqual(old, value) {
+			continue
+		}
+		out[key] = value
+	}
+	return out
+}
+
+// partitionPropertiesView is the property map a partition presents (its
+// stored properties with the effective allow_auto_access).
+func partitionPropertiesView(partition *models.Partition) map[string]any {
+	view := maps.Clone(partition.Properties)
+	if view == nil {
+		view = map[string]any{}
+	}
+	delete(view, partitionpolicy.PropertyAllowAutoAccessSetup)
+	view[partitionpolicy.PropertyAllowAutoAccess] = partition.AutoAccessAllowed()
+	return view
+}
+
+// emitPartitionUpdated announces a committed change. The update is already
+// stored, so an emit failure is logged, not returned: a retrying caller would
+// otherwise fail on its own stale version.
+func (pb *partitionBusiness) emitPartitionUpdated(
+	ctx context.Context, partition *models.Partition, changedKeys, changedFields []string,
+) {
+	if len(changedKeys) == 0 && len(changedFields) == 0 {
+		return
+	}
+	if changedKeys == nil {
+		changedKeys = []string{}
+	}
+	if changedFields == nil {
+		changedFields = []string{}
+	}
+	if err := pb.eventsMan.Emit(ctx, events.EventKeyPartitionUpdated, data.JSONMap{
+		"partition_id":   partition.GetID(),
+		"tenant_id":      partition.TenantID,
+		"version":        partition.Version,
+		"changed_keys":   changedKeys,
+		"changed_fields": changedFields,
+	}); err != nil {
+		util.Log(ctx).WithError(err).WithField("partition_id", partition.GetID()).
+			Error("failed to emit partition updated event")
+	}
 }
 
 func (pb *partitionBusiness) RemovePartition(ctx context.Context, id string) error {

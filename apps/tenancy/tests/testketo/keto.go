@@ -83,6 +83,33 @@ class service_opportunities implements Namespace {
       this.related.granted_crawl_operate.includes(ctx.subject),
   }
 }
+
+// service_admintest backs the ListAdminManifests tests: settings_view is held
+// by every role, settings_manage by owners and admins, moderation_manage by
+// owners, admins and moderators.
+class service_admintest implements Namespace {
+  related: {
+    owner: profile_user[]
+    admin: profile_user[]
+    moderator: profile_user[]
+    member: profile_user[]
+  }
+
+  permits = {
+    settings_view: (ctx: Context): boolean =>
+      this.related.owner.includes(ctx.subject) ||
+      this.related.admin.includes(ctx.subject) ||
+      this.related.moderator.includes(ctx.subject) ||
+      this.related.member.includes(ctx.subject),
+    settings_manage: (ctx: Context): boolean =>
+      this.related.owner.includes(ctx.subject) ||
+      this.related.admin.includes(ctx.subject),
+    moderation_manage: (ctx: Context): boolean =>
+      this.related.owner.includes(ctx.subject) ||
+      this.related.admin.includes(ctx.subject) ||
+      this.related.moderator.includes(ctx.subject),
+  }
+}
 `
 
 func renderOPLNamespaces() string {

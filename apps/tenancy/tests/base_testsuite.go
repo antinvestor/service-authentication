@@ -349,12 +349,13 @@ func (bs *BaseTestSuite) createServiceInternal(
 	hydraClient := client.NewManager(context.Background())
 
 	serviceOptions := []frame.Option{frame.WithRegisterEvents(
-		events.NewClientSynchronizationEventHandler(ctx, &cfg, hydraClient, implementation.ClientRepo, implementation.OAuthRecipientRepo, implementation.ServiceAccountRepo),
+		events.NewClientSynchronizationEventHandler(ctx, &cfg, hydraClient, implementation.ClientRepo, implementation.OAuthRecipientRepo, implementation.ServiceAccountRepo, implementation.AdminManifestRepo),
 		events.NewAuthzPartitionSyncEventHandler(implementation.PartitionRepo, implementation.ServiceNamespaceRepo, implementation.AuthorizationPolicyRepo, svc.EventsManager(), auth),
 		events.NewAuthzServiceAccountSyncEventHandler(implementation.ServiceAccountRepo, implementation.PartitionRepo, implementation.AuthorizationPolicyRepo, implementation.ServiceNamespaceRepo, implementation.AuthContractRepo, svc.EventsManager(), auth),
 		events.NewAuthzAccessSyncEventHandler(implementation.AccessRepo, implementation.AccessRoleRepo, implementation.PartitionRoleRepo, implementation.ServiceNamespaceRepo, auth),
 		events.NewTupleWriteEventHandler(auth),
 		events.NewTupleDeleteEventHandler(auth),
+		events.NewPartitionUpdatedEventHandler(),
 		business.NewServiceAccountProfileAuditEventHandler(implementation.ServiceAccountRepo, implementation.ClientRepo,
 			business.NewProfileServiceTypeLookup(implementation.ProfileCli)),
 	)}
@@ -541,7 +542,7 @@ func syncSeededRecordsToHydra(ctx context.Context, cfg *aconfig.TenancyConfig, p
 					profileID, serviceName = sa.ProfileID, sa.Name
 				}
 			}
-			if syncErr := events.SyncClientOnHydra(syncCtx, cfg, plainCli, partSrv.ClientRepo, partSrv.OAuthRecipientRepo, cl, profileID, serviceName); syncErr != nil {
+			if syncErr := events.SyncClientOnHydra(syncCtx, cfg, plainCli, partSrv.ClientRepo, partSrv.OAuthRecipientRepo, cl, profileID, serviceName, nil); syncErr != nil {
 				log.WithError(syncErr).WithField("client_id", cl.ClientID).Error("failed to sync client to Hydra")
 			} else {
 				clientsSynced++

@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"connectrpc.com/connect/v2"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/stretchr/testify/require"
 )
@@ -33,4 +34,15 @@ func TestToAPIError_UpdateConflictMapsToAborted(t *testing.T) {
 	require.True(t, errors.As(err, &cerr), "expected a connect error, got %T", err)
 	require.Equal(t, connect.CodeAborted, cerr.Code())
 	require.ErrorIs(t, err, repository.ErrUpdateConflict)
+}
+
+func TestToAPIError_InvalidPartitionPropertiesMapsToInvalidArgument(t *testing.T) {
+	srv := &TenancyServer{}
+
+	err := srv.toAPIError(fmt.Errorf("%w: locale must be a language tag", business.ErrInvalidPartitionProperties))
+
+	var cerr *connect.Error
+	require.True(t, errors.As(err, &cerr), "expected a connect error, got %T", err)
+	require.Equal(t, connect.CodeInvalidArgument, cerr.Code())
+	require.Contains(t, cerr.Message(), "locale")
 }

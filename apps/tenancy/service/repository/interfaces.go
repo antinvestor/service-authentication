@@ -62,6 +62,10 @@ type AccessRepository interface {
 type AccessRoleRepository interface {
 	datastore.BaseRepository[*models.AccessRole]
 	GetByAccessID(ctx context.Context, accessID string) ([]*models.AccessRole, error)
+	// CountActiveWithRole counts the live accesses on partitionID that hold
+	// the partition role named roleName (an access that is inactive or
+	// deleted does not count).
+	CountActiveWithRole(ctx context.Context, partitionID, roleName string) (int64, error)
 }
 
 type ClientRepository interface {
