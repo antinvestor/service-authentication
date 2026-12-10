@@ -54,7 +54,13 @@ func (ab *pageBusiness) GetPage(
 	ctx context.Context,
 	request *tenancyv1.GetPageRequest,
 ) (*tenancyv1.PageObject, error) {
-	page, err := ab.pageRepo.GetByPartitionAndName(ctx, request.GetPartitionId(), request.GetName())
+	var page *models.Page
+	var err error
+	if request.GetPageId() != "" {
+		page, err = ab.pageRepo.GetByID(ctx, request.GetPageId())
+	} else {
+		page, err = ab.pageRepo.GetByPartitionAndName(ctx, request.GetPartitionId(), request.GetName())
+	}
 	if err != nil {
 		return nil, err
 	}

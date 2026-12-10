@@ -76,15 +76,15 @@ func newPartitionAuthorizer(
 // platform authority when the tenant has none yet).
 func (a *partitionAuthorizer) authorizeCreate(ctx context.Context, tenantID, parentID string) error {
 	if parentID != "" {
-		parent, err := a.partitionRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), parentID)
+		parent, err := a.partitionRepo.GetByID(authorityLookup(ctx), parentID)
 		if err != nil {
-			return fmt.Errorf("parent partition not found: %w", err)
+			return a.missing(ctx, authz.PermissionPartitionManage, parentID, err)
 		}
 		if parent.TenantID != tenantID {
-			return connect.NewError(connect.CodeInvalidArgument, "parent partition must belong to the same tenant")
+			return a.foreignParent(ctx, tenantID, parentID)
 		}
 		managesChildren, err := a.policyRepo.HasDescendantsGrant(
-			security.SkipTenancyChecksOnClaims(ctx), callerProfileID(ctx),
+			authorityLookup(ctx), callerProfileID(ctx),
 			authz.NamespaceTenancy, authz.PermissionPartitionManage, parent.GetID(),
 		)
 		if err != nil {
@@ -108,11 +108,67 @@ func (a *partitionAuthorizer) authorizeCreate(ctx context.Context, tenantID, par
 
 // authorizePartition loads partitionID and authorises permission over it.
 func (a *partitionAuthorizer) authorizePartition(ctx context.Context, permission, partitionID string) error {
-	target, err := a.partitionRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), partitionID)
+	target, err := a.partitionRepo.GetByID(authorityLookup(ctx), partitionID)
+	if err != nil {
+		return a.missing(ctx, permission, partitionID, err)
+	}
+	return a.authorize(ctx, permission, target)
+}
+
+// authorityLookup returns ctx for the reads the authorizer makes to decide a
+// request: the target record, its partition and the partitions above it,
+// which may lie outside the tenancy the caller's token binds. Nothing read
+// through it reaches the caller: a refusal looks the same whether or not the
+// target exists (see missing).
+func authorityLookup(ctx context.Context) context.Context {
+	return repository.PlatformScope(ctx)
+}
+
+// authorizedScope returns ctx for the data access of a request whose target
+// the caller has just been authorised on. A partition manager's authority
+// covers descendants outside the tenancy its token binds; queries keyed by
+// the authorised target may reach them. Call it only after the check passed.
+func authorizedScope(ctx context.Context) context.Context {
+	return repository.PlatformScope(ctx)
+}
+
+// missing answers a target lookup that failed. A target that does not exist
+// is NotFound only to platform authority; anyone else gets the denial it
+// would get for an existing target it may not act on, so lookups made
+// outside the caller's tenancy reveal nothing.
+func (a *partitionAuthorizer) missing(ctx context.Context, permission, targetID string, err error) error {
+	if !data.ErrorIsNoRows(err) {
+		return err
+	}
+	platform, platformErr := a.platform(ctx, permission)
+	if platformErr != nil {
+		return platformErr
+	}
+	if platform {
+		return err
+	}
+	return a.denied(ctx, permission, callerTenantID(ctx), targetID)
+}
+
+// foreignParent refuses a parent from another tenant: InvalidArgument for
+// platform authority, the plain denial for anyone else.
+func (a *partitionAuthorizer) foreignParent(ctx context.Context, tenantID, parentID string) error {
+	platform, err := a.platform(ctx, authz.PermissionPartitionManage)
 	if err != nil {
 		return err
 	}
-	return a.authorize(ctx, permission, target)
+	if platform {
+		return connect.NewError(connect.CodeInvalidArgument, "parent partition must belong to the same tenant")
+	}
+	return a.denied(ctx, authz.PermissionPartitionManage, tenantID, parentID)
+}
+
+func callerTenantID(ctx context.Context) string {
+	claims := security.ClaimsFromContext(ctx)
+	if claims == nil {
+		return ""
+	}
+	return claims.GetTenantID()
 }
 
 func (a *partitionAuthorizer) authorize(ctx context.Context, permission string, target *models.Partition) error {
@@ -229,7 +285,7 @@ func (a *partitionAuthorizer) cachedPartition(
 	if partition, ok := cache[partitionID]; ok {
 		return partition, nil
 	}
-	partition, err := a.partitionRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), partitionID)
+	partition, err := a.partitionRepo.GetByID(authorityLookup(ctx), partitionID)
 	if err != nil {
 		if data.ErrorIsNoRows(err) {
 			cache[partitionID] = nil
@@ -361,7 +417,7 @@ func (a *partitionAuthorizer) allowed(ctx context.Context, permission, tenantID,
 }
 
 func (a *partitionAuthorizer) tenantRoot(ctx context.Context, tenantID string) (*models.Partition, error) {
-	root, err := a.partitionRepo.GetTenantRoot(security.SkipTenancyChecksOnClaims(ctx), tenantID)
+	root, err := a.partitionRepo.GetTenantRoot(authorityLookup(ctx), tenantID)
 	if err != nil {
 		if data.ErrorIsNoRows(err) {
 			return nil, nil

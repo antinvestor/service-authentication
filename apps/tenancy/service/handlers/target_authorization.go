@@ -20,7 +20,6 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
-	"github.com/pitabwire/frame/v3/security"
 )
 
 // Target authorisation for the tenancy RPCs that act on one partition's
@@ -50,9 +49,9 @@ func (prtSrv *TenancyServer) authorizeOnAccess(ctx context.Context, permission, 
 	if err := requireTarget(accessID, "access_id"); err != nil {
 		return err
 	}
-	access, err := prtSrv.AccessRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), accessID)
+	access, err := prtSrv.AccessRepo.GetByID(authorityLookup(ctx), accessID)
 	if err != nil {
-		return err
+		return prtSrv.partitionAuthz.missing(ctx, permission, accessID, err)
 	}
 	return prtSrv.partitionAuthz.authorizePartition(ctx, permission, access.PartitionID)
 }
@@ -72,17 +71,17 @@ func (prtSrv *TenancyServer) authorizeAccessRoleGrant(ctx context.Context, acces
 	if err := requireTarget(partitionRoleID, "partition_role_id"); err != nil {
 		return err
 	}
-	skip := security.SkipTenancyChecksOnClaims(ctx)
-	access, err := prtSrv.AccessRepo.GetByID(skip, accessID)
+	lookup := authorityLookup(ctx)
+	access, err := prtSrv.AccessRepo.GetByID(lookup, accessID)
 	if err != nil {
-		return err
+		return prtSrv.partitionAuthz.missing(ctx, authz.PermissionPermissionGrant, accessID, err)
 	}
 	if err = prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionPermissionGrant, access.PartitionID); err != nil {
 		return err
 	}
-	role, err := prtSrv.PartitionRoleRepo.GetByID(skip, partitionRoleID)
+	role, err := prtSrv.PartitionRoleRepo.GetByID(lookup, partitionRoleID)
 	if err != nil {
-		return err
+		return prtSrv.partitionAuthz.missing(ctx, authz.PermissionPermissionGrant, partitionRoleID, err)
 	}
 	if role.PartitionID != access.PartitionID || role.TenantID != access.TenantID {
 		return prtSrv.partitionAuthz.denied(ctx, authz.PermissionPermissionGrant, access.TenantID, access.PartitionID)
@@ -94,9 +93,9 @@ func (prtSrv *TenancyServer) authorizeOnAccessRole(ctx context.Context, permissi
 	if err := requireTarget(accessRoleID, "id"); err != nil {
 		return err
 	}
-	accessRole, err := prtSrv.AccessRoleRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), accessRoleID)
+	accessRole, err := prtSrv.AccessRoleRepo.GetByID(authorityLookup(ctx), accessRoleID)
 	if err != nil {
-		return err
+		return prtSrv.partitionAuthz.missing(ctx, permission, accessRoleID, err)
 	}
 	return prtSrv.authorizeOnAccess(ctx, permission, accessRole.AccessID)
 }
@@ -105,9 +104,9 @@ func (prtSrv *TenancyServer) authorizeOnPage(ctx context.Context, permission, pa
 	if err := requireTarget(pageID, "id"); err != nil {
 		return err
 	}
-	page, err := prtSrv.PageRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), pageID)
+	page, err := prtSrv.PageRepo.GetByID(authorityLookup(ctx), pageID)
 	if err != nil {
-		return err
+		return prtSrv.partitionAuthz.missing(ctx, permission, pageID, err)
 	}
 	return prtSrv.partitionAuthz.authorizePartition(ctx, permission, page.PartitionID)
 }
@@ -121,18 +120,18 @@ func (prtSrv *TenancyServer) authorizeOnTenant(ctx context.Context, permission, 
 
 // authorizeOnClient resolves an OAuth client by id or client_id.
 func (prtSrv *TenancyServer) authorizeOnClient(ctx context.Context, permission, id, clientID string) error {
-	skip := security.SkipTenancyChecksOnClaims(ctx)
+	lookup := authorityLookup(ctx)
 	switch {
 	case id != "":
-		client, err := prtSrv.ClientRepo.GetByID(skip, id)
+		client, err := prtSrv.ClientRepo.GetByID(lookup, id)
 		if err != nil {
-			return err
+			return prtSrv.partitionAuthz.missing(ctx, permission, id, err)
 		}
 		return prtSrv.partitionAuthz.authorizePartition(ctx, permission, client.PartitionID)
 	case clientID != "":
-		client, err := prtSrv.ClientRepo.GetByClientID(skip, clientID)
+		client, err := prtSrv.ClientRepo.GetByClientID(lookup, clientID)
 		if err != nil {
-			return err
+			return prtSrv.partitionAuthz.missing(ctx, permission, clientID, err)
 		}
 		return prtSrv.partitionAuthz.authorizePartition(ctx, permission, client.PartitionID)
 	default:
@@ -142,18 +141,18 @@ func (prtSrv *TenancyServer) authorizeOnClient(ctx context.Context, permission, 
 
 // authorizeOnServiceAccount resolves a service account by id or client_id.
 func (prtSrv *TenancyServer) authorizeOnServiceAccount(ctx context.Context, permission, id, clientID string) error {
-	skip := security.SkipTenancyChecksOnClaims(ctx)
+	lookup := authorityLookup(ctx)
 	switch {
 	case id != "":
-		serviceAccount, err := prtSrv.ServiceAccountRepo.GetByID(skip, id)
+		serviceAccount, err := prtSrv.ServiceAccountRepo.GetByID(lookup, id)
 		if err != nil {
-			return err
+			return prtSrv.partitionAuthz.missing(ctx, permission, id, err)
 		}
 		return prtSrv.partitionAuthz.authorizePartition(ctx, permission, serviceAccount.PartitionID)
 	case clientID != "":
-		serviceAccount, err := prtSrv.ServiceAccountRepo.GetByClientID(skip, clientID)
+		serviceAccount, err := prtSrv.ServiceAccountRepo.GetByClientID(lookup, clientID)
 		if err != nil {
-			return err
+			return prtSrv.partitionAuthz.missing(ctx, permission, clientID, err)
 		}
 		return prtSrv.partitionAuthz.authorizePartition(ctx, permission, serviceAccount.PartitionID)
 	default:

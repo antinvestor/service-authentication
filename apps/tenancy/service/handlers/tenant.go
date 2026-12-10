@@ -29,6 +29,7 @@ func (prtSrv *TenancyServer) GetTenant(
 	if err := prtSrv.authorizeOnTenant(ctx, authz.PermissionTenantView, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	tenant, err := prtSrv.TenantBusiness.GetTenant(ctx, req.GetId())
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -97,6 +98,7 @@ func (prtSrv *TenancyServer) RemoveTenant(
 	if err := prtSrv.authorizeOnTenant(ctx, authz.PermissionTenantManage, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	err := prtSrv.TenantBusiness.RemoveTenant(ctx, req.GetId())
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -111,6 +113,7 @@ func (prtSrv *TenancyServer) UpdateTenant(
 	if err := prtSrv.authorizeOnTenant(ctx, authz.PermissionTenantManage, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	tenant, err := prtSrv.TenantBusiness.UpdateTenant(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
