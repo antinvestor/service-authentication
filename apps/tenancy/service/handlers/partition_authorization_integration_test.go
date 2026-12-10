@@ -342,7 +342,9 @@ func (s *PartitionAuthorizationTestSuite) TestTenantOwner_ConfinedToOwnTenant() 
 				TenantId: otherTenant.GetID(), Name: "x"})
 			return callErr
 		}},
-		"create under another tenant's partition": {code: connect.CodeInvalidArgument, call: func() error {
+		// Without platform authority a foreign parent is refused like any
+		// partition the caller may not manage.
+		"create under another tenant's partition": {code: connect.CodePermissionDenied, call: func() error {
 			_, callErr := s.SuiteDeps.Server.CreatePartition(ctx, &tenancyv1.CreatePartitionRequest{
 				TenantId: tenant.GetID(), ParentId: otherRoot.GetID(), Name: "x"})
 			return callErr

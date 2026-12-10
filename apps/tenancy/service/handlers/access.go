@@ -25,7 +25,6 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/data"
-	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/security/authorizer"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -69,6 +68,7 @@ func (prtSrv *TenancyServer) CreateAccess(
 	if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionAccessManage, req.GetPartitionId(), "partition_id"); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	access, err := prtSrv.AccessBusiness.CreateAccess(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -89,6 +89,7 @@ func (prtSrv *TenancyServer) GetAccess(
 	if authzErr != nil {
 		return nil, prtSrv.toAPIError(authzErr)
 	}
+	ctx = authorizedScope(ctx)
 	access, err := prtSrv.AccessBusiness.GetAccess(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -103,6 +104,7 @@ func (prtSrv *TenancyServer) RemoveAccess(
 	if err := prtSrv.authorizeOnAccess(ctx, authz.PermissionAccessManage, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	authority, err := prtSrv.memberAuthorityOnAccess(ctx, req.GetId())
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -137,6 +139,7 @@ func (prtSrv *TenancyServer) listAccess(
 		if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionAccessView, req.GetPartitionId(), "partition_id"); err != nil {
 			return nil, err
 		}
+		ctx = authorizedScope(ctx)
 	}
 	accesses, err := prtSrv.AccessBusiness.ListAccess(ctx, req)
 	if err != nil {
@@ -160,6 +163,7 @@ func (prtSrv *TenancyServer) CreateAccessRole(
 	if err := prtSrv.authorizeAccessRoleGrant(ctx, req.GetAccessId(), req.GetPartitionRoleId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	authority, err := prtSrv.memberAuthorityOnAccess(ctx, req.GetAccessId())
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -191,6 +195,7 @@ func (prtSrv *TenancyServer) listAccessRole(
 	if err := prtSrv.authorizeOnAccess(ctx, authz.PermissionAccessView, req.GetAccessId()); err != nil {
 		return nil, err
 	}
+	ctx = authorizedScope(ctx)
 	accessRoleList, err := prtSrv.AccessBusiness.ListAccessRoles(ctx, req)
 	if err != nil {
 		return nil, err
@@ -205,7 +210,8 @@ func (prtSrv *TenancyServer) RemoveAccessRole(
 	if err := prtSrv.authorizeOnAccessRole(ctx, authz.PermissionPermissionGrant, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
-	accessRole, err := prtSrv.AccessRoleRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), req.GetId())
+	ctx = authorizedScope(ctx)
+	accessRole, err := prtSrv.AccessRoleRepo.GetByID(ctx, req.GetId())
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
@@ -234,6 +240,7 @@ func (prtSrv *TenancyServer) InviteMember(
 	if err := prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionPermissionGrant, req.GetPartitionId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	authority, err := prtSrv.memberAuthority(ctx, req.GetPartitionId())
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -253,6 +260,7 @@ func (prtSrv *TenancyServer) SetAccessRoles(
 	if err := prtSrv.authorizeOnAccess(ctx, authz.PermissionPermissionGrant, req.GetAccessId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	authority, err := prtSrv.memberAuthorityOnAccess(ctx, req.GetAccessId())
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -266,7 +274,7 @@ func (prtSrv *TenancyServer) SetAccessRoles(
 
 // memberAuthorityOnAccess is memberAuthority over the access's partition.
 func (prtSrv *TenancyServer) memberAuthorityOnAccess(ctx context.Context, accessID string) (business.MemberAuthority, error) {
-	access, err := prtSrv.AccessRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), accessID)
+	access, err := prtSrv.AccessRepo.GetByID(authorityLookup(ctx), accessID)
 	if err != nil {
 		return business.MemberAuthority{}, err
 	}
@@ -278,7 +286,7 @@ func (prtSrv *TenancyServer) memberAuthorityOnAccess(ctx context.Context, access
 // above it (see partitionAuthorizer.authorityPartitions; owner on the platform
 // root included), or it has platform permission_grant (root admins).
 func (prtSrv *TenancyServer) memberAuthority(ctx context.Context, partitionID string) (business.MemberAuthority, error) {
-	target, err := prtSrv.PartitionRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), partitionID)
+	target, err := prtSrv.PartitionRepo.GetByID(authorityLookup(ctx), partitionID)
 	if err != nil {
 		return business.MemberAuthority{}, err
 	}
