@@ -399,9 +399,10 @@ func (ab *accessBusiness) RemoveAccessRoleGuarded(
 	if err != nil {
 		return err
 	}
-	// The same role may still be held through another row (an old duplicate);
-	// its tuples then stay.
-	if ab.eventsMan == nil || slices.Contains(kept, removed) {
+	// A row whose partition role was deleted has no tuples of its own, and
+	// the same role may still be held through another row (an old
+	// duplicate), when its tuples stay.
+	if ab.eventsMan == nil || removed == "" || slices.Contains(kept, removed) {
 		return nil
 	}
 	tuples := RemovedRoleTuples(access, []string{removed}, kept, ab.registeredNamespaces(ctx))

@@ -941,6 +941,71 @@ func (s *MemberManagementTestSuite) TestRemoveAccess_RetiresRowsOfDeletedRoles()
 	s.Empty(rows, "no live role row outlives the access, even for a deleted role")
 }
 
+// recordingTupleDeletes records every tuple-delete payload and passes all
+// events on.
+type recordingTupleDeletes struct {
+	fevents.Manager
+	mu      sync.Mutex
+	deletes []events.TupleData
+}
+
+func (m *recordingTupleDeletes) Emit(ctx context.Context, name string, payload any) error {
+	if p, ok := payload.(*events.TuplePayload); ok && name == events.EventKeyAuthzTupleDelete {
+		m.mu.Lock()
+		m.deletes = append(m.deletes, p.Tuples...)
+		m.mu.Unlock()
+	}
+	return m.Manager.Emit(ctx, name, payload)
+}
+
+// RemoveAccessRole on a row whose partition role was deleted retires the row
+// and emits no tuple delete with an empty relation (a query-style Keto delete
+// would treat it as a wildcard over the object's relations), and the
+// access's other tuples stay.
+func (s *MemberManagementTestSuite) TestRemoveAccessRole_DeletedRoleRowTouchesNoTuples() {
+	partition := s.newPartition()
+	ownerCtx, _ := s.member(partition, authz.RoleOwner)
+	role := "moderator_" + util.RandomAlphaNumericString(6)
+	now := time.Now().UTC()
+	_, err := s.SuiteDeps.ServiceNamespaceRepo.RegisterOwned(s.SuiteCtx, &models.ServiceNamespace{
+		Namespace:    "service_rr_" + util.RandomAlphaNumericString(6),
+		Permissions:  data.JSONMap{"values": []string{"x_view"}},
+		RoleBindings: data.JSONMap{role: []string{"x_view"}},
+		RegisteredAt: &now,
+	}, "test-service-account-"+util.RandomAlphaNumericString(6))
+	s.Require().NoError(err)
+	_, target := s.member(partition, authz.RoleAdmin)
+	_, err = s.srv().SetAccessRoles(ownerCtx, &tenancyv1.SetAccessRolesRequest{
+		AccessId: target.GetId(), Roles: []string{authz.RoleAdmin, role}})
+	s.Require().NoError(err)
+	orphan := s.accessRoleID(target.GetId(), role)
+	s.Require().NoError(s.SuiteDeps.PartitionRoleRepo.Delete(s.skip(), s.partitionRoleID(partition.GetID(), role)))
+
+	srv := s.srv()
+	recorder := &recordingTupleDeletes{Manager: s.SuiteSvc.EventsManager()}
+	access := business.NewAccessBusiness(s.SuiteSvc, recorder, srv.AccessRepo, srv.AccessRoleRepo,
+		srv.PartitionRepo, srv.PartitionRoleRepo, srv.ServiceNamespaceRepo)
+	s.Require().NoError(access.RemoveAccessRole(ownerCtx, &tenancyv1.RemoveAccessRoleRequest{Id: orphan}))
+
+	rows, err := s.SuiteDeps.AccessRoleRepo.GetByAccessID(s.skip(), target.GetId())
+	s.Require().NoError(err)
+	s.Len(rows, 1, "only the admin row is left")
+	for _, tuple := range recorder.deletes {
+		s.NotEmpty(tuple.Relation, "no tuple delete with an empty relation: %+v", tuple)
+	}
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
+	path := partition.TenantID + "/" + partition.GetID()
+	for _, relation := range []string{authz.RoleMember, authz.RoleAdmin} {
+		result, checkErr := auth.Check(s.SuiteCtx, security.CheckRequest{
+			Object:     security.ObjectRef{Namespace: authz.NamespaceTenancyAccess, ID: path},
+			Permission: relation,
+			Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: target.GetProfileId()},
+		})
+		s.Require().NoError(checkErr)
+		s.True(result.Allowed, "%s tuple stays", relation)
+	}
+}
+
 func (s *MemberManagementTestSuite) partitionRoleID(partitionID, name string) string {
 	roles, err := s.SuiteDeps.PartitionRoleRepo.GetByPartitionAndNames(s.skip(), partitionID, []string{name})
 	s.Require().NoError(err)

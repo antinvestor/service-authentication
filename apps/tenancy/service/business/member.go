@@ -443,6 +443,9 @@ func RemovedRoleTuples(
 	privilegedRemoved := false
 	base := authz.BuildAccessTuple(path, access.ProfileID)
 	for _, role := range removed {
+		if role == "" {
+			continue // a row whose partition role was deleted has no tuples
+		}
 		for _, tuple := range authz.BuildRoleTuples(path, access.ProfileID, role, namespaces) {
 			// tenancy_access#member is also the data-access tuple every
 			// access holds; dropping the member role must not revoke it.

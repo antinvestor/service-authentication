@@ -217,6 +217,11 @@ func FilterNamespacesForRole(namespaces []*models.ServiceNamespace, role string)
 // The tenancyPath should be "tenantID/partitionID" to match the object ID
 // format used by FunctionChecker.Check().
 func BuildRoleTuples(tenancyPath, profileID, role string, namespaces []*models.ServiceNamespace) []security.RelationTuple {
+	// An empty relation would match every relation of the object in a Keto
+	// delete; there is no tuple for an unnamed role.
+	if role == "" {
+		return nil
+	}
 	supported := FilterNamespacesForRole(namespaces, role)
 	tuples := make([]security.RelationTuple, 0, len(supported)+1)
 
