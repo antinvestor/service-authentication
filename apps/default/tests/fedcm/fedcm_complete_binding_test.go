@@ -285,12 +285,24 @@ func (s *FedCMFlowSuite) signedInVictim(
 ) (*http.Client, string) {
 	t.Helper()
 	victim := newBrowser(t)
-	contact := "fedcm-victim-" + util.RandomAlphaNumericString(8) + "@example.com"
-	eventID := s.performFedCMColdStartLogin(t, ctx, victim, contact)
+	return victim, s.signIn(ctx, t, authServer, oauthCli, victim)
+}
+
+// signIn signs browser in to the IdP and returns its FedCM account id.
+func (s *FedCMFlowSuite) signIn(
+	ctx context.Context,
+	t *testing.T,
+	authServer *handlers.AuthServer,
+	oauthCli *tests.OAuth2TestClient,
+	browser *http.Client,
+) string {
+	t.Helper()
+	contact := "fedcm-user-" + util.RandomAlphaNumericString(8) + "@example.com"
+	eventID := s.performFedCMColdStartLogin(t, ctx, browser, contact)
 	code, err := oauthCli.GetVerificationCodeByLoginEventID(ctx, authServer, eventID)
 	require.NoError(t, err)
-	s.performFedCMVerify(t, ctx, victim, eventID, code)
-	return victim, s.doFedCMAccounts(t, ctx, victim).Accounts[0].ID
+	s.performFedCMVerify(t, ctx, browser, eventID, code)
+	return s.doFedCMAccounts(t, ctx, browser).Accounts[0].ID
 }
 
 // followToHydra follows a Hydra redirect in browser so Hydra can set its own
@@ -423,4 +435,54 @@ func (s *FedCMFlowSuite) TestFedCMComplete_ConcurrentPostsCompleteOnce() {
 		require.Equal(t, http.StatusUnauthorized, status)
 	}
 	require.Equal(t, 1, succeeded, "exactly one concurrent completion may sign in")
+}
+
+// TestFedCMComplete_LegitimateCompletionIsNotRemembered signs a user in to
+// client X through the login page's FedCM probe, then authorizes client Y in
+// the same browser. Hydra must not remember the FedCM login, so Y shows the
+// login page instead of skipping it.
+func (s *FedCMFlowSuite) TestFedCMComplete_LegitimateCompletionIsNotRemembered() {
+	t := s.T()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	authServer := s.Handler()
+	authServer.ResetLoginRateLimit(ctx, "127.0.0.1")
+	authServer.ResetLoginRateLimit(ctx, "::1")
+
+	setupCli := tests.NewOAuth2TestClient(authServer)
+	setupCli.SetAuthServiceURL(s.baseURL())
+	setupCli.SetTestingT(t)
+	callbackURI := s.baseURL() + "/_internal/fedcm-callback"
+	standardURI := s.baseURL() + "/oauth2/callback"
+	clientX, err := setupCli.CreateFedCMOAuth2Client(ctx, "fedcm_remember_x", standardURI, callbackURI)
+	require.NoError(t, err)
+	clientY, err := setupCli.CreateFedCMOAuth2Client(ctx, "fedcm_remember_y", standardURI, callbackURI)
+	require.NoError(t, err)
+
+	// One browser does everything: IdP sign-in, the login for X, then Y.
+	user := tests.NewOAuth2TestClient(authServer)
+	user.SetAuthServiceURL(s.baseURL())
+	user.Client.Transport = &loginStorageTransport{base: http.DefaultTransport}
+	accountID := s.signIn(ctx, t, authServer, setupCli, user.Client)
+
+	eventX := s.openLoginPageWith(ctx, t, user, clientX)
+	token := s.idAssertionFrom(ctx, t, user.Client, s.baseURL(), clientX.ClientID, accountID)
+	status, redirect := s.completeFedCM(ctx, t, user.Client, eventX, token)
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, redirect, "login_verifier=")
+	followToHydra(ctx, t, user.Client, user.HydraPublicURL, redirect)
+
+	loginURL, err := user.InitiateLoginFlow(ctx, clientY)
+	require.NoError(t, err)
+	parsed, err := url.Parse(loginURL)
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL()+parsed.RequestURI(), nil)
+	require.NoError(t, err)
+	resp, err := user.Client.Do(req)
+	require.NoError(t, err)
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode, "Y must show the login page, not skip it")
+	require.True(t, loginEventIDPattern.Match(body), "Y must render the login form")
 }
