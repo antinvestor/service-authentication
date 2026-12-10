@@ -496,6 +496,43 @@ extension type TenancyServiceClient (connect.Transport _transport) {
     );
   }
 
+  /// InviteMember gives a person, by email or phone, access to a partition
+  /// with the given roles. A profile is created for an unknown contact.
+  Future<tenancyv1tenancy.InviteMemberResponse> inviteMember(
+    tenancyv1tenancy.InviteMemberRequest input, {
+    connect.Headers? headers,
+    connect.AbortSignal? signal,
+    Function(connect.Headers)? onHeader,
+    Function(connect.Headers)? onTrailer,
+  }) {
+    return connect.Client(_transport).unary(
+      specs.TenancyService.inviteMember,
+      input,
+      signal: signal,
+      headers: headers,
+      onHeader: onHeader,
+      onTrailer: onTrailer,
+    );
+  }
+
+  /// SetAccessRoles replaces the role set of an access grant.
+  Future<tenancyv1tenancy.SetAccessRolesResponse> setAccessRoles(
+    tenancyv1tenancy.SetAccessRolesRequest input, {
+    connect.Headers? headers,
+    connect.AbortSignal? signal,
+    Function(connect.Headers)? onHeader,
+    Function(connect.Headers)? onTrailer,
+  }) {
+    return connect.Client(_transport).unary(
+      specs.TenancyService.setAccessRoles,
+      input,
+      signal: signal,
+      headers: headers,
+      onHeader: onHeader,
+      onTrailer: onTrailer,
+    );
+  }
+
   /// ListServiceNamespaces returns all registered service permission namespaces.
   Future<tenancyv1tenancy.ListServiceNamespacesResponse> listServiceNamespaces(
     tenancyv1tenancy.ListServiceNamespacesRequest input, {

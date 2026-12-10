@@ -1,3 +1,8 @@
+## 3.1.0
+
+- Add `InviteMember` and `SetAccessRoles` to `TenancyService`.
+- `AccessObject.roles` lists the role names held through an access.
+
 ## 3.0.0
 
 - Regenerated with protoc_plugin 25.1 / connect-dart 2.0; requires protobuf ^6.1.0, connectrpc ^2.0.0, Dart ^3.7. WKTs now come from package:protobuf.

@@ -75,6 +75,10 @@ abstract class TenancyServiceBase extends $pb.GeneratedService {
       $pb.ServerContext ctx, $3.ListAccessRoleRequest request);
   $async.Future<$3.RemoveAccessRoleResponse> removeAccessRole(
       $pb.ServerContext ctx, $3.RemoveAccessRoleRequest request);
+  $async.Future<$3.InviteMemberResponse> inviteMember(
+      $pb.ServerContext ctx, $3.InviteMemberRequest request);
+  $async.Future<$3.SetAccessRolesResponse> setAccessRoles(
+      $pb.ServerContext ctx, $3.SetAccessRolesRequest request);
   $async.Future<$3.ListServiceNamespacesResponse> listServiceNamespaces(
       $pb.ServerContext ctx, $3.ListServiceNamespacesRequest request);
   $async.Future<$3.GrantPermissionResponse> grantPermission(
@@ -138,6 +142,10 @@ abstract class TenancyServiceBase extends $pb.GeneratedService {
         return $3.ListAccessRoleRequest();
       case 'RemoveAccessRole':
         return $3.RemoveAccessRoleRequest();
+      case 'InviteMember':
+        return $3.InviteMemberRequest();
+      case 'SetAccessRoles':
+        return $3.SetAccessRolesRequest();
       case 'ListServiceNamespaces':
         return $3.ListServiceNamespacesRequest();
       case 'GrantPermission':
@@ -210,6 +218,10 @@ abstract class TenancyServiceBase extends $pb.GeneratedService {
         return listAccessRole(ctx, request as $3.ListAccessRoleRequest);
       case 'RemoveAccessRole':
         return removeAccessRole(ctx, request as $3.RemoveAccessRoleRequest);
+      case 'InviteMember':
+        return inviteMember(ctx, request as $3.InviteMemberRequest);
+      case 'SetAccessRoles':
+        return setAccessRoles(ctx, request as $3.SetAccessRolesRequest);
       case 'ListServiceNamespaces':
         return listServiceNamespaces(
             ctx, request as $3.ListServiceNamespacesRequest);
