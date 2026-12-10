@@ -145,6 +145,27 @@ func TestThemeFor(t *testing.T) {
 	require.Equal(t, "#111827", yellow.OnPrimary, "a light brand colour gets dark text")
 	navy := branding.ThemeFor("#0b1f4d")
 	require.Equal(t, "#ffffff", navy.OnPrimary)
+	require.Equal(t, "rgba(15, 133, 52, 0.35)", string(stawi.Ring))
+
+	// Hover and pressed shades keep the text at least as readable.
+	for _, c := range []string{"#0f8534", "#ffd400", "#8a8a8a", "#1d4ed8", "#0b1f4d", "#ffffff", "#000000"} {
+		th := branding.ThemeFor(c)
+		for _, mode := range []struct {
+			base, on string
+			shades   []string
+		}{
+			{th.Primary, th.OnPrimary, []string{th.Hover, th.Active}},
+			{th.DarkPrimary, th.DarkOnPrimary, []string{th.DarkHover, th.DarkActive}},
+		} {
+			base, ok := branding.ContrastHex(mode.base, mode.on)
+			require.True(t, ok)
+			for _, shade := range mode.shades {
+				got, ok := branding.ContrastHex(shade, mode.on)
+				require.True(t, ok)
+				require.GreaterOrEqual(t, got+1e-9, base, "%s: %s on %s", c, mode.on, shade)
+			}
+		}
+	}
 }
 
 type slowGetter struct {

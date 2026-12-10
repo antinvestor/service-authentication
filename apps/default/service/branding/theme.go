@@ -16,6 +16,7 @@ package branding
 
 import (
 	"fmt"
+	"html/template"
 	"math"
 	"strconv"
 )
@@ -24,8 +25,11 @@ import (
 // as plain hex (no CSS colour mixing, which older phone browsers lack), with a
 // text colour on each background chosen for contrast.
 type Theme struct {
-	Primary, Hover, Active, Ring, OnPrimary                     string
-	DarkPrimary, DarkHover, DarkActive, DarkRing, DarkOnPrimary string
+	Primary, Hover, Active, OnPrimary                 string
+	DarkPrimary, DarkHover, DarkActive, DarkOnPrimary string
+	// Ring and DarkRing are rgba() focus-ring colours, built only from
+	// parsed numbers (html/template would otherwise refuse the parentheses).
+	Ring, DarkRing template.CSS
 }
 
 const (
@@ -88,8 +92,19 @@ func textOn(bg rgb) string {
 	return darkText
 }
 
-func ring(c rgb, alpha float64) string {
-	return fmt.Sprintf("rgba(%d, %d, %d, %.2f)", int(c.r), int(c.g), int(c.b), alpha)
+func ring(c rgb, alpha float64) template.CSS {
+	//nolint:gosec // built only from clamped numbers
+	return template.CSS(fmt.Sprintf("rgba(%d, %d, %d, %.2f)", int(math.Round(c.r)), int(math.Round(c.g)), int(math.Round(c.b)), alpha))
+}
+
+// states are the hover and active shades of bg: moved away from the text
+// colour on it, so the text stays at least as readable as on bg.
+func states(bg rgb, text string) (hover, active rgb) {
+	towards := rgb{}
+	if text == darkText {
+		towards = rgb{255, 255, 255}
+	}
+	return bg.mix(towards, 0.85), bg.mix(towards, 0.72)
 }
 
 // ThemeFor derives the page colours from primary; zero when primary is not
@@ -99,13 +114,25 @@ func ThemeFor(primary string) Theme {
 	if !ok {
 		return Theme{}
 	}
-	black, white := rgb{}, rgb{255, 255, 255}
-	hover, active := p.mix(black, 0.85), p.mix(black, 0.72)
+	white := rgb{255, 255, 255}
+	on := textOn(p)
+	hover, active := states(p, on)
 	dark := p.mix(white, 0.7)
-	darkHover, darkActive := p.mix(white, 0.55), p
+	darkOn := textOn(dark)
+	darkHover, darkActive := states(dark, darkOn)
 	return Theme{
-		Primary: p.hex(), Hover: hover.hex(), Active: active.hex(), Ring: ring(p, 0.35), OnPrimary: textOn(p),
+		Primary: p.hex(), Hover: hover.hex(), Active: active.hex(), Ring: ring(p, 0.35), OnPrimary: on,
 		DarkPrimary: dark.hex(), DarkHover: darkHover.hex(), DarkActive: darkActive.hex(),
-		DarkRing: ring(dark, 0.45), DarkOnPrimary: textOn(dark),
+		DarkRing: ring(dark, 0.45), DarkOnPrimary: darkOn,
 	}
+}
+
+// ContrastHex is the WCAG contrast ratio of two #rrggbb colours.
+func ContrastHex(a, b string) (float64, bool) {
+	ca, okA := parseHex(a)
+	cb, okB := parseHex(b)
+	if !okA || !okB {
+		return 0, false
+	}
+	return contrast(ca, cb), true
 }

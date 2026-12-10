@@ -52,6 +52,8 @@ func TestLoginPageShowsPartitionBranding(t *testing.T) {
 	require.Contains(t, html, "You are signing in to <strong>Stawi CV</strong>")
 	require.Contains(t, html, "--auth-primary: #0f8534")
 	require.NotContains(t, html, "-mix(", "plain colours for older phone browsers")
+	require.Contains(t, html, "--auth-focus-ring: 0 0 0 3px rgba(15, 133, 52, 0.35)")
+	require.NotContains(t, html, "ZgotmplZ", "every theme value survives the template's CSS filter")
 	require.Contains(t, html, "opens in a new tab")
 }
 
