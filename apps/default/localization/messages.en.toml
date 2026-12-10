@@ -243,3 +243,13 @@ one = "The security check is temporarily unavailable. Please try again in a mome
 
 [error_account_not_allowed]
 one = "This account cannot log in through the web interface."
+
+# Phone sign-in availability
+[label_email]
+one = "Email"
+
+[placeholder_email]
+one = "email@example.com"
+
+[notice_phone_login_coming_soon]
+one = "Phone sign-in is coming soon — please use your email for now."

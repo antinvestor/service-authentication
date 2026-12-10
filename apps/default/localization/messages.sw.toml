@@ -232,3 +232,13 @@ one = "Hatukuweza kuthibitisha kuwa wewe ni binadamu. Tafadhali kamilisha ukaguz
 
 [error_turnstile_unavailable]
 one = "Ukaguzi wa usalama haupatikani kwa sasa. Tafadhali jaribu tena baada ya muda mfupi."
+
+# Phone sign-in availability
+[label_email]
+one = "Barua pepe"
+
+[placeholder_email]
+one = "barua@mfano.com"
+
+[notice_phone_login_coming_soon]
+one = "Kuingia kwa simu kunakuja hivi karibuni — tafadhali tumia barua pepe yako kwa sasa."

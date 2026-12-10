@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antinvestor/service-authentication/apps/default/service/handlers"
 	"github.com/antinvestor/service-authentication/apps/default/service/turnstile"
 	"github.com/antinvestor/service-authentication/apps/default/tests"
 	"github.com/pitabwire/frame/v3/frametests/definition"
@@ -81,11 +82,19 @@ type turnstileFlow struct {
 	client  *tests.OAuth2TestClient
 	baseURL string
 	login   string // path + query of the login page (with login_challenge)
+	ctx     context.Context
+	server  *handlers.AuthServer
 }
 
 // newTurnstileFlow starts a service with the given Turnstile env, serves it
 // on its own listener and opens a Hydra login challenge against it.
 func (suite *LoginTurnstileTestSuite) newTurnstileFlow(t *testing.T, dep *definition.DependencyOption, env map[string]string) *turnstileFlow {
+	return newLoginFormFlow(t, &suite.BaseTestSuite, dep, env)
+}
+
+// newLoginFormFlow starts a service with env set, serves it on its own
+// listener and opens a Hydra login challenge against it.
+func newLoginFormFlow(t *testing.T, suite *tests.BaseTestSuite, dep *definition.DependencyOption, env map[string]string) *turnstileFlow {
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
@@ -108,7 +117,7 @@ func (suite *LoginTurnstileTestSuite) newTurnstileFlow(t *testing.T, dep *defini
 	require.NoError(t, err)
 	require.Equal(t, "/s/login", u.Path)
 
-	return &turnstileFlow{client: oc, baseURL: srv.URL, login: u.RequestURI()}
+	return &turnstileFlow{client: oc, baseURL: srv.URL, login: u.RequestURI(), ctx: ctx, server: authServer}
 }
 
 // loginPage loads the login page and returns its HTML and login event id.
