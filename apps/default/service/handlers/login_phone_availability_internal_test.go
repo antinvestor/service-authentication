@@ -18,7 +18,10 @@ import (
 	"bytes"
 	"testing"
 
+	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	"github.com/antinvestor/service-authentication/apps/default/config"
+	"github.com/antinvestor/service-authentication/apps/default/service/models"
+	"github.com/pitabwire/frame/v3/data"
 	"github.com/stretchr/testify/require"
 )
 
@@ -61,6 +64,8 @@ func TestRefusesPhoneContact(t *testing.T) {
 		{name: "platform on accepts phone", cfg: on, partition: "p-on", contact: "+254712345678", want: false},
 		{name: "disabled partition refuses phone", cfg: on, partition: "p-off", contact: "+254712345678", want: true},
 		{name: "disabled partition accepts email", cfg: on, partition: "p-off", contact: "jane@example.com", want: false},
+		{name: "partition unknown while some are off fails closed", cfg: on, partition: "", contact: "+254712345678", want: true},
+		{name: "partition unknown, no partition list: platform decides", cfg: &config.AuthenticationConfig{AuthPhoneLoginEnabled: true}, partition: "", contact: "+254712345678", want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,4 +134,39 @@ func TestFedCMLoginPagePhoneSignInStates(t *testing.T) {
 	require.Contains(t, off, `type="email"`)
 	require.Contains(t, off, `name="contact"`)
 	require.NotContains(t, off, "Email or Phone")
+}
+
+func TestRefusesPhoneResend(t *testing.T) {
+	off := &config.AuthenticationConfig{AuthPhoneLoginEnabled: false}
+	on := &config.AuthenticationConfig{AuthPhoneLoginEnabled: true, AuthPhoneLoginDisabledPartitions: []string{"p-off"}}
+	event := func(clientID, partition, contactType string) *models.LoginEvent {
+		e := &models.LoginEvent{ClientID: clientID, Properties: data.JSONMap{}}
+		e.PartitionID = partition
+		if contactType != "" {
+			e.Properties[loginEventPropertyContactType] = contactType
+		}
+		return e
+	}
+	phone := profilev1.ContactType_MSISDN.String()
+	email := profilev1.ContactType_EMAIL.String()
+	tests := []struct {
+		name string
+		cfg  *config.AuthenticationConfig
+		evt  *models.LoginEvent
+		want bool
+	}{
+		{name: "nil event", cfg: off, evt: nil, want: false},
+		{name: "platform off, phone", cfg: off, evt: event("c1", "p1", phone), want: true},
+		{name: "platform off, email", cfg: off, evt: event("c1", "p1", email), want: false},
+		{name: "platform off, contact type not recorded", cfg: off, evt: event("c1", "p1", ""), want: false},
+		{name: "platform on, phone", cfg: on, evt: event("c1", "p1", phone), want: false},
+		{name: "partition off, phone", cfg: on, evt: event("c1", "p-off", phone), want: true},
+		{name: "fedcm cold start follows the platform switch", cfg: on, evt: event("", "", phone), want: false},
+		{name: "fedcm cold start, platform off", cfg: off, evt: event("", "", phone), want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, refusesPhoneResend(tt.cfg, tt.evt))
+		})
+	}
 }

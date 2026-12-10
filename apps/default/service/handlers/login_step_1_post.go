@@ -61,6 +61,15 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 
 	// Step 2.1: Phone sign-in needs a deliverable phone channel. Refuse a
 	// phone number before any contact is created or code is sent.
+	if loginEvt.PartitionID == "" && hasDisabledPartitions(h.config) {
+		// Only the partition list needs the partition; resolve it now
+		// rather than refuse a phone for want of it.
+		if tid, pid, hydraErr := h.tenancyIDsFromHydraClient(parent, loginEvt.ClientID); hydraErr == nil {
+			applyLoginEventTenancy(loginEvt, tid, pid)
+		} else {
+			log.WithError(hydraErr).Debug("login partition unresolved for phone sign-in check")
+		}
+	}
 	if refusesPhoneContact(h.config, loginEvt.PartitionID, contactDetail) {
 		log.WithField("partition_id", loginEvt.PartitionID).Info("phone sign-in refused: no phone channel")
 		http.Redirect(rw, req, "/s/login?login_challenge="+url.QueryEscape(loginEvt.LoginChallengeID)+"&error="+loginErrorPhoneUnavailable, http.StatusSeeOther)
@@ -162,7 +171,8 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 		return nil
 	}
 
-	loginEvent, err := h.storeLoginAttempt(parent, loginEvt, models.LoginSourceDirect, profileID, contactID, resp.GetId(), nil)
+	loginEvent, err := h.storeLoginAttempt(parent, loginEvt, models.LoginSourceDirect, profileID, contactID, resp.GetId(),
+		map[string]any{loginEventPropertyContactType: contactType.String()})
 	if err != nil {
 		log.WithError(err).Error("failed to store login attempt")
 		http.Redirect(rw, req, internalRedirectLinkToSignIn, http.StatusSeeOther)

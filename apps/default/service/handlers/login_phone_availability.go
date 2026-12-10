@@ -17,7 +17,9 @@ package handlers
 import (
 	"strings"
 
+	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	aconfig "github.com/antinvestor/service-authentication/apps/default/config"
+	"github.com/antinvestor/service-authentication/apps/default/service/models"
 	"github.com/antinvestor/service-authentication/apps/default/utils"
 )
 
@@ -27,8 +29,8 @@ import (
 const loginPayloadPhoneLoginComingSoon = "phoneLoginComingSoon"
 
 // phoneLoginAvailable reports whether a sign-in code can reach a phone for
-// partitionID. An empty partitionID (tenancy not resolved yet, FedCM cold
-// start) follows the platform switch alone.
+// partitionID. An empty partitionID is a flow with no partition (FedCM cold
+// start): the platform switch alone decides.
 func phoneLoginAvailable(cfg *aconfig.AuthenticationConfig, partitionID string) bool {
 	if cfg == nil {
 		return true
@@ -48,11 +50,54 @@ func phoneLoginAvailable(cfg *aconfig.AuthenticationConfig, partitionID string) 
 	return true
 }
 
+// phoneLoginAvailableForLogin is phoneLoginAvailable for an OAuth login,
+// which always belongs to a partition: when the partition is not known and
+// some partitions have phone sign-in off, it fails closed.
+func phoneLoginAvailableForLogin(cfg *aconfig.AuthenticationConfig, partitionID string) bool {
+	if cfg != nil && strings.TrimSpace(partitionID) == "" && hasDisabledPartitions(cfg) {
+		return false
+	}
+	return phoneLoginAvailable(cfg, partitionID)
+}
+
+func hasDisabledPartitions(cfg *aconfig.AuthenticationConfig) bool {
+	for _, p := range cfg.AuthPhoneLoginDisabledPartitions {
+		if strings.TrimSpace(p) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // refusesPhoneContact reports whether contact is a phone number that cannot
-// be used to sign in for partitionID.
+// be used to sign in to an OAuth login of partitionID.
 func refusesPhoneContact(cfg *aconfig.AuthenticationConfig, partitionID, contact string) bool {
-	if phoneLoginAvailable(cfg, partitionID) {
+	if phoneLoginAvailableForLogin(cfg, partitionID) {
 		return false
 	}
 	return utils.GetContactType(strings.TrimSpace(contact)) == utils.ContactTypePhone
+}
+
+// loginEventPropertyContactType records the contact type a code was sent to,
+// so a resend can be refused for a phone once phone sign-in is off.
+const loginEventPropertyContactType = "contact_type"
+
+// refusesPhoneResend reports whether a resend for loginEvt would send a code
+// to a phone while phone sign-in is off for its flow.
+func refusesPhoneResend(cfg *aconfig.AuthenticationConfig, loginEvt *models.LoginEvent) bool {
+	if loginEvt == nil || loginEvt.Properties.GetString(loginEventPropertyContactType) != profilev1.ContactType_MSISDN.String() {
+		return false
+	}
+	if loginEvt.ClientID == "" {
+		return !phoneLoginAvailable(cfg, "")
+	}
+	return !phoneLoginAvailableForLogin(cfg, loginEvt.PartitionID)
+}
+
+// profileContactTypeOf maps a validated contact type to the profile service's.
+func profileContactTypeOf(ct utils.ContactType) profilev1.ContactType {
+	if ct == utils.ContactTypePhone {
+		return profilev1.ContactType_MSISDN
+	}
+	return profilev1.ContactType_EMAIL
 }

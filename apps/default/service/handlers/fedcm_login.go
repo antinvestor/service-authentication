@@ -137,6 +137,7 @@ func (h *AuthServer) FedCMLoginSubmit(rw http.ResponseWriter, req *http.Request)
 		Properties: map[string]any{
 			fedcmColdStartProperty:        "1",
 			loginEventPropertyLoginSource: string(models.LoginSourceDirect),
+			loginEventPropertyContactType: profileContactTypeOf(contactType).String(),
 		},
 	}
 	loginEvt.ID = util.IDString()

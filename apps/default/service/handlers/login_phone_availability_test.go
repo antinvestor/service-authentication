@@ -15,7 +15,11 @@
 package handlers_test
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"math/rand/v2"
 	"net/url"
 	"testing"
@@ -91,5 +95,44 @@ func (s *LoginPhoneAvailabilityTestSuite) TestPhoneChannelAvailableAcceptsPhone(
 		require.NotContains(t, html, phoneComingSoonNotice)
 
 		requireVerificationRedirect(t, flow.submit(t, eventID, randomPhone(), "", nil), eventID)
+
+		// Phone sign-in switched off while this code is pending: a resend
+		// no longer sends a code to the phone.
+		t.Setenv("AUTH_PHONE_LOGIN_ENABLED", "false")
+		ctx, offServer, _ := s.CreateService(t, dep)
+		off := httptest.NewServer(offServer.SetupRouterV1(ctx))
+		t.Cleanup(off.Close)
+
+		status, body := postResend(t, flow.client.Client, off.URL, eventID)
+		require.Equal(t, http.StatusConflict, status, body)
+		require.Contains(t, body, "Phone sign-in is coming soon")
 	})
+}
+
+func (s *LoginPhoneAvailabilityTestSuite) TestEmailResendUnaffectedWhenPhoneOff() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		flow := newLoginFormFlow(t, &s.BaseTestSuite, dep, map[string]string{
+			"AUTH_PHONE_LOGIN_ENABLED": "false",
+		})
+		_, eventID := flow.loginPage(t, "")
+		requireVerificationRedirect(t, flow.submit(t, eventID, contactFor("resend"), "", nil), eventID)
+
+		status, body := postResend(t, flow.client.Client, flow.baseURL, eventID)
+		require.NotEqual(t, http.StatusConflict, status, body)
+		require.NotContains(t, body, "coming soon")
+	})
+}
+
+func postResend(t *testing.T, cli *http.Client, baseURL, eventID string) (int, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), HandlerOperationTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/s/verify/contact/"+eventID+"/resend", nil)
+	require.NoError(t, err)
+	resp, err := cli.Do(req)
+	require.NoError(t, err)
+	defer util.CloseAndLogOnError(ctx, resp.Body)
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, string(raw)
 }
