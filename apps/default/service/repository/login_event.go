@@ -134,6 +134,47 @@ func (r *loginEventRepository) ClaimWorkspaceSelection(ctx context.Context, id s
 	return result.RowsAffected == 1, nil
 }
 
+// ClaimFedCMCompletion consumes the login event for a FedCM completion. A
+// conditional update claims a persisted, unclaimed row; otherwise the event is
+// inserted already claimed, and the primary key lets only one insert win.
+func (r *loginEventRepository) ClaimFedCMCompletion(
+	ctx context.Context,
+	loginEvent *models.LoginEvent,
+	at time.Time,
+) (bool, error) {
+	if loginEvent == nil || loginEvent.GetID() == "" {
+		return false, errors.New("login event id is required")
+	}
+	result := scopeLoginEventQuery(ctx, r.Pool().DB(ctx, false)).
+		Table("login_events").
+		Where("id = ? AND fedcm_completed_at IS NULL", loginEvent.GetID()).
+		UpdateColumn("fedcm_completed_at", at)
+	if result.Error != nil {
+		return false, fmt.Errorf("claim fedcm completion: %w", result.Error)
+	}
+	if result.RowsAffected == 1 {
+		loginEvent.FedCMCompletedAt = &at
+		return true, nil
+	}
+
+	if err := enforceLoginEventWriteTenancy(ctx, loginEvent); err != nil {
+		return false, err
+	}
+	claimed := *loginEvent
+	claimed.FedCMCompletedAt = &at
+	inserted := r.Pool().DB(ctx, false).
+		Clauses(clause.OnConflict{DoNothing: true}).
+		Create(&claimed)
+	if inserted.Error != nil {
+		return false, fmt.Errorf("persist fedcm completion: %w", inserted.Error)
+	}
+	if inserted.RowsAffected != 1 {
+		return false, nil
+	}
+	loginEvent.FedCMCompletedAt = &at
+	return true, nil
+}
+
 func (r *loginEventRepository) Create(ctx context.Context, loginEvent *models.LoginEvent) error {
 	if err := enforceLoginEventWriteTenancy(ctx, loginEvent); err != nil {
 		return err

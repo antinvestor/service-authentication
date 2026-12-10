@@ -78,7 +78,7 @@ func newBrowser(t *testing.T) *http.Client {
 
 var loginEventIDPattern = regexp.MustCompile(`/s/login/([a-zA-Z0-9_-]+)/post`)
 
-// openLoginPage starts a Hydra authorization for client and loads the
+// openLoginPage starts a fresh Hydra authorization for client and loads the
 // resulting /s/login page in browser, returning the login event it created.
 func (s *FedCMFlowSuite) openLoginPage(
 	ctx context.Context,
@@ -91,6 +91,25 @@ func (s *FedCMFlowSuite) openLoginPage(
 	oauthCli.ClearSession()
 	loginURL, err := oauthCli.InitiateLoginFlow(ctx, client)
 	require.NoError(t, err)
+	return s.loadLoginPage(ctx, t, browser, loginURL)
+}
+
+// openLoginPageWith runs the whole authorization in one browser, keeping its
+// Hydra cookies, the way a single real browser does.
+func (s *FedCMFlowSuite) openLoginPageWith(
+	ctx context.Context,
+	t *testing.T,
+	browser *tests.OAuth2TestClient,
+	client *tests.OAuth2Client,
+) string {
+	t.Helper()
+	loginURL, err := browser.InitiateLoginFlow(ctx, client)
+	require.NoError(t, err)
+	return s.loadLoginPage(ctx, t, browser.Client, loginURL)
+}
+
+func (s *FedCMFlowSuite) loadLoginPage(ctx context.Context, t *testing.T, browser *http.Client, loginURL string) string {
+	t.Helper()
 	parsed, err := url.Parse(loginURL)
 	require.NoError(t, err)
 	require.NotEmpty(t, parsed.Query().Get("login_challenge"))
@@ -118,22 +137,39 @@ func (s *FedCMFlowSuite) completeFedCM(
 	idToken string,
 ) (int, string) {
 	t.Helper()
-	payload, err := json.Marshal(map[string]string{"id_token": idToken})
+	status, redirect, err := s.postCompletion(ctx, browser, loginEventID, idToken)
 	require.NoError(t, err)
+	return status, redirect
+}
+
+func (s *FedCMFlowSuite) postCompletion(
+	ctx context.Context,
+	browser *http.Client,
+	loginEventID string,
+	idToken string,
+) (int, string, error) {
+	payload, err := json.Marshal(map[string]string{"id_token": idToken})
+	if err != nil {
+		return 0, "", err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		s.baseURL()+"/s/login/"+loginEventID+"/fedcm-complete", bytes.NewReader(payload))
-	require.NoError(t, err)
+	if err != nil {
+		return 0, "", err
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", s.baseURL())
 
 	resp, err := browser.Do(req)
-	require.NoError(t, err)
+	if err != nil {
+		return 0, "", err
+	}
 	defer func() { _ = resp.Body.Close() }()
 	var out struct {
 		RedirectURL string `json:"redirect_url"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&out)
-	return resp.StatusCode, out.RedirectURL
+	return resp.StatusCode, out.RedirectURL, nil
 }
 
 // TestFedCMComplete_BindsClientBrowserAndSingleUse covers the login page's
@@ -161,13 +197,7 @@ func (s *FedCMFlowSuite) TestFedCMComplete_BindsClientBrowserAndSingleUse() {
 	require.NoError(t, err)
 
 	// The victim signs in to the IdP once, so id-assertion can mint tokens.
-	victim := newBrowser(t)
-	contact := "fedcm-complete-" + util.RandomAlphaNumericString(8) + "@example.com"
-	coldStartEventID := s.performFedCMColdStartLogin(t, ctx, victim, contact)
-	code, err := oauthCli.GetVerificationCodeByLoginEventID(ctx, authServer, coldStartEventID)
-	require.NoError(t, err)
-	s.performFedCMVerify(t, ctx, victim, coldStartEventID, code)
-	accountID := s.doFedCMAccounts(t, ctx, victim).Accounts[0].ID
+	victim, accountID := s.signedInVictim(ctx, t, authServer, oauthCli)
 
 	t.Run("an id_token issued to another client is refused", func(t *testing.T) {
 		eventA := s.openLoginPage(ctx, t, oauthCli, clientA, victim)
@@ -209,4 +239,188 @@ func (s *FedCMFlowSuite) TestFedCMComplete_BindsClientBrowserAndSingleUse() {
 		require.Equal(t, http.StatusUnauthorized, status)
 		require.Empty(t, redirect)
 	})
+}
+
+// idAssertionFrom is doFedCMIdAssertion with the Origin header of the relying
+// party page that called navigator.credentials.get.
+func (s *FedCMFlowSuite) idAssertionFrom(
+	ctx context.Context,
+	t *testing.T,
+	browser *http.Client,
+	origin string,
+	clientID string,
+	accountID string,
+) string {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{
+		"client_id":  clientID,
+		"nonce":      "nonce-" + util.RandomAlphaNumericString(8),
+		"account_id": accountID,
+	})
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.baseURL()+"/fedcm/id-assertion", bytes.NewReader(payload))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Dest", "webidentity")
+	req.Header.Set("Origin", origin)
+	resp, err := browser.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var out struct {
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+	require.NotEmpty(t, out.Token)
+	return out.Token
+}
+
+// signedInVictim signs a fresh browser in to the IdP and returns it with its
+// FedCM account id.
+func (s *FedCMFlowSuite) signedInVictim(
+	ctx context.Context,
+	t *testing.T,
+	authServer *handlers.AuthServer,
+	oauthCli *tests.OAuth2TestClient,
+) (*http.Client, string) {
+	t.Helper()
+	victim := newBrowser(t)
+	contact := "fedcm-victim-" + util.RandomAlphaNumericString(8) + "@example.com"
+	eventID := s.performFedCMColdStartLogin(t, ctx, victim, contact)
+	code, err := oauthCli.GetVerificationCodeByLoginEventID(ctx, authServer, eventID)
+	require.NoError(t, err)
+	s.performFedCMVerify(t, ctx, victim, eventID, code)
+	return victim, s.doFedCMAccounts(t, ctx, victim).Accounts[0].ID
+}
+
+// followToHydra follows a Hydra redirect in browser so Hydra can set its own
+// session cookies, as a browser does after a login is accepted.
+func followToHydra(ctx context.Context, t *testing.T, browser *http.Client, hydraPublicURL, redirect string) {
+	t.Helper()
+	target, err := url.Parse(redirect)
+	require.NoError(t, err)
+	public, err := url.Parse(hydraPublicURL)
+	require.NoError(t, err)
+	target.Scheme, target.Host = public.Scheme, public.Host
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	require.NoError(t, err)
+	resp, err := browser.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+}
+
+// TestFedCMComplete_RefusesRelyingPartyTokensAndNeverRemembersThem covers the
+// remembered-session escalation: the owner of client X can obtain a user's
+// id_token for X on its own site. Completing a login with it in the owner's
+// browser must neither succeed nor leave a Hydra session behind that
+// auto-signs that browser in to another client Y.
+func (s *FedCMFlowSuite) TestFedCMComplete_RefusesRelyingPartyTokensAndNeverRemembersThem() {
+	t := s.T()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	authServer := s.Handler()
+	authServer.ResetLoginRateLimit(ctx, "127.0.0.1")
+	authServer.ResetLoginRateLimit(ctx, "::1")
+
+	setupCli := tests.NewOAuth2TestClient(authServer)
+	setupCli.SetAuthServiceURL(s.baseURL())
+	setupCli.SetTestingT(t)
+	const rpOrigin = "http://rp-x.example.test"
+	callbackURI := s.baseURL() + "/_internal/fedcm-callback"
+	clientX, err := setupCli.CreateFedCMOAuth2Client(ctx, "fedcm_rp_x", rpOrigin+"/callback", callbackURI)
+	require.NoError(t, err)
+	clientY, err := setupCli.CreateFedCMOAuth2Client(ctx, "fedcm_rp_y", s.baseURL()+"/oauth2/callback", callbackURI)
+	require.NoError(t, err)
+
+	victimBrowser, accountID := s.signedInVictim(ctx, t, authServer, setupCli)
+	// The victim visits X's site; X's page receives the victim's id_token.
+	victimToken := s.idAssertionFrom(ctx, t, victimBrowser, rpOrigin, clientX.ClientID, accountID)
+
+	// X's owner drives its own browser through a login for X.
+	owner := tests.NewOAuth2TestClient(authServer)
+	owner.SetAuthServiceURL(s.baseURL())
+	owner.Client.Transport = &loginStorageTransport{base: http.DefaultTransport}
+	ownerEvent := s.openLoginPageWith(ctx, t, owner, clientX)
+
+	status, redirect := s.completeFedCM(ctx, t, owner.Client, ownerEvent, victimToken)
+	require.Equal(t, http.StatusUnauthorized, status, "a token minted for a relying party page must not complete an IdP login")
+	if redirect != "" {
+		followToHydra(ctx, t, owner.Client, owner.HydraPublicURL, redirect)
+	}
+
+	// The owner's browser now authorizes Y: Hydra must not skip the login.
+	loginURL, err := owner.InitiateLoginFlow(ctx, clientY)
+	require.NoError(t, err)
+	parsed, err := url.Parse(loginURL)
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL()+parsed.RequestURI(), nil)
+	require.NoError(t, err)
+	resp, err := owner.Client.Do(req)
+	require.NoError(t, err)
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode, "Y must show the login page, not skip it")
+	require.True(t, loginEventIDPattern.Match(body), "Y must render the login form")
+}
+
+// TestFedCMComplete_ConcurrentPostsCompleteOnce fires the same completion in
+// parallel: exactly one may sign in.
+func (s *FedCMFlowSuite) TestFedCMComplete_ConcurrentPostsCompleteOnce() {
+	t := s.T()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	authServer := s.Handler()
+	authServer.ResetLoginRateLimit(ctx, "127.0.0.1")
+	authServer.ResetLoginRateLimit(ctx, "::1")
+
+	oauthCli := tests.NewOAuth2TestClient(authServer)
+	oauthCli.SetAuthServiceURL(s.baseURL())
+	oauthCli.SetTestingT(t)
+	client, err := oauthCli.CreateFedCMOAuth2Client(ctx, "fedcm_concurrent",
+		s.baseURL()+"/oauth2/callback", s.baseURL()+"/_internal/fedcm-callback")
+	require.NoError(t, err)
+
+	victim, accountID := s.signedInVictim(ctx, t, authServer, oauthCli)
+
+	unknownStatus, _ := s.completeFedCM(ctx, t, victim, util.IDString(),
+		s.idAssertionFrom(ctx, t, victim, s.baseURL(), client.ClientID, accountID))
+	require.Equal(t, http.StatusUnauthorized, unknownStatus, "an unknown login event gets the same refusal")
+
+	event := s.openLoginPage(ctx, t, oauthCli, client, victim)
+	token := s.idAssertionFrom(ctx, t, victim, s.baseURL(), client.ClientID, accountID)
+
+	const attempts = 8
+	type outcome struct {
+		status int
+		err    error
+	}
+	outcomes := make(chan outcome, attempts)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range attempts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			status, _, err := s.postCompletion(ctx, victim, event, token)
+			outcomes <- outcome{status: status, err: err}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(outcomes)
+
+	succeeded := 0
+	for o := range outcomes {
+		require.NoError(t, o.err)
+		status := o.status
+		if status == http.StatusOK {
+			succeeded++
+			continue
+		}
+		require.Equal(t, http.StatusUnauthorized, status)
+	}
+	require.Equal(t, 1, succeeded, "exactly one concurrent completion may sign in")
 }
