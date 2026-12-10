@@ -160,6 +160,9 @@ type Access struct {
 	data.BaseModel
 	ProfileID string `gorm:"type:varchar(50);"`
 	State     int32
+	// RolesVersion is bumped by every role-set replacement on the access, in
+	// the same transaction, so concurrent replacements run one after another.
+	RolesVersion int64 `gorm:"not null;default:0" json:"-"`
 }
 
 func (a *Access) ToAPI(partitionObject *tenancyv1.PartitionObject) (*tenancyv1.AccessObject, error) {
