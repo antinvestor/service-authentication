@@ -66,6 +66,12 @@ func (h *AuthServer) FedCMCompleteLogin(w http.ResponseWriter, r *http.Request) 
 	if err != nil || ev == nil {
 		return h.refuseFedCMComplete(ctx, w, loginEventID, "", "unknown_login_event")
 	}
+	// The FedCM sign-in rests on the IdP session cookie alone; it never
+	// answers a request for re-authentication.
+	if reauth, _ := ev.Properties[loginEventPropertyReauthRequested].(bool); reauth {
+		log.Info("fedcm-complete: refused, re-authentication was requested")
+		return writeFedCMError(w, http.StatusForbidden, "login_required")
+	}
 
 	// The id_token must come from our own /fedcm/id-assertion called by our
 	// own login page, for this login event's OAuth client, posted from the

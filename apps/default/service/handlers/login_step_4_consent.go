@@ -436,7 +436,7 @@ func BuildUserTokenClaims(loginEvent *models.LoginEvent, subjectID, deviceID str
 		return nil, ErrIncompleteTenancyPair
 	}
 
-	return map[string]any{
+	claims := map[string]any{
 		"tenant_id":         tenantID,
 		"partition_id":      partitionID,
 		"access_id":         loginEvent.GetAccessID(),
@@ -447,7 +447,11 @@ func BuildUserTokenClaims(loginEvent *models.LoginEvent, subjectID, deviceID str
 		"roles":             roles,
 		"device_id":         deviceID,
 		"profile_id":        subjectID,
-	}, nil
+	}
+	if credentialAt, ok := propertyUnixSeconds(loginEvent.Properties[loginEventPropertyCredentialAt]); ok && credentialAt > 0 {
+		claims[claimCredentialAt] = credentialAt
+	}
+	return claims, nil
 }
 
 // extractLoginEventID extracts the login event ID from the consent context.
