@@ -542,6 +542,14 @@ func (suite *HandlersTestSuite) TestTokenEnrichmentUserAuthTime() {
 			wantAuthTime: float64(loginAt.Unix()),
 		},
 		{
+			name:         "credential time 0 falls back to Hydra's login time",
+			grantType:    "authorization_code",
+			extra:        userExtras(map[string]any{"credential_at": float64(0)}),
+			idTokenClaim: loginAt.Format(time.RFC3339Nano),
+			acr:          "2_factor",
+			wantAuthTime: float64(loginAt.Unix()),
+		},
+		{
 			name:         "a credential time never makes a non-fresh acr fresh",
 			grantType:    "authorization_code",
 			extra:        userExtras(map[string]any{"credential_at": float64(loginAt.Unix())}),
@@ -635,6 +643,83 @@ func (suite *HandlersTestSuite) TestTokenEnrichmentUserAuthTime() {
 					return
 				}
 				require.Equal(t, tc.wantAuthTime, got)
+			})
+		}
+	})
+}
+
+// TestTokenEnrichmentSlowPathAuthTime: when the session claims are
+// incomplete the hook rebuilds them from the login event; the rebuilt claims
+// keep the credential time, so a resumed login's auth_time is still the
+// credential's, not Hydra's later acceptance.
+func (suite *HandlersTestSuite) TestTokenEnrichmentSlowPathAuthTime() {
+	acceptedAt := time.Now().Truncate(time.Second)
+	credentialAt := acceptedAt.Add(-200 * time.Second)
+
+	suite.WithTestDependancies(suite.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, authServer, _ := suite.CreateService(t, dep)
+		server := httptest.NewServer(handlers2.RecoveryHandler(
+			handlers2.PrintRecoveryStack(true))(authServer.SetupRouterV1(ctx)))
+		defer server.Close()
+		client := &http.Client{Timeout: HandlerOperationTimeout}
+
+		cases := []struct {
+			name       string
+			eventProps data.JSONMap
+			extra      map[string]any
+		}{
+			{
+				name:       "credential time from the login event",
+				eventProps: data.JSONMap{"credential_at": credentialAt.Unix(), "login_source": "direct"},
+			},
+			{
+				name:       "credential time from the consent claims",
+				eventProps: data.JSONMap{"login_source": "direct"},
+				extra:      map[string]any{"credential_at": float64(credentialAt.Unix())},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				event := &models.LoginEvent{
+					ProfileID:  "profile-" + util.IDString(),
+					ContactID:  "contact-" + util.IDString(),
+					AccessID:   "access-" + util.IDString(),
+					Properties: tc.eventProps,
+				}
+				event.TenantID = "c2f4j7au6s7f91uqnojg"
+				event.PartitionID = "c2f4j7au6s7f91uqnokg"
+				event.ID = util.IDString()
+				require.NoError(t, authServer.LoginEventRepo().Create(ctx, event))
+
+				// Incomplete extras (no access_id) force the slow path.
+				extra := map[string]any{"session_id": event.GetID(), "profile_id": event.ProfileID}
+				for k, v := range tc.extra {
+					extra[k] = v
+				}
+				body, err := json.Marshal(map[string]any{
+					"session": map[string]any{
+						"id_token": map[string]any{"id_token_claims": map[string]any{
+							"sub": event.ProfileID, "acr": "2_factor", "auth_time": acceptedAt.Format(time.RFC3339),
+						}},
+						"extra": extra,
+					},
+					"request": map[string]any{"client_id": "slow-path-spa", "grant_types": []string{"authorization_code"}},
+				})
+				require.NoError(t, err)
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+					server.URL+"/webhook/enrich/access-token", bytes.NewReader(body))
+				require.NoError(t, err)
+				req.Header.Set("Content-Type", "application/json")
+				resp, err := client.Do(req)
+				require.NoError(t, err)
+				defer util.CloseAndLogOnError(ctx, resp.Body)
+				require.Equal(t, http.StatusOK, resp.StatusCode)
+
+				var response map[string]any
+				require.NoError(t, json.NewDecoder(resp.Body).Decode(&response))
+				accessToken := response["session"].(map[string]any)["access_token"].(map[string]any)
+				require.Equal(t, event.AccessID, accessToken["access_id"], "the slow path rebuilt the claims")
+				require.Equal(t, float64(credentialAt.Unix()), accessToken["auth_time"])
 			})
 		}
 	})

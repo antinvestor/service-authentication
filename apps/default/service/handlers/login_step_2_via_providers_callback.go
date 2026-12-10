@@ -303,12 +303,7 @@ func (h *AuthServer) completeProviderLogin(
 	// The acr is decided from the login request time the cached event still
 	// carries; storeLoginAttempt replaces its properties.
 	acr := providerLoginACR(loggedInUser.AuthTime, loginEvt.Properties)
-	attemptProps := make(map[string]any, len(loggedInUser.Raw)+1)
-	maps.Copy(attemptProps, loggedInUser.Raw)
-	attemptProps[loginEventPropertyACR] = acr
-	if acr == acrProviderVerified {
-		attemptProps[loginEventPropertyCredentialAt] = loggedInUser.AuthTime.Unix()
-	}
+	attemptProps := providerAttemptProperties(loggedInUser.Raw, acr, loggedInUser.AuthTime)
 
 	loginEvent, err := h.storeLoginAttempt(
 		ctx,
@@ -379,4 +374,38 @@ func (h *AuthServer) completeProviderLogin(
 	h.emitLoginCompleted(ctx, req, profileID, provider, loginEvt.ClientID)
 
 	return redirectURL, nil
+}
+
+// reservedLoginEventProperties are login-event properties this service sets
+// and reads (freshness, request time, workspace, roles, FedCM state). A
+// provider's claims never set them.
+var reservedLoginEventProperties = []string{
+	loginEventPropertyCredentialAt,
+	loginEventPropertyRequestedAt,
+	loginEventPropertyACR,
+	loginEventPropertyLoginSource,
+	loginEventPropertyReauthRequested,
+	loginEventPropertyReauthMaxAge,
+	loginEventPropertyFedCMNonce,
+	fedcmColdStartProperty,
+	loginEventPropertySelectedPartitionID,
+	loginEventPropertyContactType,
+	"roles",
+	"token_webhook",
+}
+
+// providerAttemptProperties builds a provider login attempt's properties: the
+// provider's claims without reserved keys, the acr the login is accepted with
+// and, for a provider_verified login, the credential time.
+func providerAttemptProperties(raw map[string]any, acr string, authTime time.Time) map[string]any {
+	props := make(map[string]any, len(raw)+2)
+	maps.Copy(props, raw)
+	for _, key := range reservedLoginEventProperties {
+		delete(props, key)
+	}
+	props[loginEventPropertyACR] = acr
+	if acr == acrProviderVerified {
+		props[loginEventPropertyCredentialAt] = authTime.Unix()
+	}
+	return props
 }

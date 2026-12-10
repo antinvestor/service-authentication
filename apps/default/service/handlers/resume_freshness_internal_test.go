@@ -94,6 +94,11 @@ func TestResumeFreshACR(t *testing.T) {
 			delete(ev.Properties, loginEventPropertyCredentialAt)
 			return ev
 		}, browserCtx, challenge, submitAt, ""},
+		{"4: credential time 0 is no credential", func() *models.LoginEvent {
+			ev := codeLogin()
+			ev.Properties[loginEventPropertyCredentialAt] = float64(0)
+			return ev
+		}, browserCtx, challenge, submitAt, ""},
 		{"4: no request time recorded", func() *models.LoginEvent {
 			ev := codeLogin()
 			delete(ev.Properties, loginEventPropertyRequestedAt)
@@ -138,4 +143,39 @@ func TestCarryRequestTime(t *testing.T) {
 	require.NotContains(t, props, loginEventPropertyFedCMNonce)
 
 	require.NotContains(t, carryLoginRequestProperties(nil, nil), loginEventPropertyRequestedAt)
+}
+
+// A provider's claims must not set login-event properties this service owns
+// (freshness, request time, workspace, roles, ...).
+func TestProviderAttemptProperties_StripsReservedKeys(t *testing.T) {
+	authTime := time.Unix(1796900000, 0)
+	raw := map[string]any{
+		"email":                               "a@b.c",
+		"sub":                                 "provider-sub",
+		loginEventPropertyCredentialAt:        float64(1),
+		loginEventPropertyRequestedAt:         float64(1),
+		loginEventPropertyACR:                 acrProviderVerified,
+		loginEventPropertyLoginSource:         "direct",
+		loginEventPropertyReauthRequested:     true,
+		loginEventPropertyReauthMaxAge:        float64(9),
+		loginEventPropertyFedCMNonce:          "n",
+		fedcmColdStartProperty:                true,
+		loginEventPropertySelectedPartitionID: "victim-partition",
+		loginEventPropertyContactType:         "EMAIL",
+		"roles":                               []any{"owner"},
+		"token_webhook":                       map[string]any{},
+	}
+
+	unverified := providerAttemptProperties(raw, acrProviderUnverified, authTime)
+	require.Equal(t, map[string]any{
+		"email": "a@b.c", "sub": "provider-sub", loginEventPropertyACR: acrProviderUnverified,
+	}, unverified)
+
+	verified := providerAttemptProperties(raw, acrProviderVerified, authTime)
+	require.Equal(t, acrProviderVerified, verified[loginEventPropertyACR])
+	require.Equal(t, authTime.Unix(), verified[loginEventPropertyCredentialAt])
+	require.NotContains(t, verified, loginEventPropertySelectedPartitionID)
+	require.NotContains(t, verified, "roles")
+	require.Equal(t, "a@b.c", raw["email"], "the provider claims are not modified")
+	require.Contains(t, raw, "roles", "the provider claims are not modified")
 }

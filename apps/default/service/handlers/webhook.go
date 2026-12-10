@@ -714,6 +714,14 @@ func (h *AuthServer) reconstructClaimsFromLoginEvent(
 		canonical["roles"] = []string{"user"}
 	}
 
+	// The credential time dates auth_time (see withLoginAuthTime); the login
+	// event is authoritative, the consent claims the fallback.
+	if credentialAt, ok := propertyUnixSeconds(loginEvent.Properties[loginEventPropertyCredentialAt]); ok && credentialAt > 0 {
+		canonical[claimCredentialAt] = credentialAt
+	} else if credentialAt, ok = propertyUnixSeconds(claims[claimCredentialAt]); ok && credentialAt > 0 {
+		canonical[claimCredentialAt] = credentialAt
+	}
+
 	if canonical["device_id"] == "" {
 		if deviceID := claimString(claims, "device_id"); deviceID != "" {
 			canonical["device_id"] = deviceID
