@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/antinvestor/service-authentication/apps/default/service/branding"
 
 	"buf.build/gen/go/antinvestor/device/connectrpc/go/v2/device/v1/devicev1connect"
@@ -554,9 +555,10 @@ func (h *AuthServer) deviceIDMiddleware(next http.Handler) http.Handler {
 		_, err := h.DeviceCli().Log(ctx, &req)
 		if err != nil {
 			util.Log(ctx).WithError(err).WithFields(map[string]any{
-				"device_id":  deviceID,
-				"session_id": sessionID,
-			}).Debug("device session log error")
+				"device_id":    deviceID,
+				"session_id":   sessionID,
+				"connect_code": connect.CodeOf(err).String(),
+			}).Warn("device session log failed")
 		}
 	}
 
