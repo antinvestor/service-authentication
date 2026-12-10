@@ -39,24 +39,6 @@ func isServiceAccountScoped(grantedScopes []string) bool {
 	return isInternalSystemScoped(grantedScopes) || isExternalSystemScoped(grantedScopes)
 }
 
-func isNonUserRole(roles any) bool {
-	switch typed := roles.(type) {
-	case []string:
-		return slices.Contains(typed, SATypeInternal) || slices.Contains(typed, SATypeExternal)
-	case []any:
-		for _, role := range typed {
-			roleName, ok := role.(string)
-			if !ok {
-				continue
-			}
-			if roleName == SATypeInternal || roleName == SATypeExternal {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // validateScopeMatchesSAType checks that the granted scope is consistent with the SA type.
 func validateScopeMatchesSAType(grantedScopes []string, saType string) error {
 	if !isServiceAccountScoped(grantedScopes) {

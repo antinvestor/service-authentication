@@ -16,6 +16,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/antinvestor/service-authentication/apps/default/service/models"
 	"github.com/pitabwire/frame/v3/datastore"
@@ -37,6 +38,13 @@ type LoginEventRepository interface {
 	GetMostRecentByProfileID(ctx context.Context, profileID string) (*models.LoginEvent, error)
 	// GetByOauth2SessionID retrieves the login event linked to a Hydra OAuth2 session
 	GetByOauth2SessionID(ctx context.Context, oauth2SessionID string) (*models.LoginEvent, error)
+	// ClaimWorkspaceSelection marks the login event consumed by a workspace
+	// selection. It reports false when the event was already consumed.
+	ClaimWorkspaceSelection(ctx context.Context, id string, at time.Time) (bool, error)
+	// ClaimFedCMCompletion marks the login event consumed by a FedCM
+	// completion, persisting it first if it only lived in the cache. It
+	// reports false when the event was already consumed.
+	ClaimFedCMCompletion(ctx context.Context, loginEvent *models.LoginEvent, at time.Time) (bool, error)
 }
 
 // ExternalIdentityRepository handles database operations for provider-scoped

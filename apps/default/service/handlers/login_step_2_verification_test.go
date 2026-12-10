@@ -22,6 +22,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -546,6 +548,165 @@ func (suite *LoginVerificationTestSuite) TestSkippedLoginFlow_AllowsDifferentOAu
 		require.NoError(t, err)
 		require.NotNil(t, secondTokenResult)
 		require.NotEmpty(t, secondTokenResult.AccessToken)
+	})
+}
+
+// extAuthTime returns the auth_time Hydra mirrors under the access token's
+// "ext" claim.
+func extAuthTime(t *testing.T, accessToken string) (float64, bool) {
+	t.Helper()
+	claims, err := decodeJWTClaims(accessToken)
+	require.NoError(t, err)
+	ext, ok := claims["ext"].(map[string]any)
+	require.True(t, ok, "the access token mirrors its extras under ext")
+	authTime, ok := ext["auth_time"].(float64)
+	return authTime, ok
+}
+
+// TestAccessTokenAuthTime_IsTheLoginTimeAndSurvivesRefresh runs a real
+// Hydra with this service's token hook: a credential login yields auth_time
+// (the login time) and a refresh a moment later keeps it unchanged.
+func (suite *LoginVerificationTestSuite) TestAccessTokenAuthTime_IsTheLoginTimeAndSurvivesRefresh() {
+	suite.WithTestDependancies(suite.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		testCtx := suite.SetupVerificationTest(t, dep)
+		defer suite.TeardownVerificationTest(testCtx)
+
+		opCtx, opCancel := context.WithTimeout(testCtx.Context, HandlerOperationTimeout)
+		defer opCancel()
+
+		before := time.Now().Add(-5 * time.Second).Unix()
+		contact := fmt.Sprintf("authtime-%d@example.com", time.Now().UnixNano())
+		tokenResult, err := testCtx.OAuth2Client.AcquireAccessTokenForContact(opCtx, t, suite.Handler(), contact, "Auth Time User")
+		require.NoError(t, err)
+
+		loginTime, ok := extAuthTime(t, tokenResult.AccessToken)
+		require.True(t, ok, "a credential login carries auth_time")
+
+		// The login event records the request and the verified code's time,
+		// which a workspace resume is judged against.
+		event, err := suite.Handler().LoginEventRepo().GetByID(opCtx, tokenResult.LoginEventID)
+		require.NoError(t, err)
+		unixProp := func(key string) int64 {
+			raw, present := event.Properties[key]
+			require.True(t, present, "%s must be recorded: %v", key, event.Properties)
+			n, parseErr := strconv.ParseInt(fmt.Sprint(raw), 10, 64)
+			require.NoError(t, parseErr, "%s must be unix seconds, got %T %v", key, raw, raw)
+			return n
+		}
+		require.GreaterOrEqual(t, unixProp("credential_at"), unixProp("requested_at"),
+			"the code was verified after the login request")
+		require.GreaterOrEqual(t, int64(loginTime), before)
+		require.LessOrEqual(t, int64(loginTime), time.Now().Add(5*time.Second).Unix())
+
+		time.Sleep(1500 * time.Millisecond)
+		refreshed, err := refreshTokenExchange(opCtx, testCtx.OAuth2Client, tokenResult.OAuth2Client, tokenResult.RefreshToken)
+		require.NoError(t, err)
+		refreshedTime, ok := extAuthTime(t, refreshed.AccessToken)
+		require.True(t, ok, "a refreshed token keeps auth_time")
+		require.Equal(t, loginTime, refreshedTime, "refreshing does not make a login fresh")
+	})
+}
+
+// TestRememberMe_ReauthenticationShowsTheCredentialScreen: the remember-me
+// cookie alone signs a returning user in, but never when the client asks for
+// re-authentication (prompt=login or max_age): Hydra would stamp that login
+// as fresh, so the user must present credentials again.
+func (suite *LoginVerificationTestSuite) TestRememberMe_ReauthenticationShowsTheCredentialScreen() {
+	suite.WithTestDependancies(suite.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		testCtx := suite.SetupVerificationTest(t, dep)
+		defer suite.TeardownVerificationTest(testCtx)
+
+		opCtx, opCancel := context.WithTimeout(testCtx.Context, HandlerOperationTimeout)
+		defer opCancel()
+
+		cli := testCtx.OAuth2Client
+		contact := fmt.Sprintf("remember-%d@example.com", time.Now().UnixNano())
+		first, err := cli.AcquireAccessTokenForContact(opCtx, t, suite.Handler(), contact, "Remember Me User")
+		require.NoError(t, err)
+
+		// The remember-me cookie is Secure: the jar hands it out for https only.
+		authURL, err := url.Parse(cli.AuthServiceURL)
+		require.NoError(t, err)
+		authURL.Scheme = "https"
+		var rememberMe *http.Cookie
+		for _, c := range cli.Client.Jar.Cookies(authURL) {
+			if c.Name == handlers.SessionKeyRememberMeStorageName {
+				rememberMe = c
+			}
+		}
+		require.NotNil(t, rememberMe, "a completed login sets the remember-me cookie")
+
+		// showLogin starts a new authorization request with no Hydra session
+		// and opens the login page carrying only the remember-me cookie.
+		showLogin := func(extra url.Values) *http.Response {
+			cli.ClearSession()
+			loginURL, initErr := cli.InitiateLoginFlowWithParams(opCtx, first.OAuth2Client, extra)
+			require.NoError(t, initErr)
+			req, reqErr := http.NewRequestWithContext(opCtx, http.MethodGet, loginURL, nil)
+			require.NoError(t, reqErr)
+			req.AddCookie(&http.Cookie{Name: rememberMe.Name, Value: rememberMe.Value})
+			resp, doErr := cli.Client.Do(req)
+			require.NoError(t, doErr)
+			return resp
+		}
+
+		resp := showLogin(nil)
+		util.CloseAndLogOnError(opCtx, resp.Body)
+		require.Equal(t, http.StatusSeeOther, resp.StatusCode, "remember-me signs a returning user in")
+		location := resp.Header.Get("Location")
+		require.True(t, isHydraRedirectURL(location, cli.HydraPublicURL))
+
+		// The remembered login's token is not a fresh login: no auth_time.
+		hydraReq, err := http.NewRequestWithContext(opCtx, http.MethodGet,
+			normalizeHydraRedirectURL(location, cli.HydraPublicURL), nil)
+		require.NoError(t, err)
+		hydraResp, err := cli.Client.Do(hydraReq)
+		require.NoError(t, err)
+		util.CloseAndLogOnError(opCtx, hydraResp.Body)
+		next, err := url.Parse(hydraResp.Header.Get("Location"))
+		require.NoError(t, err)
+		code := next.Query().Get("code")
+		if challenge := next.Query().Get("consent_challenge"); challenge != "" {
+			consent, consentErr := cli.PerformConsent(opCtx, challenge)
+			require.NoError(t, consentErr)
+			code = consent.AuthorizationCode
+		}
+		require.NotEmpty(t, code, "the remembered login completes: %s", next.String())
+		remembered, err := cli.ExchangeCodeForToken(opCtx, first.OAuth2Client, code)
+		require.NoError(t, err)
+		_, hasAuthTime := extAuthTime(t, remembered.AccessToken)
+		require.False(t, hasAuthTime, "a remember-me login carries no auth_time")
+
+		for name, extra := range map[string]url.Values{
+			"prompt=login": {"prompt": {"login"}},
+			"max_age=0":    {"max_age": {"0"}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				resp := showLogin(extra)
+				defer util.CloseAndLogOnError(opCtx, resp.Body)
+				body, readErr := io.ReadAll(resp.Body)
+				require.NoError(t, readErr)
+				require.Equal(t, http.StatusOK, resp.StatusCode, "the login page is shown, not skipped")
+				require.Regexp(t, `/s/login/[a-zA-Z0-9_-]+/post`, string(body), "the credential form is rendered")
+				require.NotContains(t, string(body), "probeAndComplete", "no silent FedCM sign-in")
+
+				// Nor does a FedCM completion answer it. This caller holds no
+				// browser-bound token, so it gets the uniform refusal; the bound
+				// browser's 403 login_required is covered in tests/fedcm
+				// (TestFedCMComplete_ReauthRefusalOnlyReachesTheBoundBrowser).
+				eventID := regexp.MustCompile(`/s/login/([a-zA-Z0-9_-]+)/post`).FindStringSubmatch(string(body))[1]
+				fedcmReq, reqErr := http.NewRequestWithContext(opCtx, http.MethodPost,
+					cli.AuthServiceURL+"/s/login/"+eventID+"/fedcm-complete", strings.NewReader(`{"id_token":"x.y.z"}`))
+				require.NoError(t, reqErr)
+				fedcmReq.Header.Set("Content-Type", "application/json")
+				fedcmResp, doErr := cli.Client.Do(fedcmReq)
+				require.NoError(t, doErr)
+				defer util.CloseAndLogOnError(opCtx, fedcmResp.Body)
+				fedcmBody, _ := io.ReadAll(fedcmResp.Body)
+				require.Equal(t, http.StatusUnauthorized, fedcmResp.StatusCode, string(fedcmBody))
+				require.Contains(t, string(fedcmBody), "invalid_token")
+			})
+		}
 	})
 }
 

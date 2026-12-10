@@ -47,6 +47,10 @@ type PartitionRoleRepository interface {
 	// CreateOrGet inserts role, or returns the partition's live role with the
 	// same name when one exists (the unique index decides).
 	CreateOrGet(ctx context.Context, role *models.PartitionRole) (*models.PartitionRole, error)
+	// ListByNormalisedNames lists every live role, across all partitions,
+	// whose lower-cased, trimmed name is one of names or starts with prefix
+	// (when prefix is set).
+	ListByNormalisedNames(ctx context.Context, names []string, prefix string) ([]*models.PartitionRole, error)
 }
 
 type PageRepository interface {
@@ -89,6 +93,12 @@ type AccessRoleRepository interface {
 	// the partition role named roleName (an access that is inactive or
 	// deleted does not count).
 	CountActiveWithRole(ctx context.Context, partitionID, roleName string) (int64, error)
+	// ListByPartitionRoleIncludingDeleted lists the access roles, live and
+	// soft-deleted, that grant the partition role.
+	ListByPartitionRoleIncludingDeleted(ctx context.Context, partitionRoleID string) ([]*models.AccessRole, error)
+	// SoftDeleteByPartitionRole soft-deletes the live access roles that grant
+	// the partition role and returns how many it deleted.
+	SoftDeleteByPartitionRole(ctx context.Context, partitionRoleID string) (int64, error)
 }
 
 type ClientRepository interface {

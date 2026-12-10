@@ -16,6 +16,7 @@ package repository
 
 import (
 	"context"
+	"strings"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/datastore"
@@ -50,6 +51,23 @@ func (pr *partitionRoleRepository) GetByPartitionAndNames(ctx context.Context, p
 	partitionRoles := make([]*models.PartitionRole, 0)
 	err := pr.Pool().DB(ctx, true).Find(&partitionRoles, "partition_id = ? AND name IN ?", partitionID, names).Error
 	return partitionRoles, err
+}
+
+func (pr *partitionRoleRepository) ListByNormalisedNames(
+	ctx context.Context, names []string, prefix string,
+) ([]*models.PartitionRole, error) {
+	partitionRoles := make([]*models.PartitionRole, 0)
+	query := pr.Pool().DB(ctx, false).Where("LOWER(TRIM(name)) IN ?", names)
+	if prefix != "" {
+		query = query.Or("LOWER(TRIM(name)) LIKE ?", escapeLike(prefix)+"%")
+	}
+	err := query.Order("created_at, id").Find(&partitionRoles).Error
+	return partitionRoles, err
+}
+
+// escapeLike escapes the LIKE wildcards in value.
+func escapeLike(value string) string {
+	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(value)
 }
 
 func (pr *partitionRoleRepository) CreateOrGet(

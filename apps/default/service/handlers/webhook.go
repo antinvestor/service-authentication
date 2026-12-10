@@ -339,6 +339,96 @@ func selectFinalClaims(accessTokenClaims, deepNestedClaims, extClaims, extraClai
 	return nil
 }
 
+// claimAuthTime is the access-token claim carrying the unix time (seconds) of
+// the user's last interactive login. Services read it through
+// github.com/antinvestor/common/freshlogin to gate risky actions.
+const claimAuthTime = "auth_time"
+
+// Login acrs. Only a login whose acr is in freshLoginACRs proves the person
+// authenticated at the time Hydra records, so only those tokens carry
+// auth_time. Every other acr — remember-me, session skips, our own FedCM, ID
+// token exchange ("native"), provider logins without a verified-fresh
+// auth_time, and any auth source a workspace resume forwards — gets none.
+const (
+	// acrCredential is a login with a verification code (email/phone OTP).
+	acrCredential = "2_factor"
+	// acrProviderVerified is a provider login whose verified id_token
+	// auth_time is no older than the login request (minus clock skew).
+	acrProviderVerified = "provider_verified"
+	// acrProviderUnverified is any other provider login.
+	acrProviderUnverified = "provider_unverified"
+)
+
+var freshLoginACRs = map[string]bool{
+	acrCredential:       true,
+	acrProviderVerified: true,
+}
+
+// withLoginAuthTime returns a copy of claims whose auth_time is the login
+// session's authenticated_at, which Hydra sends as the ID token claim
+// session.id_token.id_token_claims.auth_time (RFC 3339). Hydra restores the
+// same value on refresh, so a refreshed token keeps the original login time.
+// A value carried in the session extras alone is never trusted: without a
+// login time from Hydra, or for a login whose acr is not a credential acr
+// (see freshLoginACRs), the claim is left out and fresh-login checks fail
+// closed.
+func withLoginAuthTime(claims, idTokenClaims map[string]any) map[string]any {
+	out := make(map[string]any, len(claims)+1)
+	for k, v := range claims {
+		out[k] = v
+	}
+	delete(out, claimAuthTime)
+	if acr, _ := idTokenClaims["acr"].(string); !freshLoginACRs[acr] {
+		return out
+	}
+	if authTime, ok := loginAuthTime(idTokenClaims); ok {
+		// A login resumed after workspace selection is accepted by Hydra
+		// later than the credential was presented; the credential time
+		// (set at consent from the login event) is the truthful auth_time.
+		if credentialAt, okCredential := propertyUnixSeconds(claims[claimCredentialAt]); okCredential &&
+			credentialAt > 0 && credentialAt < authTime {
+			authTime = credentialAt
+		}
+		out[claimAuthTime] = authTime
+	}
+	return out
+}
+
+// claimCredentialAt carries the login event's credential time (unix
+// seconds) in the session extras, so the token hook can date auth_time to
+// the credential rather than to Hydra's (later) login acceptance. It stays
+// in the extras so refreshes keep it.
+const claimCredentialAt = "credential_at"
+
+// loginAuthTime reads auth_time from Hydra's ID token claims. Hydra marshals
+// it as a time (RFC 3339); unix seconds are accepted too. The zero time
+// (client_credentials, no login) yields false.
+func loginAuthTime(idTokenClaims map[string]any) (int64, bool) {
+	var at time.Time
+	switch v := idTokenClaims[claimAuthTime].(type) {
+	case string:
+		parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(v))
+		if err != nil {
+			return 0, false
+		}
+		at = parsed
+	case float64:
+		at = time.Unix(int64(v), 0)
+	case json.Number:
+		n, err := v.Int64()
+		if err != nil {
+			return 0, false
+		}
+		at = time.Unix(n, 0)
+	default:
+		return 0, false
+	}
+	if at.IsZero() || at.Unix() <= 0 {
+		return 0, false
+	}
+	return at.Unix(), true
+}
+
 // writeTokenHookResponse writes a token enrichment response with the given claims.
 func writeTokenHookResponse(rw http.ResponseWriter, claims map[string]any) error {
 	hookResponse := map[string]any{
@@ -479,8 +569,11 @@ func claimString(claims map[string]any, key string) string {
 	return value
 }
 
-// loginEventRoles extracts the "roles" list stored in a login event's Properties.
-// Returns nil if not present, letting callers fall back to a default.
+// loginEventRoles returns the roles claim stored in a login event's
+// Properties, recomputed by UserTokenRoles: reserved names are dropped (an
+// event stored before they were filtered may carry one) and internal is
+// granted again only to root owners and admins. Returns nil when none is
+// left, letting callers fall back to a default.
 func loginEventRoles(loginEvent *models.LoginEvent) []string {
 	if loginEvent == nil || loginEvent.Properties == nil {
 		return nil
@@ -489,19 +582,46 @@ func loginEventRoles(loginEvent *models.LoginEvent) []string {
 	if !ok {
 		return nil
 	}
+	stored := roleNames(raw)
+	roles := UserTokenRoles(loginEvent.TenantID, loginEvent.PartitionID, stored)
+	if len(roles) == 0 {
+		return nil
+	}
+	return roles
+}
+
+// sanitiseUserRoleClaim rebuilds a user token's roles claim with
+// UserTokenRoles for the claims' own tenancy, and removes it when no role is
+// left so callers fall back to the login event or a default.
+func sanitiseUserRoleClaim(claims map[string]any) {
+	raw, ok := claims["roles"]
+	if !ok || raw == nil {
+		return
+	}
+	roles := UserTokenRoles(claimString(claims, "tenant_id"), claimString(claims, "partition_id"), roleNames(raw))
+	if len(roles) == 0 {
+		delete(claims, "roles")
+		return
+	}
+	claims["roles"] = roles
+}
+
+// roleNames reads a roles claim: a string list, a JSON array, or a
+// comma-separated string.
+func roleNames(raw any) []string {
 	switch v := raw.(type) {
 	case []string:
 		return v
 	case []any:
-		roles := make([]string, 0, len(v))
+		names := make([]string, 0, len(v))
 		for _, item := range v {
 			if s, ok := item.(string); ok {
-				roles = append(roles, s)
+				names = append(names, s)
 			}
 		}
-		if len(roles) > 0 {
-			return roles
-		}
+		return names
+	case string:
+		return strings.Split(v, ",")
 	}
 	return nil
 }
@@ -592,6 +712,14 @@ func (h *AuthServer) reconstructClaimsFromLoginEvent(
 	} else {
 		log.Warn("no roles in consent claims or login event - defaulting to user")
 		canonical["roles"] = []string{"user"}
+	}
+
+	// The credential time dates auth_time (see withLoginAuthTime); the login
+	// event is authoritative, the consent claims the fallback.
+	if credentialAt, ok := propertyUnixSeconds(loginEvent.Properties[loginEventPropertyCredentialAt]); ok && credentialAt > 0 {
+		canonical[claimCredentialAt] = credentialAt
+	} else if credentialAt, ok = propertyUnixSeconds(claims[claimCredentialAt]); ok && credentialAt > 0 {
+		canonical[claimCredentialAt] = credentialAt
 	}
 
 	if canonical["device_id"] == "" {
@@ -994,21 +1122,18 @@ func (h *AuthServer) handleUserTokenEnrichment(parent context.Context, rw http.R
 		return h.writeWebhookError(rw, "missing user claims in consent session")
 	}
 
-	// If the session claims contain non-user roles (internal/external),
-	// pass them through directly. These tokens were set server-side during consent
-	// and do not require login event lookup — but the tenancy pair is still required.
-	if isNonUserRole(finalClaims["roles"]) {
-		if !ClaimsHaveTenancyPair(finalClaims) {
-			log.Warn("token enrichment rejected: non-user roles without complete tenancy pair")
-			return h.writeWebhookError(rw, "incomplete tenancy claims")
-		}
-		log.Debug("non-user role detected in session claims - passing through without login event lookup")
-		return writeTokenHookResponse(rw, finalClaims)
-	}
+	// The roles a user session or login event carries are rebuilt: a reserved
+	// name (internal, service, …) stored before it was filtered never passes,
+	// and internal is granted again only to root owners and admins. A user
+	// session is never passed through as a non-user token.
+	sanitiseUserRoleClaim(finalClaims)
 
 	// Fast path: if all required claims are present from consent, pass through directly.
 	// This avoids DB and partition service calls during token refresh.
 	if missing := missingRequiredUserClaims(finalClaims); len(missing) == 0 {
+		if finalClaims["roles"] == nil {
+			finalClaims["roles"] = []string{"user"}
+		}
 		h.traceUserTokenWebhook(parent, tokenObject, finalClaims, tokenType, grantType, grantedScopes)
 		log.WithFields(map[string]any{
 			"client_id":      clientID,
@@ -1016,7 +1141,7 @@ func (h *AuthServer) handleUserTokenEnrichment(parent context.Context, rw http.R
 			"token_type":     tokenType,
 			"grant_type":     grantType,
 		}).Debug("complete consent claims - passing through without DB reconstruction")
-		return writeTokenHookResponse(rw, finalClaims)
+		return writeTokenHookResponse(rw, withLoginAuthTime(finalClaims, nestedIdTokenClaims))
 	}
 
 	// Slow path: claims incomplete — reconstruct from login event DB, preserving consent-set roles.
@@ -1026,6 +1151,10 @@ func (h *AuthServer) handleUserTokenEnrichment(parent context.Context, rw http.R
 		return h.writeWebhookError(rw, "unable to map token to login event")
 	}
 
+	sanitiseUserRoleClaim(canonicalClaims)
+	if canonicalClaims["roles"] == nil {
+		canonicalClaims["roles"] = []string{"user"}
+	}
 	if missing := missingRequiredUserClaims(canonicalClaims); len(missing) > 0 {
 		log.WithField("missing_claims", missing).Warn("token enrichment rejected: required claims missing")
 		return h.writeWebhookError(rw, "required user claims missing")
@@ -1033,7 +1162,7 @@ func (h *AuthServer) handleUserTokenEnrichment(parent context.Context, rw http.R
 
 	h.traceUserTokenWebhook(parent, tokenObject, canonicalClaims, tokenType, grantType, grantedScopes)
 	log.WithField("claims_keys", getMapKeys(canonicalClaims)).Debug("enriching token with reconstructed user claims")
-	return writeTokenHookResponse(rw, canonicalClaims)
+	return writeTokenHookResponse(rw, withLoginAuthTime(canonicalClaims, nestedIdTokenClaims))
 }
 
 func (h *AuthServer) getOrCreateLoginRecord(parent context.Context, profileID, clientID, source string) (*models.Login, error) {
