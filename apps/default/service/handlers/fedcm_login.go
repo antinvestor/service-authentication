@@ -55,6 +55,7 @@ const fedcmColdStartProperty = "fedcm_coldstart"
 func (h *AuthServer) FedCMLoginShow(rw http.ResponseWriter, req *http.Request) error {
 	payload := h.initTemplatePayloadWithI18n(req.Context(), req)
 	payload["error"] = ""
+	payload[loginPayloadPhoneLoginComingSoon] = !phoneLoginAvailable(h.config, "")
 	h.addTurnstilePayload(payload, turnstile.ActionFedCMLogin)
 	return fedcmLoginTmpl.Execute(rw, payload)
 }
@@ -77,6 +78,7 @@ func (h *AuthServer) FedCMLoginSubmit(rw http.ResponseWriter, req *http.Request)
 	renderError := func(msg string) error {
 		payload := h.initTemplatePayloadWithI18n(ctx, req)
 		payload["error"] = msg
+		payload[loginPayloadPhoneLoginComingSoon] = !phoneLoginAvailable(h.config, "")
 		h.addTurnstilePayload(payload, turnstile.ActionFedCMLogin)
 		return fedcmLoginTmpl.Execute(rw, payload)
 	}
@@ -88,6 +90,14 @@ func (h *AuthServer) FedCMLoginSubmit(rw http.ResponseWriter, req *http.Request)
 	contactType, valid := utils.ValidateContact(contact)
 	if !valid {
 		return renderError("Please enter a valid email address or phone number.")
+	}
+
+	// No partition on the cold-start form: the platform switch decides.
+	// While it is off only an email is taken (the form already says so, so
+	// the error is not repeated next to the notice).
+	phoneOff := !phoneLoginAvailable(h.config, "")
+	if phoneOff && !isDeliverableEmail(contact) {
+		return renderError("")
 	}
 
 	// Rate-limit by IP (reuse existing limiter).
@@ -102,10 +112,15 @@ func (h *AuthServer) FedCMLoginSubmit(rw http.ResponseWriter, req *http.Request)
 		return renderError(h.loginErrorMessage(ctx, req, code))
 	}
 
-	contactID, profileID, profileName, err := h.fedcmResolveContact(ctx, contact)
+	contactID, profileID, profileName, resolvedType, err := h.fedcmResolveContact(ctx, contact)
 	if err != nil {
 		log.WithError(err).Error("fedcm login: contact resolution failed")
 		return renderError("Something went wrong. Please try again.")
+	}
+	// Backstop: the profile service decides what the contact is.
+	if resolvedType == profilev1.ContactType_MSISDN && phoneOff {
+		log.WithField("contact_id", contactID).Info("fedcm login: phone refused after contact resolution: no phone channel")
+		return renderError("")
 	}
 
 	// Send verification code.
@@ -130,6 +145,7 @@ func (h *AuthServer) FedCMLoginSubmit(rw http.ResponseWriter, req *http.Request)
 		Properties: map[string]any{
 			fedcmColdStartProperty:        "1",
 			loginEventPropertyLoginSource: string(models.LoginSourceDirect),
+			loginEventPropertyContactType: resolvedType.String(),
 		},
 	}
 	loginEvt.ID = util.IDString()
@@ -255,13 +271,14 @@ func (h *AuthServer) FedCMLoginComplete(
 }
 
 // fedcmResolveContact looks up or creates the profile contact for the given
-// contact detail string. Returns contactID, profileID, profileName, error.
-func (h *AuthServer) fedcmResolveContact(ctx context.Context, contact string) (contactID, profileID, profileName string, err error) {
+// contact detail string. Returns contactID, profileID, profileName, the
+// contact's type as the profile service classified it, error.
+func (h *AuthServer) fedcmResolveContact(ctx context.Context, contact string) (contactID, profileID, profileName string, contactType profilev1.ContactType, err error) {
 	result, lookupErr := h.profileCli.GetByContact(ctx, &profilev1.GetByContactRequest{
 		Contact: contact,
 	})
 	if lookupErr != nil && !frame.ErrorIsNotFound(lookupErr) {
-		return "", "", "", lookupErr
+		return "", "", "", 0, lookupErr
 	}
 
 	if result != nil && result.GetData() != nil {
@@ -270,6 +287,7 @@ func (h *AuthServer) fedcmResolveContact(ctx context.Context, contact string) (c
 		for _, c := range existing.GetContacts() {
 			if strings.EqualFold(contact, c.GetDetail()) {
 				contactID = c.GetId()
+				contactType = c.GetType()
 				break
 			}
 		}
@@ -287,12 +305,13 @@ func (h *AuthServer) fedcmResolveContact(ctx context.Context, contact string) (c
 			Contact: contact,
 		})
 		if createErr != nil {
-			return "", "", "", createErr
+			return "", "", "", 0, createErr
 		}
 		contactID = resp.GetData().GetId()
+		contactType = resp.GetData().GetType()
 	}
 
-	return contactID, profileID, profileName, nil
+	return contactID, profileID, profileName, contactType, nil
 }
 
 // parseFedCMVerifyForm parses the form body for FedCMVerifySubmit.

@@ -88,6 +88,14 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 		return nil
 	}
 
+	// Step 2.7: Phone sign-in needs a deliverable phone channel. While there
+	// is none, only an email is accepted, before any contact is created or
+	// code is sent.
+	if h.refusesContactWithoutPhoneChannel(parent, loginEvt, contactDetail) {
+		http.Redirect(rw, req, internalRedirectLinkToSignIn+"&error="+loginErrorPhoneUnavailable, http.StatusSeeOther)
+		return nil
+	}
+
 	// Step 3: Look up or create contact for contactDetail
 	var existingProfile *profilev1.ProfileObject
 	var contactID string
@@ -141,6 +149,15 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 		profileID = existingProfile.GetId()
 	}
 
+	// Backstop: the profile service may read as a phone what the local check
+	// did not (extensions, tel: URIs); never send it a code while phone
+	// sign-in is off.
+	if contactType == profilev1.ContactType_MSISDN && !phoneLoginAvailableForLogin(h.config, loginEvt.PartitionID) {
+		log.WithField("contact_id", contactID).Info("phone sign-in refused after contact resolution: no phone channel")
+		http.Redirect(rw, req, internalRedirectLinkToSignIn+"&error="+loginErrorPhoneUnavailable, http.StatusSeeOther)
+		return nil
+	}
+
 	// Step 7: Create verification and send code (still service-bot Plane-1 path)
 	parent = serviceBotContext(parent)
 	resp, err := h.profileCli.CreateContactVerification(parent, &profilev1.CreateContactVerificationRequest{
@@ -154,7 +171,8 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 		return nil
 	}
 
-	loginEvent, err := h.storeLoginAttempt(parent, loginEvt, models.LoginSourceDirect, profileID, contactID, resp.GetId(), nil)
+	loginEvent, err := h.storeLoginAttempt(parent, loginEvt, models.LoginSourceDirect, profileID, contactID, resp.GetId(),
+		map[string]any{loginEventPropertyContactType: contactType.String()})
 	if err != nil {
 		log.WithError(err).Error("failed to store login attempt")
 		http.Redirect(rw, req, internalRedirectLinkToSignIn, http.StatusSeeOther)

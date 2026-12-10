@@ -251,3 +251,13 @@ one = "Privacidad"
 
 [link_new_tab]
 one = "se abre en una pestaña nueva"
+
+# Phone sign-in availability
+[label_email]
+one = "Correo electrónico"
+
+[placeholder_email]
+one = "correo@ejemplo.com"
+
+[notice_phone_login_coming_soon]
+one = "El inicio de sesión con teléfono llegará pronto; por ahora, usa tu correo electrónico."

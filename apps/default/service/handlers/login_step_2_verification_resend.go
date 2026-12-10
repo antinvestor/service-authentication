@@ -102,6 +102,15 @@ func (h *AuthServer) VerificationResendEndpoint(rw http.ResponseWriter, req *htt
 		})
 	}
 
+	// Step 2.5: No code to a phone once phone sign-in is off for this flow.
+	if refusesPhoneResend(h.config, loginEvent) {
+		log.WithField("partition_id", loginEvent.PartitionID).Info("resend refused: no phone channel")
+		return h.writeResendResponse(rw, http.StatusConflict, ResendVerificationResponse{
+			Success: false,
+			Message: h.loginErrorMessage(ctx, req, loginErrorPhoneUnavailable),
+		})
+	}
+
 	// Step 3: Check resend limits and timing
 	resendCount := getResendCount(loginEvent.Properties)
 	lastResendAt := getLastResendAt(loginEvent.Properties)

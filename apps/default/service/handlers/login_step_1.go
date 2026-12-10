@@ -359,6 +359,12 @@ func (h *AuthServer) LoginEndpointShow(rw http.ResponseWriter, req *http.Request
 	maps.Copy(payload, h.loginOptions)
 	loginClient := getLogReq.GetClient()
 	addBrandPayload(payload, h.signInBranding(ctx, loginEvent.PartitionID, &loginClient))
+	phoneComingSoon := !phoneLoginAvailableForLogin(h.config, loginEvent.PartitionID)
+	payload[loginPayloadPhoneLoginComingSoon] = phoneComingSoon
+	if phoneComingSoon && req.URL.Query().Get("error") == loginErrorPhoneUnavailable {
+		// The notice above the email field already says it.
+		payload["error"] = ""
+	}
 	h.addTurnstilePayload(payload, turnstile.ActionLogin)
 
 	log.WithFields(map[string]any{

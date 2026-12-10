@@ -38,6 +38,7 @@ const (
 	loginErrorAccountNotAllowed    = "account_not_allowed"
 	loginErrorTurnstileFailed      = "turnstile_failed"
 	loginErrorTurnstileUnavailable = "turnstile_unavailable"
+	loginErrorPhoneUnavailable     = "phone_unavailable"
 )
 
 // loginErrorMessages maps a login error code to its translation key and the
@@ -48,7 +49,12 @@ var loginErrorMessages = map[string][2]string{
 	loginErrorAccountNotAllowed:    {"error_account_not_allowed", "This account cannot log in through the web interface."},
 	loginErrorTurnstileFailed:      {"error_turnstile_failed", "We could not confirm that you are human. Please complete the security check and try again."},
 	loginErrorTurnstileUnavailable: {"error_turnstile_unavailable", "The security check is temporarily unavailable. Please try again in a moment."},
+	loginErrorPhoneUnavailable:     {"notice_phone_login_coming_soon", phoneLoginComingSoonMessage},
 }
+
+// phoneLoginComingSoonMessage is the English copy shown while no phone channel
+// can deliver sign-in codes.
+const phoneLoginComingSoonMessage = "Phone sign-in is coming soon — please use your email for now."
 
 // loginErrorMessage returns the user-facing message for a known code, "" for
 // anything else.
