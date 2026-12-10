@@ -23,7 +23,9 @@ import (
 	"strings"
 
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
+	"connectrpc.com/connect/v2"
 	"github.com/antinvestor/service-authentication/apps/tenancy/config"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
@@ -465,6 +467,9 @@ func (pb *partitionBusiness) UpdatePartitionRole(
 	}
 
 	if request.GetName() != "" {
+		if authz.IsReservedRoleName(request.GetName()) {
+			return nil, reservedRoleName(request.GetName())
+		}
 		role.Name = request.GetName()
 	}
 
@@ -530,6 +535,10 @@ func (pb *partitionBusiness) CreatePartitionRole(
 		return nil, err
 	}
 
+	if authz.IsReservedRoleName(request.GetName()) {
+		return nil, reservedRoleName(request.GetName())
+	}
+
 	jsonMap := request.GetProperties().AsMap()
 
 	isDefault, _ := jsonMap["is_default"].(bool)
@@ -581,4 +590,9 @@ func ReQueuePartitionsForAuthorizationSync(ctx context.Context, partitionRepo re
 			}
 		}
 	}
+}
+
+// reservedRoleName refuses a partition role named after a platform role.
+func reservedRoleName(name string) error {
+	return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("role name %q is reserved for the platform", name))
 }

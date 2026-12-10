@@ -40,12 +40,14 @@ var (
 	permissionNamespaceRegexp    = regexp.MustCompile(permissionNamespacePattern) //nolint:gochecknoglobals
 	permissionNameRegexp         = regexp.MustCompile(permissionNamePattern)      //nolint:gochecknoglobals
 	permissionDomainRegexp       = regexp.MustCompile(permissionDomainPattern)    //nolint:gochecknoglobals
+	permissionRoleRegexp         = regexp.MustCompile(permissionRolePattern)      //nolint:gochecknoglobals
 )
 
 const (
 	permissionNamespacePattern = "^[a-z][a-z0-9_]{2,99}$"
 	permissionNamePattern      = "^[a-z][a-z0-9_]{1,99}$"
 	permissionDomainPattern    = "^[a-z][a-z0-9_-]{1,49}$"
+	permissionRolePattern      = "^[a-z][a-z0-9_]{1,62}$"
 )
 
 type PermissionManifest struct {
@@ -257,13 +259,11 @@ func normalizePermissionManifest(manifest PermissionManifest) (PermissionManifes
 	return manifest, nil
 }
 
+// isPermissionManifestRole accepts any well-formed role a service declares,
+// so onboarding a service and its roles needs no tenancy release, except the
+// platform-reserved names.
 func isPermissionManifestRole(role string) bool {
-	switch role {
-	case "owner", "admin", "operator", "viewer", "moderator", "member", "service":
-		return true
-	default:
-		return false
-	}
+	return permissionRoleRegexp.MatchString(role) && !authz.IsReservedRoleName(role)
 }
 
 func normalizeStrings(values []string) []string {

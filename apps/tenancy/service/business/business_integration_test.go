@@ -1166,6 +1166,35 @@ func (s *BusinessTestSuite) TestCreatePartitionRole() {
 	s.Equal("admin", role.Name)
 }
 
+// A partition role may not take a platform-reserved name: internal in a
+// user's roles claim would make Frame treat them as an internal caller.
+func (s *BusinessTestSuite) TestCreatePartitionRole_RejectsReservedNames() {
+	tenant := s.createTestTenant("PRR")
+	partition := s.createTestPartition(tenant.GetID())
+	ctx := s.WithAuthClaims(s.SuiteCtx, tenant.GetID(), partition.GetID(), util.IDString())
+
+	for _, name := range []string{"internal", "Internal", " internal ", "system", "external"} {
+		_, err := s.SuiteDeps.PartitionBusiness.CreatePartitionRole(ctx, &tenancyv1.CreatePartitionRoleRequest{
+			PartitionId: partition.GetID(),
+			Name:        name,
+		})
+		s.Require().Error(err, name)
+		s.Equal(connect.CodeInvalidArgument, connect.CodeOf(err), name)
+	}
+
+	role, err := s.SuiteDeps.PartitionBusiness.CreatePartitionRole(ctx, &tenancyv1.CreatePartitionRoleRequest{
+		PartitionId: partition.GetID(),
+		Name:        "reviewer",
+	})
+	s.Require().NoError(err)
+	_, err = s.SuiteDeps.PartitionBusiness.UpdatePartitionRole(ctx, &tenancyv1.UpdatePartitionRoleRequest{
+		Id:   role.GetId(),
+		Name: "internal",
+	})
+	s.Require().Error(err, "renaming to a reserved name")
+	s.Equal(connect.CodeInvalidArgument, connect.CodeOf(err))
+}
+
 func (s *BusinessTestSuite) TestListPartitionRoles() {
 	ctx := s.SuiteCtx
 	deps := s.SuiteDeps

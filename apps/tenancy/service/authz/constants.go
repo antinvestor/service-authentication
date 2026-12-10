@@ -63,10 +63,11 @@ const (
 
 // Role constants.
 const (
-	RoleOwner   = "owner"
-	RoleAdmin   = "admin"
-	RoleMember  = "member"
-	RoleService = "service"
+	RoleOwner     = "owner"
+	RoleAdmin     = "admin"
+	RoleModerator = "moderator"
+	RoleMember    = "member"
+	RoleService   = "service"
 )
 
 // Root tenant and partition IDs. Users with owner/admin roles on this

@@ -18,6 +18,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/security"
@@ -211,8 +212,9 @@ func FilterNamespacesForRole(namespaces []*models.ServiceNamespace, role string)
 //
 // Only writes tuples to namespaces whose RoleBindings include the given role,
 // preventing Keto NotFound errors for namespaces that lack that relation in
-// their OPL class. The tenancy_access tuple is always written since it
-// supports all standard roles.
+// their OPL class. The tenancy_access tuple is written only for the roles
+// that class defines (TenancyAccessRoles): a role a service declares lives
+// only in the namespaces that bind it.
 //
 // The tenancyPath should be "tenantID/partitionID" to match the object ID
 // format used by FunctionChecker.Check().
@@ -228,12 +230,13 @@ func BuildRoleTuples(tenancyPath, profileID, role string, namespaces []*models.S
 		})
 	}
 
-	// tenancy_access is always written for data-access role propagation.
-	tuples = append(tuples, security.RelationTuple{
-		Object:   security.ObjectRef{Namespace: NamespaceTenancyAccess, ID: tenancyPath},
-		Relation: role,
-		Subject:  security.SubjectRef{Namespace: NamespaceProfile, ID: profileID},
-	})
+	if TenancyAccessDefinesRole(role) {
+		tuples = append(tuples, security.RelationTuple{
+			Object:   security.ObjectRef{Namespace: NamespaceTenancyAccess, ID: tenancyPath},
+			Relation: role,
+			Subject:  security.SubjectRef{Namespace: NamespaceProfile, ID: profileID},
+		})
+	}
 
 	return tuples
 }
@@ -301,12 +304,36 @@ func BuildServicePartitionInheritanceTuple(parentTenancyPath, childTenancyPath s
 	}
 }
 
-// StandardRoles lists the human-assignable roles that OPL recognises.
-// When a partition is synced, bridge tuples are written for each of these
-// roles so that a role assigned in tenancy_access propagates to every
-// service namespace. Custom partition roles work the same way as long as
-// they are declared in the OPL for the relevant service namespaces.
-var StandardRoles = []string{RoleOwner, RoleAdmin, RoleMember} //nolint:gochecknoglobals // role registry
+// TenancyAccessRoles are the relations of the tenancy_access OPL class. It
+// must match the tenancy_access class in the production OPL (deployment
+// domains/identity/keto/namespaces.ts): Keto refuses a tenancy_access tuple
+// for any other role, and that refusal is redelivered, not skipped.
+var TenancyAccessRoles = []string{RoleOwner, RoleAdmin, RoleModerator, RoleMember, RoleService} //nolint:gochecknoglobals // OPL mirror
+
+// TenancyAccessDefinesRole reports whether the tenancy_access OPL class has a
+// relation for role.
+func TenancyAccessDefinesRole(role string) bool {
+	return slices.Contains(TenancyAccessRoles, role)
+}
+
+// ReservedRoleNames are platform role names no service may declare and no
+// partition role may take: internal is the operator JWT role (Frame treats a
+// caller holding it as an internal system), external the external service
+// account role, system is reserved for the platform.
+var ReservedRoleNames = []string{"internal", "external", "system"} //nolint:gochecknoglobals // reserved names
+
+// IsReservedRoleName reports whether name, trimmed and in any case, is a
+// ReservedRoleNames entry.
+func IsReservedRoleName(name string) bool {
+	return slices.Contains(ReservedRoleNames, strings.ToLower(strings.TrimSpace(name)))
+}
+
+// InheritedRoles are the human roles bridged from tenancy_access into each
+// namespace that binds them (BuildRoleInheritanceTuples): the
+// TenancyAccessRoles except service. A role only a service declares has no
+// tenancy_access relation to bridge from; the access sync writes it directly
+// into the namespaces that bind it.
+var InheritedRoles = []string{RoleOwner, RoleAdmin, RoleModerator, RoleMember} //nolint:gochecknoglobals // role registry
 
 // BuildRoleInheritanceTuples creates bridge tuples that propagate human roles
 // from tenancy_access to each service namespace.

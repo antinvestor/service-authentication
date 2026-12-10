@@ -15,6 +15,7 @@
 package business
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
@@ -72,10 +73,66 @@ func TestNormalizePermissionManifest(t *testing.T) {
 			manifest: PermissionManifest{Namespace: "service_records"},
 		},
 		{
-			name: "unknown role",
+			name: "uppercase role",
 			manifest: PermissionManifest{
 				Namespace: "service_records", Permissions: []string{"record_view"},
-				RoleBindings: map[string][]string{"superuser": {"record_view"}},
+				RoleBindings: map[string][]string{"Superuser": {"record_view"}},
+			},
+		},
+		{
+			name: "dashed role",
+			manifest: PermissionManifest{
+				Namespace: "service_records", Permissions: []string{"record_view"},
+				RoleBindings: map[string][]string{"has-dash": {"record_view"}},
+			},
+		},
+		{
+			name: "empty role",
+			manifest: PermissionManifest{
+				Namespace: "service_records", Permissions: []string{"record_view"},
+				RoleBindings: map[string][]string{"": {"record_view"}},
+			},
+		},
+		{
+			name: "one-letter role",
+			manifest: PermissionManifest{
+				Namespace: "service_records", Permissions: []string{"record_view"},
+				RoleBindings: map[string][]string{"r": {"record_view"}},
+			},
+		},
+		{
+			name: "leading digit role",
+			manifest: PermissionManifest{
+				Namespace: "service_records", Permissions: []string{"record_view"},
+				RoleBindings: map[string][]string{"9role": {"record_view"}},
+			},
+		},
+		{
+			name: "too long role",
+			manifest: PermissionManifest{
+				Namespace: "service_records", Permissions: []string{"record_view"},
+				RoleBindings: map[string][]string{"raaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {"record_view"}},
+			},
+		},
+		{
+			name: "reserved internal role",
+			manifest: PermissionManifest{
+				Namespace: "service_records", Permissions: []string{"record_view"},
+				RoleBindings: map[string][]string{"internal": {"record_view"}},
+			},
+		},
+		{
+			name: "reserved external role",
+			manifest: PermissionManifest{
+				Namespace: "service_records", Permissions: []string{"record_view"},
+				RoleBindings: map[string][]string{"external": {"record_view"}},
+			},
+		},
+		{
+			name: "reserved system role",
+			manifest: PermissionManifest{
+				Namespace: "service_records", Permissions: []string{"record_view"},
+				RoleBindings: map[string][]string{"system": {"record_view"}},
 			},
 		},
 		{
@@ -95,21 +152,23 @@ func TestNormalizePermissionManifest(t *testing.T) {
 	}
 }
 
-// TestNormalizePermissionManifest_AcceptsModeratorRole covers the moderator
-// role (common StandardRole ROLE_MODERATOR, frame role 7). Opportunities binds
-// moderation_manage to it; refusing it failed the api's registration with 400.
-func TestNormalizePermissionManifest_AcceptsModeratorRole(t *testing.T) {
+// A service declares its own roles: any well-formed name except the
+// platform-reserved ones registers, with no tenancy release.
+func TestNormalizePermissionManifest_AcceptsServiceDeclaredRoles(t *testing.T) {
 	t.Parallel()
 
-	got, err := normalizePermissionManifest(PermissionManifest{
-		Namespace:   "service_opportunities",
-		Permissions: []string{"crawl_operate", "moderation_manage"},
-		RoleBindings: map[string][]string{
-			"owner":     {"crawl_operate", "moderation_manage"},
-			"admin":     {"crawl_operate", "moderation_manage"},
-			"moderator": {"moderation_manage"},
-		},
-	})
-	require.NoError(t, err)
-	require.Equal(t, []string{"moderation_manage"}, got.RoleBindings["moderator"])
+	for _, role := range []string{
+		"owner", "admin", "operator", "viewer", "moderator", "member", "service", "reviewer", "r2", "a" + strings.Repeat("b", 62),
+	} {
+		t.Run(role, func(t *testing.T) {
+			t.Parallel()
+			got, err := normalizePermissionManifest(PermissionManifest{
+				Namespace:    "service_records",
+				Permissions:  []string{"record_review", "record_view"},
+				RoleBindings: map[string][]string{" " + role + " ": {"record_review"}},
+			})
+			require.NoError(t, err)
+			require.Equal(t, []string{"record_review"}, got.RoleBindings[role])
+		})
+	}
 }

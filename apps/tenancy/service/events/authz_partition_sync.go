@@ -150,7 +150,7 @@ func (e *AuthzPartitionSyncEvent) Execute(ictx context.Context, payload any) err
 
 	// Materialise human-role inheritance only.
 	var schemaTuples []security.RelationTuple
-	for _, role := range authz.StandardRoles {
+	for _, role := range authz.InheritedRoles {
 		supportedNamespaces := authz.FilterNamespacesForRole(namespaces, role)
 		schemaTuples = append(schemaTuples,
 			authz.BuildRoleInheritanceTuples(tenancyPath, supportedNamespaces, []string{role})...,

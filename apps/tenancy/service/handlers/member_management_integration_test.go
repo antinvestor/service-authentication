@@ -641,8 +641,8 @@ func (s *MemberManagementTestSuite) TestSetAccessRoles_KetoFollows() {
 	s.True(holds(authz.RoleMember), "dropping the member role keeps data access")
 }
 
-// A role whose relation the Keto schema lacks (moderator before the
-// production OPL defines it) does not break the access sync: Keto stores the
+// A role whose relation a service namespace's Keto class lacks (moderator in
+// the test service_opportunities class) does not break the access sync: Keto stores the
 // tuple without checking it against the schema, the access's other tuples are
 // written, and checks on the undefined relation fail with InvalidArgument
 // until the schema defines it, after which the stored tuple takes effect.
@@ -696,7 +696,7 @@ func (s *MemberManagementTestSuite) TestAccessSync_UndefinedRelationDoesNotBlock
 		s.True(result.Allowed, "%s tuple written despite the undefined moderator relation", relation)
 	}
 	_, err = auth.Check(s.SuiteCtx, security.CheckRequest{
-		Object:     security.ObjectRef{Namespace: authz.NamespaceTenancyAccess, ID: partition.TenantID + "/" + partition.GetID()},
+		Object:     security.ObjectRef{Namespace: current.Namespace, ID: partition.TenantID + "/" + partition.GetID()},
 		Permission: role,
 		Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: access.GetProfileId()},
 	})
