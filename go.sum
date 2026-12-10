@@ -70,6 +70,8 @@ github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyU
 github.com/Microsoft/go-winio v0.6.4/go.mod h1:1xl5JXG4ze/m74GH6Dc4Mwxfc3VL5siRVQjIAlHH07U=
 github.com/andybalholm/brotli v1.3.0 h1:IdkhjSe/+34U+fP7FSR2Q6Poj1hnHUa2GoWmzXJd6qY=
 github.com/andybalholm/brotli v1.3.0/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUSvPlQ1pLaKY=
+github.com/antinvestor/common/audit v0.1.1 h1:Elh32TrKBgtKpDduVWkguIq3/FWaEshzqRpoKwxtkP8=
+github.com/antinvestor/common/audit v0.1.1/go.mod h1:RG8WXL20+VGP7MS+igf2zx3tovlY6IR0T952HKjm2wU=
 github.com/antinvestor/common/v3 v3.0.2 h1:8iUxgjReK+oyx7NFC8wJRAPzyO0tDwJVF0Azd17yy54=
 github.com/antinvestor/common/v3 v3.0.2/go.mod h1:YmeYmQGJET2/eKVR57jCHyRRKXy4GdiiHu7XC3tlPJ8=
 github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op h1:TfLnk/It42eZEgaWL/e+xBKBAhX9ru4mRn2+0Xeukmc=

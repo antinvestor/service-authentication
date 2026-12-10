@@ -51,6 +51,7 @@ type TenancyServer struct {
 	PartitionBusiness business.PartitionBusiness
 	TenantBusiness    business.TenantBusiness
 	AccessBusiness    business.AccessBusiness
+	MemberBusiness    business.MemberBusiness
 	PageBusiness      business.PageBusiness
 
 	partitionAuthz *partitionAuthorizer
@@ -79,6 +80,8 @@ func NewTenancyServer(ctx context.Context, service *frame.Service, profileCli pr
 	cfg := service.Config().(*config.TenancyConfig)
 	eventsMan := service.EventsManager()
 
+	accessBusiness := business.NewAccessBusiness(service, eventsMan, accessRepo, accessRoleRepo, partitionRepo, partitionRoleRepo, serviceNamespaceRepo)
+
 	// Create business layers with repository dependencies
 	return &TenancyServer{
 		svc:                     service,
@@ -97,8 +100,18 @@ func NewTenancyServer(ctx context.Context, service *frame.Service, profileCli pr
 		ServiceNamespaceRepo:    serviceNamespaceRepo,
 		PartitionBusiness:       business.NewPartitionBusiness(*cfg, eventsMan, tenantRepo, partitionRepo, partitionRoleRepo, accessRepo, clientRepo, serviceAccountRepo),
 		TenantBusiness:          business.NewTenantBusiness(service, tenantRepo, partitionRepo),
-		AccessBusiness:          business.NewAccessBusiness(service, eventsMan, accessRepo, accessRoleRepo, partitionRepo, partitionRoleRepo, serviceNamespaceRepo),
-		PageBusiness:            business.NewPageBusiness(service, pageRepo, partitionRepo),
+		AccessBusiness:          accessBusiness,
+		MemberBusiness: business.NewMemberBusiness(business.MemberDeps{
+			EventsManager:        eventsMan,
+			Access:               accessBusiness,
+			AccessRepo:           accessRepo,
+			AccessRoleRepo:       accessRoleRepo,
+			PartitionRepo:        partitionRepo,
+			PartitionRoleRepo:    partitionRoleRepo,
+			ServiceNamespaceRepo: serviceNamespaceRepo,
+			Profiles:             business.NewProfileServiceInviter(profileCli),
+		}),
+		PageBusiness: business.NewPageBusiness(service, pageRepo, partitionRepo),
 		partitionAuthz: newPartitionAuthorizer(
 			service.SecurityManager().GetAuthorizer(ctx), partitionRepo, authorizationPolicyRepo,
 		),

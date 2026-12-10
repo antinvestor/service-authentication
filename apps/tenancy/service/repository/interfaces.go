@@ -62,6 +62,12 @@ type AccessRepository interface {
 type AccessRoleRepository interface {
 	datastore.BaseRepository[*models.AccessRole]
 	GetByAccessID(ctx context.Context, accessID string) ([]*models.AccessRole, error)
+	// RoleNamesByAccessIDs returns the role names held through each access,
+	// keyed by access id, in one query.
+	RoleNamesByAccessIDs(ctx context.Context, accessIDs []string) (map[string][]string, error)
+	// CountAccessesWithRole counts the partition's live accesses, other than
+	// excludeAccessID, that hold the named role.
+	CountAccessesWithRole(ctx context.Context, partitionID, roleName, excludeAccessID string) (int64, error)
 }
 
 type ClientRepository interface {

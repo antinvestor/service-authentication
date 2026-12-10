@@ -35,6 +35,50 @@ func (ar *accessRoleRepository) GetByAccessID(ctx context.Context, accessID stri
 	return accessRoles, err
 }
 
+func (ar *accessRoleRepository) RoleNamesByAccessIDs(
+	ctx context.Context,
+	accessIDs []string,
+) (map[string][]string, error) {
+	result := make(map[string][]string, len(accessIDs))
+	if len(accessIDs) == 0 {
+		return result, nil
+	}
+	var rows []struct {
+		AccessID string
+		Name     string
+	}
+	err := ar.Pool().DB(ctx, true).
+		Table("access_roles").
+		Select("access_roles.access_id, partition_roles.name").
+		Joins("JOIN partition_roles ON partition_roles.id = access_roles.partition_role_id AND partition_roles.deleted_at IS NULL").
+		Where("access_roles.access_id IN ? AND access_roles.deleted_at IS NULL", accessIDs).
+		Order("partition_roles.name").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.AccessID] = append(result[row.AccessID], row.Name)
+	}
+	return result, nil
+}
+
+func (ar *accessRoleRepository) CountAccessesWithRole(
+	ctx context.Context,
+	partitionID, roleName, excludeAccessID string,
+) (int64, error) {
+	var count int64
+	err := ar.Pool().DB(ctx, true).
+		Table("accesses").
+		Joins("JOIN access_roles ON access_roles.access_id = accesses.id AND access_roles.deleted_at IS NULL").
+		Joins("JOIN partition_roles ON partition_roles.id = access_roles.partition_role_id AND partition_roles.deleted_at IS NULL").
+		Where("accesses.partition_id = ? AND accesses.deleted_at IS NULL AND accesses.id <> ?", partitionID, excludeAccessID).
+		Where("partition_roles.partition_id = ? AND partition_roles.name = ?", partitionID, roleName).
+		Distinct("accesses.id").
+		Count(&count).Error
+	return count, err
+}
+
 func NewAccessRoleRepository(ctx context.Context, dbPool pool.Pool, workMan workerpool.Manager) AccessRoleRepository {
 	return &accessRoleRepository{
 		BaseRepository: datastore.NewBaseRepository[*models.AccessRole](

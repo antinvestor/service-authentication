@@ -22,8 +22,10 @@ import (
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"connectrpc.com/connect/v2"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/data"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/security/authorizer"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -98,7 +100,11 @@ func (prtSrv *TenancyServer) RemoveAccess(
 	if err := prtSrv.authorizeOnAccess(ctx, authz.PermissionAccessManage, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
-	err := prtSrv.AccessBusiness.RemoveAccess(ctx, req)
+	authority, err := prtSrv.memberAuthorityOnAccess(ctx, req.GetId())
+	if err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	err = prtSrv.MemberBusiness.RemoveAccess(ctx, req, authority)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
@@ -151,7 +157,11 @@ func (prtSrv *TenancyServer) CreateAccessRole(
 	if err := prtSrv.authorizeAccessRoleGrant(ctx, req.GetAccessId(), req.GetPartitionRoleId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
-	accessRole, err := prtSrv.AccessBusiness.CreateAccessRole(ctx, req)
+	authority, err := prtSrv.memberAuthorityOnAccess(ctx, req.GetAccessId())
+	if err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	accessRole, err := prtSrv.MemberBusiness.CreateAccessRole(ctx, req, authority)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
@@ -192,13 +202,89 @@ func (prtSrv *TenancyServer) RemoveAccessRole(
 	if err := prtSrv.authorizeOnAccessRole(ctx, authz.PermissionPermissionGrant, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
-	err := prtSrv.AccessBusiness.RemoveAccessRole(ctx, req)
+	accessRole, err := prtSrv.AccessRoleRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), req.GetId())
+	if err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	authority, err := prtSrv.memberAuthorityOnAccess(ctx, accessRole.AccessID)
+	if err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	err = prtSrv.MemberBusiness.RemoveAccessRole(ctx, req, authority)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
 	return &tenancyv1.RemoveAccessRoleResponse{
 		Succeeded: true,
 	}, nil
+}
+
+// InviteMember gives the person with the contact access to the partition
+// with the given roles.
+func (prtSrv *TenancyServer) InviteMember(
+	ctx context.Context,
+	req *tenancyv1.InviteMemberRequest,
+) (*tenancyv1.InviteMemberResponse, error) {
+	if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionAccessManage, req.GetPartitionId(), "partition_id"); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	if err := prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionPermissionGrant, req.GetPartitionId()); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	authority, err := prtSrv.memberAuthority(ctx, req.GetPartitionId())
+	if err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	resp, err := prtSrv.MemberBusiness.InviteMember(ctx, req, authority)
+	if err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	return resp, nil
+}
+
+// SetAccessRoles replaces the roles held through an access.
+func (prtSrv *TenancyServer) SetAccessRoles(
+	ctx context.Context,
+	req *tenancyv1.SetAccessRolesRequest,
+) (*tenancyv1.SetAccessRolesResponse, error) {
+	if err := prtSrv.authorizeOnAccess(ctx, authz.PermissionPermissionGrant, req.GetAccessId()); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	authority, err := prtSrv.memberAuthorityOnAccess(ctx, req.GetAccessId())
+	if err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	access, err := prtSrv.MemberBusiness.SetAccessRoles(ctx, req, authority)
+	if err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
+	return &tenancyv1.SetAccessRolesResponse{Access: access}, nil
+}
+
+// memberAuthorityOnAccess is memberAuthority over the access's partition.
+func (prtSrv *TenancyServer) memberAuthorityOnAccess(ctx context.Context, accessID string) (business.MemberAuthority, error) {
+	access, err := prtSrv.AccessRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), accessID)
+	if err != nil {
+		return business.MemberAuthority{}, err
+	}
+	return prtSrv.memberAuthority(ctx, access.PartitionID)
+}
+
+// memberAuthority decides whether the caller may grant or revoke the owner
+// role on the partition: it holds owner there or on an authority partition
+// above it (see partitionAuthorizer.authorityPartitions; owner on the platform
+// root included), or it has platform permission_grant (root admins).
+func (prtSrv *TenancyServer) memberAuthority(ctx context.Context, partitionID string) (business.MemberAuthority, error) {
+	target, err := prtSrv.PartitionRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), partitionID)
+	if err != nil {
+		return business.MemberAuthority{}, err
+	}
+	owns, err := prtSrv.partitionAuthz.permits(ctx, authz.RoleOwner, target)
+	if err != nil || owns {
+		return business.MemberAuthority{ManagesOwners: owns}, err
+	}
+	platform, err := prtSrv.partitionAuthz.platform(ctx, authz.PermissionPermissionGrant)
+	return business.MemberAuthority{ManagesOwners: platform}, err
 }
 
 func (prtSrv *TenancyServer) visibleAccesses(

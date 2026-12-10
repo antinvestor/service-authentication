@@ -36,6 +36,9 @@ type AccessBusiness interface {
 	ListAccess(ctx context.Context, request *tenancyv1.ListAccessRequest) ([]*tenancyv1.AccessObject, error)
 	RemoveAccess(ctx context.Context, request *tenancyv1.RemoveAccessRequest) error
 	CreateAccess(ctx context.Context, request *tenancyv1.CreateAccessRequest) (*tenancyv1.AccessObject, error)
+	// EnsureAccess returns the profile's access to the partition, creating the
+	// record (without default roles or tuples) when there is none.
+	EnsureAccess(ctx context.Context, partition *models.Partition, profileID string) (*models.Access, bool, error)
 
 	RemoveAccessRole(ctx context.Context, request *tenancyv1.RemoveAccessRoleRequest) error
 	ListAccessRoles(
@@ -106,9 +109,7 @@ func (ab *accessBusiness) GetAccess(
 			return nil, partitionErr
 		}
 
-		partitionObject := partition.ToAPI()
-
-		return access.ToAPI(partitionObject)
+		return ab.accessWithRoles(ctx, access, partition.ToAPI())
 	}
 
 	partitionID := request.GetPartitionId()
@@ -125,9 +126,22 @@ func (ab *accessBusiness) GetAccess(
 		return nil, err
 	}
 
-	partitionObject := partition.ToAPI()
+	return ab.accessWithRoles(ctx, access, partition.ToAPI())
+}
 
-	return access.ToAPI(partitionObject)
+func (ab *accessBusiness) accessWithRoles(
+	ctx context.Context, access *models.Access, partition *tenancyv1.PartitionObject,
+) (*tenancyv1.AccessObject, error) {
+	obj, err := access.ToAPI(partition)
+	if err != nil {
+		return nil, err
+	}
+	roles, err := ab.accessRoleRepo.RoleNamesByAccessIDs(ctx, []string{access.GetID()})
+	if err != nil {
+		return nil, fmt.Errorf("load access roles: %w", err)
+	}
+	obj.SetRoles(roles[access.GetID()])
+	return obj, nil
 }
 
 func (ab *accessBusiness) ListAccess(
@@ -148,16 +162,34 @@ func (ab *accessBusiness) ListAccess(
 		return nil, err
 	}
 
+	accessIDs := make([]string, 0, len(accesses))
+	for _, access := range accesses {
+		accessIDs = append(accessIDs, access.GetID())
+	}
+	roles, err := ab.accessRoleRepo.RoleNamesByAccessIDs(ctx, accessIDs)
+	if err != nil {
+		return nil, fmt.Errorf("load access roles: %w", err)
+	}
+
+	partitions := map[string]*tenancyv1.PartitionObject{}
 	result := make([]*tenancyv1.AccessObject, 0, len(accesses))
 	for _, access := range accesses {
-		partition, partitionErr := ab.partitionRepo.GetByID(ctx, access.PartitionID)
-		if partitionErr != nil {
+		partitionObj, seen := partitions[access.PartitionID]
+		if !seen {
+			partition, partitionErr := ab.partitionRepo.GetByID(ctx, access.PartitionID)
+			if partitionErr == nil {
+				partitionObj = partition.ToAPI()
+			}
+			partitions[access.PartitionID] = partitionObj
+		}
+		if partitionObj == nil {
 			continue
 		}
-		obj, apiErr := access.ToAPI(partition.ToAPI())
+		obj, apiErr := access.ToAPI(partitionObj)
 		if apiErr != nil {
 			continue
 		}
+		obj.SetRoles(roles[access.GetID()])
 		result = append(result, obj)
 	}
 
@@ -253,27 +285,12 @@ func (ab *accessBusiness) CreateAccess(
 		return nil, fmt.Errorf("partition has incomplete tenancy context")
 	}
 
-	access, err := ab.accessRepo.GetByPartitionAndProfile(ctx, partition.GetID(), profileID)
-	if err != nil {
-		if !data.ErrorIsNoRows(err) {
-			return nil, err
-		}
-	} else {
-		partitionObject := partition.ToAPI()
-		return access.ToAPI(partitionObject)
-	}
-
-	access = &models.Access{
-		ProfileID: profileID,
-		BaseModel: data.BaseModel{
-			TenantID:    partition.TenantID,
-			PartitionID: partition.GetID(),
-		},
-	}
-
-	err = ab.accessRepo.Create(ctx, access)
+	access, created, err := ab.EnsureAccess(ctx, partition, profileID)
 	if err != nil {
 		return nil, err
+	}
+	if !created {
+		return access.ToAPI(partition.ToAPI())
 	}
 
 	// Emit event to write tenancy_access#member tuple asynchronously.
@@ -316,6 +333,29 @@ func (ab *accessBusiness) CreateAccess(
 	partitionObject := partition.ToAPI()
 
 	return access.ToAPI(partitionObject)
+}
+
+func (ab *accessBusiness) EnsureAccess(
+	ctx context.Context, partition *models.Partition, profileID string,
+) (*models.Access, bool, error) {
+	access, err := ab.accessRepo.GetByPartitionAndProfile(ctx, partition.GetID(), profileID)
+	if err == nil {
+		return access, false, nil
+	}
+	if !data.ErrorIsNoRows(err) {
+		return nil, false, err
+	}
+	access = &models.Access{
+		ProfileID: profileID,
+		BaseModel: data.BaseModel{
+			TenantID:    partition.TenantID,
+			PartitionID: partition.GetID(),
+		},
+	}
+	if err = ab.accessRepo.Create(ctx, access); err != nil {
+		return nil, false, err
+	}
+	return access, true, nil
 }
 
 func (ab *accessBusiness) ListAccessRoles(
@@ -379,15 +419,14 @@ func (ab *accessBusiness) RemoveAccessRole(
 
 	// Emit event to delete cross-service Keto tuples asynchronously
 	if ab.eventsMan != nil && len(partitionRoles) > 0 {
-		roleName := partitionRoles[0].Name
-		tenancyPath := fmt.Sprintf("%s/%s", access.TenantID, access.PartitionID)
-		tuples := authz.BuildRoleTuples(tenancyPath, access.ProfileID, roleName, ab.registeredNamespaces(ctx))
-
-		// Also remove the service tuple if removing owner/admin from root partition
-		if authz.IsRootPartition(access.PartitionID) &&
-			(roleName == authz.RoleOwner || roleName == authz.RoleAdmin) {
-			tuples = append(tuples, authz.BuildServiceAccessTuple(tenancyPath, access.ProfileID))
+		// The root service tuple goes only when no owner or admin role is
+		// left on the access.
+		kept, keptErr := ab.accessRoleRepo.RoleNamesByAccessIDs(ctx, []string{access.GetID()})
+		if keptErr != nil {
+			return fmt.Errorf("load remaining access roles: %w", keptErr)
 		}
+		tuples := RemovedRoleTuples(access, []string{partitionRoles[0].Name}, kept[access.GetID()],
+			ab.registeredNamespaces(ctx))
 
 		payload := events.TuplesToPayload(tuples)
 		if emitErr := ab.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete, payload); emitErr != nil {

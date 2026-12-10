@@ -28,6 +28,7 @@ import (
 	tenancyv2 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v2"
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/antinvestor/common/audit"
 	"github.com/antinvestor/common/v3"
 	"github.com/antinvestor/common/v3/connection"
 	"github.com/antinvestor/common/v3/permissions"
@@ -157,7 +158,7 @@ func main() {
 	)
 
 	// Runtime: fast start — no setup steps, no permission registration.
-	connectHandler := setupConnectServer(ctx, sm, partSrv, authContractSrv)
+	connectHandler := setupConnectServer(ctx, sm, partSrv, authContractSrv, auditInterceptor(ctx, &cfg))
 	serviceOptions := []frame.Option{
 		frame.WithHTTPHandler(connectHandler),
 		frame.WithRegisterEvents(
@@ -233,12 +234,37 @@ func setupContactLookup(
 	return business.NewProfileServiceContactLookup(profileCli)
 }
 
+// auditServiceName is the service_name claim of the tenancy service account;
+// the audit service accepts entries only under the producer's own name.
+const auditServiceName = "service_tenancy"
+
+// auditInterceptor records every mutating RPC a person makes. Without
+// AUDIT_SERVICE_URI, or when the client cannot be built, entries go to the
+// structured log only; startup never fails on audit.
+func auditInterceptor(ctx context.Context, cfg *aconfig.TenancyConfig) connect.ServerInterceptor {
+	log := util.Log(ctx).WithField("component", "audit")
+	if cfg.AuditServiceURI == "" {
+		log.Warn("AUDIT_SERVICE_URI is not set: audit entries are logged only")
+		return audit.NewInterceptor(auditServiceName, nil)
+	}
+	auditCli, err := audit.NewServiceClient(ctx, cfg, common.ServiceTarget{
+		Endpoint:  cfg.AuditServiceURI,
+		ServiceID: servicecatalog.ServiceAudit,
+	})
+	if err != nil {
+		log.WithError(err).Warn("audit client unavailable: audit entries are logged only")
+		return audit.NewInterceptor(auditServiceName, nil)
+	}
+	return audit.NewInterceptor(auditServiceName, auditCli)
+}
+
 // setupConnectServer initialises and configures the connect server.
 func setupConnectServer(
 	ctx context.Context,
 	sm security.Manager,
 	implementation *handlers.TenancyServer,
 	authContractImplementation *handlers.AuthContractServer,
+	auditor connect.ServerInterceptor,
 ) http.Handler {
 
 	authenticator := sm.GetAuthenticator(ctx)
@@ -255,8 +281,10 @@ func setupConnectServer(
 	functionChecker := authorizer.NewFunctionChecker(auth, svcPerms.Namespace)
 	functionAccessInterceptor := connectInterceptors.NewFunctionAccessInterceptor(functionChecker, procMap)
 
+	// The auditor runs after authentication and before the authorisation
+	// interceptors, so refused writes are recorded too.
 	defaultInterceptorList, err := connectInterceptors.DefaultList(ctx, authenticator,
-		tenancyAccessInterceptor, functionAccessInterceptor)
+		auditor, tenancyAccessInterceptor, functionAccessInterceptor)
 	if err != nil {
 		util.Log(ctx).WithError(err).Fatal("failed to create default interceptors")
 	}
@@ -272,6 +300,7 @@ func setupConnectServer(
 	v2Interceptors, err := connectInterceptors.DefaultList(
 		ctx,
 		authenticator,
+		auditor,
 		tenancyAccessInterceptor,
 		v2FunctionInterceptor,
 	)

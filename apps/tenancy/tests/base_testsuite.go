@@ -112,6 +112,18 @@ func BuildDeps(ctx context.Context, svc *frame.Service, server *handlers.Tenancy
 	depBuilder.AccessBusiness = business.NewAccessBusiness(svc, eventsMan, depBuilder.AccessRepo, depBuilder.AccessRoleRepo, depBuilder.PartitionRepo, depBuilder.PartitionRoleRepo, serviceNamespaceRepo)
 	depBuilder.PageBusiness = business.NewPageBusiness(svc, depBuilder.PageRepo, depBuilder.PartitionRepo)
 	depBuilder.Profiles = NewProfileDirectory()
+	// The suite has no profile service: invites resolve and create profiles
+	// in the in-memory directory.
+	server.MemberBusiness = business.NewMemberBusiness(business.MemberDeps{
+		EventsManager:        eventsMan,
+		Access:               server.AccessBusiness,
+		AccessRepo:           server.AccessRepo,
+		AccessRoleRepo:       server.AccessRoleRepo,
+		PartitionRepo:        server.PartitionRepo,
+		PartitionRoleRepo:    server.PartitionRoleRepo,
+		ServiceNamespaceRepo: server.ServiceNamespaceRepo,
+		Profiles:             depBuilder.Profiles,
+	})
 	authContractBusiness, err := business.NewAuthContractBusiness(
 		cfg.GetOauth2AudienceBaseURL(),
 		eventsMan,
