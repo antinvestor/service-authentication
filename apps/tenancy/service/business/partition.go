@@ -289,6 +289,12 @@ func (pb *partitionBusiness) UpdatePartition(
 	if err != nil {
 		return nil, err
 	}
+	// Compare-and-set: the caller's version must be the stored one. The
+	// versioned write below also refuses a change made after this read.
+	if expected := request.GetVersion(); expected != 0 && uint(expected) != partition.Version {
+		return nil, fmt.Errorf("%w: id=%s version=%d, stored %d",
+			repository.ErrUpdateConflict, partition.GetID(), expected, partition.Version)
+	}
 
 	before := partitionPropertiesView(partition)
 	beforeName, beforeDescription, beforeDomain := partition.Name, partition.Description, partition.Domain

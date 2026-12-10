@@ -17,6 +17,7 @@ package models
 import (
 	"errors"
 	"maps"
+	"math"
 	"time"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
@@ -91,7 +92,17 @@ func (p *Partition) ToAPI() *tenancyv1.PartitionObject {
 		State:       commonv1.STATE(p.State),
 		CreatedAt:   timestamppb.New(p.CreatedAt),
 		Domain:      p.Domain,
+		Version:     clampVersion(p.Version),
 	}
+}
+
+// clampVersion converts a row version to the API's uint32, which a row
+// version never outgrows in practice.
+func clampVersion(version uint) uint32 {
+	if version > math.MaxUint32 {
+		return math.MaxUint32
+	}
+	return uint32(version)
 }
 
 type PartitionRole struct {

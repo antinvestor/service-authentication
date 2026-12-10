@@ -397,6 +397,7 @@ var targetAuthorizedProcedures = []string{
 	tenancyv1connect.TenancyServiceListPartitionRoleProcedure,
 	tenancyv1connect.TenancyServiceUpdatePartitionRoleProcedure,
 	tenancyv1connect.TenancyServiceRemovePartitionRoleProcedure,
+	tenancyv1connect.TenancyServiceCheckPartitionSetupProcedure,
 }
 
 // FunctionAccessProcedures removes the target-authorised procedures from a
