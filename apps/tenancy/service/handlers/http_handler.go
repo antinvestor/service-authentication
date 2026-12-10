@@ -90,8 +90,12 @@ func NewHTTPHandler(
 	v2Server := connect.NewServer(v2Interceptors...)
 	tenancyv2connect.RegisterAuthContractServiceHandler(v2Server, authContractImplementation)
 
+	// The public router serves only platform-wide system routes: refuse any
+	// other caller before the tenancy access check, whose self-heal would
+	// otherwise write a #service tuple for the tenancy the caller names.
 	publicRestHandler := securityhttp.AuthenticationMiddleware(
-		securityhttp.TenancyAccessMiddleware(implementation.NewSecureRouterV1(), tenancyAccessChecker),
+		requirePlatformCaller(
+			securityhttp.TenancyAccessMiddleware(implementation.NewSecureRouterV1(), tenancyAccessChecker)),
 		authenticator)
 
 	mux := http.NewServeMux()

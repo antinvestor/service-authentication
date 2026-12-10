@@ -36,6 +36,9 @@ const defaultSyncLimit = math.MaxInt32
 
 const SyncClientsHTTPPath = "/_system/sync/clients"
 
+// SynchronizeSystemClients serves the platform-wide sync on the public
+// (gateway-exposed) route. It re-queues every tenant's records, so only a
+// platform caller (isPlatformCaller) may start it.
 func (prtSrv *TenancyServer) SynchronizeSystemClients(rw http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	log := util.Log(ctx)
@@ -45,8 +48,17 @@ func (prtSrv *TenancyServer) SynchronizeSystemClients(rw http.ResponseWriter, re
 		"url":    req.URL.String(),
 	}).Info("synchronise system clients called")
 
+	if !isPlatformCaller(ctx) {
+		http.Error(rw, platformCallerRequired, http.StatusForbidden)
+		return
+	}
+
 	prtSrv.executeSyncClients(rw, req)
 }
+
+// syncStepFailed is the value of a failed step's response key. The cause is
+// logged; it is never returned to the caller.
+const syncStepFailed = "failed"
 
 // executeSyncClients performs the actual sync work. Called by both the
 // authenticated handler and the internal (unauthenticated) handler.
@@ -91,21 +103,21 @@ func (prtSrv *TenancyServer) executeSyncClients(rw http.ResponseWriter, req *htt
 	err := business.ReQueuePartitionsForAuthorizationSync(ctx, prtSrv.PartitionRepo, prtSrv.eventsMan, syncQuery())
 	if err != nil {
 		log.WithError(err).Error("internal service error synchronising partition authorization")
-		response["partition_authz_sync_error"] = err.Error()
+		response["partition_authz_sync_error"] = syncStepFailed
 	}
 
 	// Sync clients — register/update Hydra OAuth2 clients for Client records
 	err = business.ReQueueClientsForHydraSync(ctx, prtSrv.ClientRepo, prtSrv.eventsMan, syncQuery())
 	if err != nil {
 		log.WithError(err).Error("internal service error synchronising clients on Hydra")
-		response["client_hydra_sync_error"] = err.Error()
+		response["client_hydra_sync_error"] = syncStepFailed
 	}
 
 	// Remove the Hydra clients of removed service accounts and deleted clients.
 	err = business.ReQueueDeletedClientsForHydraRemoval(ctx, prtSrv.ClientRepo, prtSrv.eventsMan)
 	if err != nil {
 		log.WithError(err).Error("internal service error queueing Hydra client removals")
-		response["client_hydra_removal_error"] = err.Error()
+		response["client_hydra_removal_error"] = syncStepFailed
 	}
 
 	// Reconcile normalised service-account authorization policies.
@@ -118,14 +130,14 @@ func (prtSrv *TenancyServer) executeSyncClients(rw http.ResponseWriter, req *htt
 	)
 	if err != nil {
 		log.WithError(err).Error("internal service error synchronising service account authz")
-		response["service_account_authz_sync_error"] = err.Error()
+		response["service_account_authz_sync_error"] = syncStepFailed
 	}
 
 	// Sync user access records — ensures migration-seeded accesses get Keto tuples
 	err = business.ReQueueAccessesForSync(ctx, prtSrv.AccessRepo, prtSrv.eventsMan, syncQuery())
 	if err != nil {
 		log.WithError(err).Error("internal service error synchronising user access authz")
-		response["access_authz_sync_error"] = err.Error()
+		response["access_authz_sync_error"] = syncStepFailed
 	}
 
 	// Queue the service-account profile audit after every re-queue. It runs
@@ -136,7 +148,7 @@ func (prtSrv *TenancyServer) executeSyncClients(rw http.ResponseWriter, req *htt
 	// problem is no reason to retry the sync.
 	if err = business.QueueServiceAccountProfileAudit(ctx, prtSrv.eventsMan); err != nil {
 		log.WithError(err).Warn("could not queue the service account profile audit")
-		response["service_account_profile_audit_failure"] = err.Error()
+		response["service_account_profile_audit_failure"] = syncStepFailed
 	} else {
 		response["service_account_profile_audit"] = "queued"
 	}
@@ -164,13 +176,31 @@ func (prtSrv *TenancyServer) auditServiceAccountProfiles(ctx context.Context) (*
 		ctx, prtSrv.ServiceAccountRepo, prtSrv.ClientRepo, business.NewProfileServiceTypeLookup(prtSrv.ProfileCli))
 }
 
-// isPlatformAuditCaller reports whether claims belong to a root-tenant
-// caller holding the internal role: a root platform service account, or a
-// root owner/admin (who receive the internal role at login). Tenant-held
-// internal accounts are refused by tenancy and the token hook, and the
-// tenant check excludes them here as well.
-func isPlatformAuditCaller(claims *security.AuthenticationClaims) bool {
-	return claims != nil && claims.IsInternalSystem() && claims.GetTenantID() == authz.RootTenantID
+const platformCallerRequired = "a platform caller is required"
+
+// isPlatformCaller reports whether the verified token belongs to a caller
+// homed on the platform root partition with the internal role: a root
+// platform service account, or a root owner/admin (who receive the internal
+// role at login). It reads the token itself, never security.ClaimsFromContext:
+// an internal caller may replace its tenancy with X-Tenant-Id and
+// X-Partition-Id headers, so a tenant-held internal token could otherwise
+// pass by naming the root.
+func isPlatformCaller(ctx context.Context) bool {
+	claims := security.VerifiedTokenClaimsFromContext(ctx)
+	return claims != nil && claims.IsInternalSystem() &&
+		claims.GetTenantID() == authz.RootTenantID && claims.GetPartitionID() == authz.RootPartitionID
+}
+
+// requirePlatformCaller refuses every request whose verified token is not a
+// platform caller's (see isPlatformCaller).
+func requirePlatformCaller(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		if !isPlatformCaller(req.Context()) {
+			http.Error(rw, platformCallerRequired, http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(rw, req)
+	})
 }
 
 // NewServiceAccountProfileAuditHandler serves the profile-binding audit
@@ -181,14 +211,14 @@ func (prtSrv *TenancyServer) NewServiceAccountProfileAuditHandler(authenticator 
 }
 
 // ServeServiceAccountProfileAudit answers the audit for an authenticated
-// platform caller (isPlatformAuditCaller) and refuses everyone else.
+// platform caller (isPlatformCaller) and refuses everyone else.
 func (prtSrv *TenancyServer) ServeServiceAccountProfileAudit(rw http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet {
 		rw.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if !isPlatformAuditCaller(security.ClaimsFromContext(req.Context())) {
-		http.Error(rw, "a root-tenant internal caller is required", http.StatusForbidden)
+	if !isPlatformCaller(req.Context()) {
+		http.Error(rw, platformCallerRequired, http.StatusForbidden)
 		return
 	}
 	ctx := req.Context()
@@ -197,7 +227,7 @@ func (prtSrv *TenancyServer) ServeServiceAccountProfileAudit(rw http.ResponseWri
 	if err != nil {
 		util.Log(ctx).WithError(err).Error("service account profile audit failed")
 		rw.WriteHeader(http.StatusServiceUnavailable)
-		_ = json.NewEncoder(rw).Encode(map[string]any{"error": err.Error()})
+		_ = json.NewEncoder(rw).Encode(map[string]any{"error": "service account profile audit unavailable"})
 		return
 	}
 	rw.WriteHeader(http.StatusOK)

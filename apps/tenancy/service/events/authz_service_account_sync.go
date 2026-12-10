@@ -218,7 +218,9 @@ func (e *AuthzServiceAccountSyncEvent) Execute(ictx context.Context, payload any
 	}
 	defer e.release()
 
-	ctx := security.SkipTenancyChecksOnClaims(ictx)
+	// The queue binds the emitting request's tenancy; the sync reads rows
+	// outside it (other partitions, the namespace registry).
+	ctx := repository.PlatformScope(ictx)
 	serviceAccountID := jsonPayload.GetString("id")
 	eventGeneration := authorizationPolicyGeneration(jsonPayload)
 	reason := jsonPayload.GetString("reason")

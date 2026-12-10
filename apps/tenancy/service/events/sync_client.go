@@ -31,7 +31,6 @@ import (
 	"github.com/pitabwire/frame/v3/config"
 	"github.com/pitabwire/frame/v3/data"
 	fevents "github.com/pitabwire/frame/v3/events"
-	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 )
 
@@ -93,7 +92,9 @@ func (e *ClientSyncEvent) Execute(ictx context.Context, payload any) error {
 	}
 
 	jsonPayload := data.JSONMap(*d)
-	ctx := security.SkipTenancyChecksOnClaims(ictx)
+	// The queue binds the emitting request's tenancy; the sync reads rows
+	// outside it (other partitions, the namespace registry).
+	ctx := repository.PlatformScope(ictx)
 	clientDBID := jsonPayload.GetString("id")
 	profileID := jsonPayload.GetString("profile_id")
 

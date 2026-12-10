@@ -88,7 +88,9 @@ func (e *AuthzPartitionSyncEvent) Execute(ictx context.Context, payload any) err
 	}
 
 	jsonPayload := data.JSONMap(*d)
-	ctx := security.SkipTenancyChecksOnClaims(ictx)
+	// The queue binds the emitting request's tenancy; the sync reads rows
+	// outside it (other partitions, the namespace registry).
+	ctx := repository.PlatformScope(ictx)
 	partitionID := jsonPayload.GetString("id")
 	logger := util.Log(ctx).WithFields(map[string]any{
 		"partition_id": partitionID,
