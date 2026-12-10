@@ -59,6 +59,14 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 		return nil
 	}
 
+	// Step 2.1: Phone sign-in needs a deliverable phone channel. Refuse a
+	// phone number before any contact is created or code is sent.
+	if refusesPhoneContact(h.config, loginEvt.PartitionID, contactDetail) {
+		log.WithField("partition_id", loginEvt.PartitionID).Info("phone sign-in refused: no phone channel")
+		http.Redirect(rw, req, "/s/login?login_challenge="+url.QueryEscape(loginEvt.LoginChallengeID)+"&error="+loginErrorPhoneUnavailable, http.StatusSeeOther)
+		return nil
+	}
+
 	// Log prefix safely (avoid panic on short strings)
 	contactPrefix := contactDetail
 	if len(contactPrefix) > 3 {

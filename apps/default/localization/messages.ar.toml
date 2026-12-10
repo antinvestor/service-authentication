@@ -232,3 +232,13 @@ one = "تعذّر علينا التأكد من أنك إنسان. يرجى إك�
 
 [error_turnstile_unavailable]
 one = "التحقق الأمني غير متاح مؤقتًا. يرجى المحاولة مرة أخرى بعد قليل."
+
+# Phone sign-in availability
+[label_email]
+one = "البريد الإلكتروني"
+
+[placeholder_email]
+one = "email@example.com"
+
+[notice_phone_login_coming_soon]
+one = "تسجيل الدخول بالهاتف قادم قريبًا — يرجى استخدام بريدك الإلكتروني الآن."

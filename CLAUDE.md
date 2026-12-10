@@ -191,6 +191,8 @@ Environment variables (see `apps/default/config/config.go`):
 | `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | empty | Cloudflare Turnstile on `/s/login` and `/s/fedcm/login`; on only when both are set (one alone refuses to start) |
 | `TURNSTILE_FAIL_OPEN` / `TURNSTILE_FAIL_OPEN_MAX_PER_MINUTE` | `true` / `30` | Admit token-bearing requests unvalidated when siteverify is unreachable, at most N per minute per process (see `apps/default/service/turnstile`) |
 | `TURNSTILE_HOSTNAMES` | host of `FEDCM_PUBLIC_ORIGIN` | Hostnames a siteverify success must report |
+| `AUTH_PHONE_LOGIN_ENABLED` | `true` | `false` while no phone channel (WhatsApp/SMS) can deliver codes: `/s/login` and `/s/fedcm/login` ask for email, say phone sign-in is coming soon, and refuse a phone number before any code is sent |
+| `AUTH_PHONE_LOGIN_DISABLED_PARTITIONS` | empty | Comma-separated partition ids with no phone channel while the platform switch is on |
 | `TURNSTILE_BYPASS_KEY` | empty | HMAC key (>= 32 bytes) for the automated sign-in bypass: event-bound, <= 10 min, single-use; refused through Cloudflare (defence in depth) |
 
 ## Testing

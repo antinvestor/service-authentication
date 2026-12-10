@@ -232,3 +232,13 @@ one = "Nous n'avons pas pu confirmer que vous êtes humain. Veuillez effectuer l
 
 [error_turnstile_unavailable]
 one = "La vérification de sécurité est temporairement indisponible. Veuillez réessayer dans un instant."
+
+# Phone sign-in availability
+[label_email]
+one = "E-mail"
+
+[placeholder_email]
+one = "email@exemple.com"
+
+[notice_phone_login_coming_soon]
+one = "La connexion par téléphone arrive bientôt — veuillez utiliser votre e-mail pour le moment."

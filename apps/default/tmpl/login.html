@@ -88,6 +88,7 @@
 {{end}}
 <div class="contact-login-section">
     <form method="post" action="/s/login/{{.loginEventId}}/post" class="contact-login-form" id="contactLoginForm">
+        {{if not .phoneLoginComingSoon}}
         <div class="form-group">
             <label for="contact">
                 {{ if .t.label_email_or_phone }}{{ .t.label_email_or_phone }}{{ else }}Email or Phone{{ end }}
@@ -107,6 +108,31 @@
                 {{ if .t.help_send_verification }}{{ .t.help_send_verification }}{{ else }}We'll send a verification code to sign you in{{ end }}
             </small>
         </div>
+        {{else}}
+        <div class="alert alert-info phone-login-notice" role="status" data-phone-login="coming-soon">
+            <span>{{ if .t.notice_phone_login_coming_soon }}{{ .t.notice_phone_login_coming_soon }}{{ else }}Phone sign-in is coming soon — please use your email for now.{{ end }}</span>
+        </div>
+        <div class="form-group">
+            <label for="contact">
+                {{ if .t.label_email }}{{ .t.label_email }}{{ else }}Email{{ end }}
+                <span class="required-indicator" aria-hidden="true">*</span>
+            </label>
+            <input
+                type="email"
+                id="contact"
+                name="contactDetail"
+                placeholder="{{ if .t.placeholder_email }}{{ .t.placeholder_email }}{{ else }}email@example.com{{ end }}"
+                required
+                autocomplete="email"
+                inputmode="email"
+                aria-describedby="contact-help"
+                aria-required="true"
+            >
+            <small id="contact-help" class="form-help">
+                {{ if .t.help_send_verification }}{{ .t.help_send_verification }}{{ else }}We'll send a verification code to sign you in{{ end }}
+            </small>
+        </div>
+        {{end}}
 
         {{if .turnstileSiteKey}}
         <div class="form-group turnstile-group">

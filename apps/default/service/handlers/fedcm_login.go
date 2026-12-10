@@ -55,6 +55,7 @@ const fedcmColdStartProperty = "fedcm_coldstart"
 func (h *AuthServer) FedCMLoginShow(rw http.ResponseWriter, req *http.Request) error {
 	payload := h.initTemplatePayloadWithI18n(req.Context(), req)
 	payload["error"] = ""
+	payload[loginPayloadPhoneLoginComingSoon] = !phoneLoginAvailable(h.config, "")
 	h.addTurnstilePayload(payload, turnstile.ActionFedCMLogin)
 	return fedcmLoginTmpl.Execute(rw, payload)
 }
@@ -77,6 +78,7 @@ func (h *AuthServer) FedCMLoginSubmit(rw http.ResponseWriter, req *http.Request)
 	renderError := func(msg string) error {
 		payload := h.initTemplatePayloadWithI18n(ctx, req)
 		payload["error"] = msg
+		payload[loginPayloadPhoneLoginComingSoon] = !phoneLoginAvailable(h.config, "")
 		h.addTurnstilePayload(payload, turnstile.ActionFedCMLogin)
 		return fedcmLoginTmpl.Execute(rw, payload)
 	}
@@ -88,6 +90,11 @@ func (h *AuthServer) FedCMLoginSubmit(rw http.ResponseWriter, req *http.Request)
 	contactType, valid := utils.ValidateContact(contact)
 	if !valid {
 		return renderError("Please enter a valid email address or phone number.")
+	}
+
+	// No partition on the cold-start form: the platform switch decides.
+	if contactType == utils.ContactTypePhone && !phoneLoginAvailable(h.config, "") {
+		return renderError(h.loginErrorMessage(ctx, req, loginErrorPhoneUnavailable))
 	}
 
 	// Rate-limit by IP (reuse existing limiter).
