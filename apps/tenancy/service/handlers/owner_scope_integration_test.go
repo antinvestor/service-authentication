@@ -131,7 +131,8 @@ func (s *OwnerScopeTestSuite) holder(partition *models.Partition, role string) s
 	profileID := util.IDString()
 	s.grant(authz.NamespaceTenancyAccess, partition, profileID, "member")
 	if role != "" {
-		s.grant(authz.NamespaceTenancy, partition, profileID, role)
+		// The role tuples production writes for an access role.
+		s.SeedTenantRole(s.SuiteCtx, s.SuiteSvc, partition.TenantID, partition.GetID(), profileID, role)
 	}
 	claims := &security.AuthenticationClaims{
 		TenantID: partition.TenantID, PartitionID: partition.GetID(), AccessID: util.IDString(),
@@ -142,6 +143,21 @@ func (s *OwnerScopeTestSuite) holder(partition *models.Partition, role string) s
 	s.auth.mu.Lock()
 	s.auth.claims[token] = claims
 	s.auth.mu.Unlock()
+	return token
+}
+
+// adminOf returns a token for a tenant admin bound to root. The test Keto
+// schema permits through owner or granted_* relations only, so the admin's
+// partition permissions are granted explicitly, as the production OPL's
+// admin role permits them.
+func (s *OwnerScopeTestSuite) adminOf(root *models.Partition) string {
+	token := s.holder(root, authz.RoleAdmin)
+	s.auth.mu.Lock()
+	profileID := s.auth.claims[token].Subject
+	s.auth.mu.Unlock()
+	s.Require().NoError(s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx).WriteTuples(s.SuiteCtx,
+		authz.BuildServicePermissionTuples(root.TenantID+"/"+root.GetID(), profileID, authz.NamespaceTenancy,
+			[]string{authz.PermissionPartitionManage, authz.PermissionPartitionView})))
 	return token
 }
 
@@ -306,11 +322,15 @@ func (s *OwnerScopeTestSuite) TestGetPage_OnlyAuthorisedPages() {
 	owner := s.client(s.holder(tree.root, authz.RoleOwner))
 
 	got, err := owner.GetPage(ctx, &tenancyv1.GetPageRequest{PartitionId: tree.child.GetID(), Name: own.Name})
-	s.Require().NoError(err, "read a child partition's page")
+	s.Require().NoError(err, "read a child partition's page by partition and name")
+	s.Equal(own.GetID(), got.GetData().GetId())
+	got, err = owner.GetPage(ctx, &tenancyv1.GetPageRequest{PageId: own.GetID()})
+	s.Require().NoError(err, "read a child partition's page by id")
 	s.Equal(own.GetID(), got.GetData().GetId())
 
 	cases := map[string]*tenancyv1.GetPageRequest{
-		"foreign page id with own partition": {PageId: foreign.GetID(), PartitionId: tree.child.GetID(), Name: foreign.Name},
+		"foreign page id":                    {PageId: foreign.GetID()},
+		"foreign page id with own partition": {PageId: foreign.GetID(), PartitionId: tree.child.GetID(), Name: own.Name},
 		"foreign partition":                  {PartitionId: other.child.GetID(), Name: foreign.Name},
 		"foreign page id and partition":      {PageId: foreign.GetID(), PartitionId: other.child.GetID(), Name: foreign.Name},
 	}
@@ -318,8 +338,95 @@ func (s *OwnerScopeTestSuite) TestGetPage_OnlyAuthorisedPages() {
 		s.Run(name, func() {
 			resp, callErr := owner.GetPage(ctx, req)
 			s.Require().Error(callErr)
-			s.Contains([]connect.Code{connect.CodePermissionDenied, connect.CodeNotFound}, connect.CodeOf(callErr), callErr.Error())
+			s.Equal(connect.CodePermissionDenied, connect.CodeOf(callErr), callErr.Error())
 			s.Nil(resp)
+		})
+	}
+}
+
+// An authority boundary stops a tenant admin's authority: it may not create
+// partitions under the boundary partition, nor act two levels below it.
+func (s *OwnerScopeTestSuite) TestTenantAdmin_StoppedByAuthorityBoundary() {
+	ctx := context.Background()
+	tree := s.tree()
+	below := s.partition(tree.root.TenantID, tree.boundary.GetID(), nil)
+	grandchild := s.partition(tree.root.TenantID, below.GetID(), nil)
+	admin := s.client(s.adminOf(tree.root))
+
+	cases := map[string]func() error{
+		"create under the boundary": func() error {
+			_, err := admin.CreatePartition(ctx, &tenancyv1.CreatePartitionRequest{
+				TenantId: tree.root.TenantID, ParentId: tree.boundary.GetID(), Name: "Intruder",
+				Description: "should never be created"})
+			return err
+		},
+		"create under a boundary child": func() error {
+			_, err := admin.CreatePartition(ctx, &tenancyv1.CreatePartitionRequest{
+				TenantId: tree.root.TenantID, ParentId: below.GetID(), Name: "Intruder",
+				Description: "should never be created"})
+			return err
+		},
+		"update a boundary grandchild": func() error {
+			_, err := admin.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{Id: grandchild.GetID(), Name: "Hijacked"})
+			return err
+		},
+		"read a boundary grandchild": func() error {
+			_, err := admin.GetPartition(ctx, &tenancyv1.GetPartitionRequest{Id: grandchild.GetID()})
+			return err
+		},
+	}
+	for name, call := range cases {
+		s.Run(name, func() {
+			err := call()
+			s.Require().Error(err)
+			s.Equal(connect.CodePermissionDenied, connect.CodeOf(err), err.Error())
+		})
+	}
+	s.NotEqual("Hijacked", s.reload(grandchild.GetID()).Name)
+
+	_, err := admin.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{Id: tree.child.GetID(), Name: "Admin renamed"})
+	s.Require().NoError(err, "the admin still manages children outside the boundary")
+}
+
+// Service accounts and OAuth clients of another tenant are refused when
+// named by id, by client_id or by service account.
+func (s *OwnerScopeTestSuite) TestTenantOwner_ForeignClientsAndServiceAccounts() {
+	ctx := context.Background()
+	tree := s.tree()
+	other := s.tree()
+	otherCtx := s.WithAuthClaims(s.SuiteCtx, other.root.TenantID, other.child.GetID(), util.IDString())
+	foreign, err := s.SuiteDeps.AuthContractBusiness.CreateServiceAccount(otherCtx,
+		serviceAccountRequest(other.child.GetID(), s.SuiteDeps.Profiles.Add(profilev1.ProfileType_BOT)))
+	s.Require().NoError(err)
+	foreignClientID := foreign.GetData().GetOauthClient().GetClientId()
+	s.Require().NotEmpty(foreignClientID)
+	owner := s.contract(s.holder(tree.root, authz.RoleOwner))
+
+	cases := map[string]func() error{
+		"GetServiceAccount by id": func() error {
+			req := &tenancyv2.GetServiceAccountRequest{}
+			req.SetId(foreign.GetData().GetId())
+			_, callErr := owner.GetServiceAccount(ctx, req)
+			return callErr
+		},
+		"GetOAuthClient by client_id": func() error {
+			req := &tenancyv2.GetOAuthClientRequest{}
+			req.SetClientId(foreignClientID)
+			_, callErr := owner.GetOAuthClient(ctx, req)
+			return callErr
+		},
+		"ListOAuthClients by service account": func() error {
+			req := &tenancyv2.ListOAuthClientsRequest{}
+			req.SetServiceAccountId(foreign.GetData().GetId())
+			_, callErr := owner.ListOAuthClients(ctx, req)
+			return callErr
+		},
+	}
+	for name, call := range cases {
+		s.Run(name, func() {
+			callErr := call()
+			s.Require().Error(callErr)
+			s.Equal(connect.CodePermissionDenied, connect.CodeOf(callErr), callErr.Error())
 		})
 	}
 }
