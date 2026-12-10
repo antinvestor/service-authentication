@@ -487,9 +487,13 @@ func (mb *memberBusiness) replaceRoles(
 	authority MemberAuthority,
 ) (*tenancyv1.AccessObject, error) {
 	// A caller who may grant owner and asks for it signs in freshly before
-	// anything is written, the partition's owner role included. Callers who
-	// may not manage owners are left to the guard below: keeping an owner's
-	// role as it is needs no fresh login, and changing it is denied.
+	// anything is written, the partition's owner role included. The held roles
+	// are only known inside the transaction below, so this check runs even
+	// when the owner role ends up unchanged: an owner or operator who sends a
+	// role set containing owner (e.g. editing another owner's other roles)
+	// re-authenticates. Callers who may not manage owners are left to the
+	// guard below: keeping an owner's role as it is needs no fresh login, and
+	// changing it is denied.
 	if authority.ManagesOwners && slices.Contains(desired, authz.RoleOwner) {
 		if err := freshlogin.Require(ctx, freshlogin.DefaultMaxAge); err != nil {
 			return nil, err

@@ -335,10 +335,10 @@ func (s *FreshLoginTestSuite) TestOwnerGrant_StaleLoginCreatesNoPartitionRole() 
 		AccessId: plain.GetId(), Roles: []string{authz.RoleOwner}})
 	s.requireFreshLogin(err)
 
+	// The lookup is a Find: no rows is an empty result, not an error.
 	roles, err := s.SuiteDeps.PartitionRoleRepo.GetByPartitionAndNames(s.skip(), partition.GetID(), []string{authz.RoleOwner})
-	if err == nil {
-		s.Empty(roles, "no owner role is created for a refused grant")
-	}
+	s.Require().NoError(err)
+	s.Empty(roles, "no owner role is created for a refused grant")
 	s.Equal([]string{authz.RoleMember}, s.roles(plain.GetId()))
 }
 
