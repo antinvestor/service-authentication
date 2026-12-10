@@ -180,6 +180,7 @@ func main() {
 			events.NewAuthzAccessSyncEventHandler(partSrv.AccessRepo, partSrv.AccessRoleRepo, partSrv.PartitionRoleRepo, partSrv.ServiceNamespaceRepo, auth),
 			events.NewTupleWriteEventHandler(auth),
 			events.NewTupleDeleteEventHandler(auth),
+			events.NewPartitionUpdatedEventHandler(),
 			business.NewServiceAccountProfileAuditEventHandler(
 				partSrv.ServiceAccountRepo,
 				partSrv.ClientRepo,

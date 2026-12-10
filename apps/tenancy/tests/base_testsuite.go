@@ -355,6 +355,7 @@ func (bs *BaseTestSuite) createServiceInternal(
 		events.NewAuthzAccessSyncEventHandler(implementation.AccessRepo, implementation.AccessRoleRepo, implementation.PartitionRoleRepo, implementation.ServiceNamespaceRepo, auth),
 		events.NewTupleWriteEventHandler(auth),
 		events.NewTupleDeleteEventHandler(auth),
+		events.NewPartitionUpdatedEventHandler(),
 		business.NewServiceAccountProfileAuditEventHandler(implementation.ServiceAccountRepo, implementation.ClientRepo,
 			business.NewProfileServiceTypeLookup(implementation.ProfileCli)),
 	)}
