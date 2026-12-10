@@ -17,6 +17,7 @@ package business_test
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
@@ -32,7 +33,7 @@ import (
 func (s *BusinessTestSuite) TestRegisterAdminManifest_ChangeResyncsAdminConsoleClients() {
 	ctx := security.SkipTenancyChecksOnClaims(s.SuiteCtx)
 	deps := s.SuiteDeps
-	service := "service_resync_" + util.RandomAlphaNumericString(6)
+	service := "service_resync_" + strings.ToLower(util.RandomAlphaNumericString(6))
 	ownerID := util.IDString()
 	s.Require().NoError(deps.ServiceAccountRepo.Create(ctx, &models.ServiceAccount{
 		Name: service, ProfileID: util.IDString(), ClientID: util.IDString(), Type: "internal",

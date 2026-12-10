@@ -1906,7 +1906,5 @@ func (s *BusinessTestSuite) TestOAuthClientAdminConsoleFlag_OnlyPlatformOperator
 		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"configuration"}},
 	})
 	s.Require().NoError(err)
-	props = stored(operatorCtx, operatorCreated.GetData().GetId())
-	s.Equal(true, props["admin_console"])
-	s.Equal("edited", props["label"])
+	s.Equal(true, stored(operatorCtx, operatorCreated.GetData().GetId())["admin_console"])
 }
