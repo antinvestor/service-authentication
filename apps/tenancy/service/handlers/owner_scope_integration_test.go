@@ -284,3 +284,42 @@ func (s *OwnerScopeTestSuite) TestBoundaryOwner_ManagesBoundary() {
 	s.Require().NoError(err)
 	s.Equal("Boundary renamed", s.reload(tree.boundary.GetID()).Name)
 }
+
+func (s *OwnerScopeTestSuite) page(partition *models.Partition) *models.Page {
+	page := &models.Page{
+		Name: "page-" + util.IDString(), HTML: "<p>private</p>",
+		BaseModel: data.BaseModel{TenantID: partition.TenantID, PartitionID: partition.GetID()},
+	}
+	s.Require().NoError(s.SuiteDeps.PageRepo.Create(s.fixtureCtx(), page))
+	return page
+}
+
+// Every identifier a page read names is authorised: a tenant owner reads its
+// child's page, but not another tenant's page, whether it names that page's
+// partition or only its id.
+func (s *OwnerScopeTestSuite) TestGetPage_OnlyAuthorisedPages() {
+	ctx := context.Background()
+	tree := s.tree()
+	other := s.tree()
+	own := s.page(tree.child)
+	foreign := s.page(other.child)
+	owner := s.client(s.holder(tree.root, authz.RoleOwner))
+
+	got, err := owner.GetPage(ctx, &tenancyv1.GetPageRequest{PartitionId: tree.child.GetID(), Name: own.Name})
+	s.Require().NoError(err, "read a child partition's page")
+	s.Equal(own.GetID(), got.GetData().GetId())
+
+	cases := map[string]*tenancyv1.GetPageRequest{
+		"foreign page id with own partition": {PageId: foreign.GetID(), PartitionId: tree.child.GetID(), Name: foreign.Name},
+		"foreign partition":                  {PartitionId: other.child.GetID(), Name: foreign.Name},
+		"foreign page id and partition":      {PageId: foreign.GetID(), PartitionId: other.child.GetID(), Name: foreign.Name},
+	}
+	for name, req := range cases {
+		s.Run(name, func() {
+			resp, callErr := owner.GetPage(ctx, req)
+			s.Require().Error(callErr)
+			s.Contains([]connect.Code{connect.CodePermissionDenied, connect.CodeNotFound}, connect.CodeOf(callErr), callErr.Error())
+			s.Nil(resp)
+		})
+	}
+}

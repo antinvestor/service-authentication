@@ -88,6 +88,14 @@ func (prtSrv *TenancyServer) GetPage(
 	if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionPagesView, req.GetPartitionId(), "partition_id"); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	// The page is read by partition_id and name; a page_id, when sent, must
+	// be one the caller may view as well, so no identifier in the request
+	// reaches data outside what was authorised.
+	if req.GetPageId() != "" {
+		if err := prtSrv.authorizeOnPage(ctx, authz.PermissionPagesView, req.GetPageId()); err != nil {
+			return nil, prtSrv.toAPIError(err)
+		}
+	}
 	ctx = authorizedScope(ctx)
 	page, err := prtSrv.PageBusiness.GetPage(ctx, req)
 	if err != nil {
