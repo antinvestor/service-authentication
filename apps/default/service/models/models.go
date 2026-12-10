@@ -59,6 +59,9 @@ type LoginEvent struct {
 	// WorkspaceSelectedAt marks the event consumed by a workspace selection;
 	// a login event resumes login through the selector at most once.
 	WorkspaceSelectedAt *time.Time
+	// FedCMCompletedAt marks the event consumed by a FedCM probe completion;
+	// a login event completes through FedCM at most once.
+	FedCMCompletedAt *time.Time `gorm:"column:fedcm_completed_at"`
 }
 
 type ExternalIdentity struct {
