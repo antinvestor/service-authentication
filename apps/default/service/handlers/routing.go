@@ -212,11 +212,14 @@ func (h *AuthServer) SetupRouterV1(ctx context.Context) *http.ServeMux {
 	unAuthenticatedHandler(h.FedCMVerifySubmit, "/s/fedcm/verify/{loginEventId}", "FedCMVerifySubmit", "POST")
 
 	// FedCM probe completion on /s/login (JSON fetch from the login page)
-	router.HandleFunc("POST /s/login/{loginEventId}/fedcm-complete", func(w http.ResponseWriter, r *http.Request) {
-		if err := h.FedCMCompleteLogin(w, r); err != nil {
-			h.writeAPIError(r.Context(), w, err, "FedCMCompleteLogin")
-		}
-	})
+	// The device/session middleware supplies the login-storage session the
+	// login event is bound to.
+	router.Handle("POST /s/login/{loginEventId}/fedcm-complete", h.deviceIDMiddleware(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := h.FedCMCompleteLogin(w, r); err != nil {
+				h.writeAPIError(r.Context(), w, err, "FedCMCompleteLogin")
+			}
+		})))
 
 	// Google FedCM completion. Same-origin JSON fetch from the /s/login page;
 	// the handler enforces Sec-Fetch-Site, server-bound nonce, and Hydra's

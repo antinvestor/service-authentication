@@ -23,10 +23,13 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/pitabwire/util"
 
 	"github.com/antinvestor/service-authentication/apps/default/service/hydra"
+	"github.com/antinvestor/service-authentication/apps/default/service/models"
+	"github.com/antinvestor/service-authentication/apps/default/utils"
 )
 
 type fedcmCompleteLoginRequest struct {
@@ -62,16 +65,21 @@ func (h *AuthServer) FedCMCompleteLogin(w http.ResponseWriter, r *http.Request) 
 		return writeFedCMError(w, http.StatusBadRequest, "invalid_request")
 	}
 
-	// Confirm the id_token came from our own FedCM path. The freshness cache
-	// was written by /fedcm/id-assertion; without this check we'd accept any
-	// token the browser can present.
-	if !h.fedcmIDTokenIsFresh(ctx, body.IDToken) {
-		log.Warn("fedcm-complete: id_token not found in freshness cache")
+	// The id_token must come from our own /fedcm/id-assertion, for this login
+	// event's OAuth client, posted from the browser that opened the login
+	// page, and only once. The freshness stash alone binds none of that: any
+	// registered client origin can obtain a user's id_token.
+	if reason := h.fedcmCompleteBindingRefusal(ctx, ev, body.IDToken); reason != "" {
+		log.WithFields(map[string]any{
+			"login_event_id": loginEventID,
+			"client_id":      ev.ClientID,
+			"reason":         reason,
+		}).Warn("fedcm-complete refused")
 		return writeFedCMError(w, http.StatusUnauthorized, "invalid_token")
 	}
 
 	// Extract the subject without re-verifying Hydra's JWT signature; the
-	// freshness cache already binds the token to our own recent issuance.
+	// claimed stash entry binds the token to our own recent issuance.
 	subject, claimErr := readIDTokenSubject(body.IDToken)
 	if claimErr != nil {
 		return writeFedCMError(w, http.StatusUnauthorized, "invalid_token")
@@ -106,24 +114,88 @@ func (h *AuthServer) FedCMCompleteLogin(w http.ResponseWriter, r *http.Request) 
 	return json.NewEncoder(w).Encode(fedcmCompleteLoginResponse{RedirectURL: redirectURL})
 }
 
-// fedcmIDTokenIsFresh returns true if id_token has an active entry in the
-// fedcm_exchange cache. Does NOT delete the entry — deletion happens on
-// /fedcm/token-exchange.
-func (h *AuthServer) fedcmIDTokenIsFresh(ctx context.Context, idToken string) bool {
-	if h.cacheMan == nil || idToken == "" {
-		return false
+// fedcmCompleteClaimTTL outlives the 60s id-assertion stash, so a claimed
+// token stays spent for as long as it could otherwise be presented.
+const fedcmCompleteClaimTTL = 5 * time.Minute
+
+const fedcmCompleteClaimPrefix = "auth_fedcm_complete_used_"
+
+// fedcmCompleteBindingRefusal returns why the id_token may not complete this
+// login event, or "" once it has claimed the token for this single use. The
+// checks that do not consume anything run first, so a refused request cannot
+// burn the legitimate browser's token.
+func (h *AuthServer) fedcmCompleteBindingRefusal(ctx context.Context, ev *models.LoginEvent, idToken string) string {
+	browserSession := utils.SessionIDFromContext(ctx)
+	if ev.SessionID == "" || browserSession == "" {
+		return "no_browser_binding"
+	}
+	if !constantTimeEqual(ev.SessionID, browserSession) {
+		return "browser_session_mismatch"
+	}
+	if strings.TrimSpace(ev.LoginChallengeID) == "" {
+		return "no_login_challenge"
+	}
+
+	if h.cacheMan == nil {
+		return "cache_unavailable"
 	}
 	sum := sha256.Sum256([]byte(idToken))
-	key := fedcmExchangePrefix + hex.EncodeToString(sum[:])
+	tokenRef := hex.EncodeToString(sum[:])
 	c, err := h.fedcmExchangeCache()
 	if err != nil {
-		return false
+		return "cache_unavailable"
 	}
-	_, ok, err := c.Get(ctx, key)
+	raw, ok, err := c.Get(ctx, fedcmExchangePrefix+tokenRef)
+	if err != nil || !ok {
+		return "token_not_fresh"
+	}
+	var stash struct {
+		ClientID string `json:"client_id"`
+	}
+	if json.Unmarshal([]byte(raw), &stash) != nil || stash.ClientID == "" {
+		return "token_client_unknown"
+	}
+	if !constantTimeEqual(stash.ClientID, ev.ClientID) {
+		return "token_client_mismatch"
+	}
+
+	claimed, err := h.claimFedCMCompleteToken(ctx, tokenRef)
 	if err != nil {
-		return false
+		return "cache_unavailable"
 	}
-	return ok
+	if !claimed {
+		return "token_already_used"
+	}
+	// Spent here; token-exchange may not redeem it afterwards either.
+	if delErr := c.Delete(ctx, fedcmExchangePrefix+tokenRef); delErr != nil {
+		util.Log(ctx).WithError(delErr).Warn("fedcm-complete: could not drop claimed exchange stash")
+	}
+	return ""
+}
+
+// claimFedCMCompleteToken atomically marks the id_token used. Increment is
+// atomic on every cache backend, so only the first caller sees 1.
+func (h *AuthServer) claimFedCMCompleteToken(ctx context.Context, tokenRef string) (bool, error) {
+	cacheName := "defaultCache"
+	if h.config != nil && strings.TrimSpace(h.config.CacheName) != "" {
+		cacheName = h.config.CacheName
+	}
+	rCache, ok := h.cacheMan.GetRawCache(cacheName)
+	if !ok {
+		return false, errFedCMCacheUnavailable
+	}
+	key := fedcmCompleteClaimPrefix + tokenRef
+	n, err := rCache.Increment(ctx, key, 1)
+	if err != nil {
+		return false, fmt.Errorf("claim fedcm id_token: %w", err)
+	}
+	if n != 1 {
+		return false, nil
+	}
+	if expErr := rCache.Expire(ctx, key, fedcmCompleteClaimTTL); expErr != nil {
+		util.Log(ctx).WithError(expErr).Warn("fedcm-complete: could not expire claim marker")
+	}
+	return true, nil
 }
 
 // readIDTokenSubject decodes the middle segment of a JWT and returns its
