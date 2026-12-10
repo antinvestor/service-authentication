@@ -47,7 +47,7 @@ func TestPhoneLoginAvailable(t *testing.T) {
 	}
 }
 
-func TestRefusesPhoneContact(t *testing.T) {
+func TestRefusesNonEmailContact(t *testing.T) {
 	off := &config.AuthenticationConfig{AuthPhoneLoginEnabled: false}
 	on := &config.AuthenticationConfig{AuthPhoneLoginEnabled: true, AuthPhoneLoginDisabledPartitions: []string{"p-off"}}
 	tests := []struct {
@@ -60,7 +60,11 @@ func TestRefusesPhoneContact(t *testing.T) {
 		{name: "platform off refuses phone", cfg: off, contact: "+254712345678", want: true},
 		{name: "platform off refuses phone with spaces", cfg: off, contact: "  +254712345678 ", want: true},
 		{name: "platform off accepts email", cfg: off, contact: "jane@example.com", want: false},
-		{name: "platform off leaves junk to later validation", cfg: off, contact: "not-a-contact", want: false},
+		{name: "platform off refuses non-email input", cfg: off, contact: "not-a-contact", want: true},
+		{name: "platform off refuses phone with extension", cfg: off, contact: "+254712345678 x1", want: true},
+		{name: "platform off refuses tel URI", cfg: off, contact: "tel:+254712345678", want: true},
+		{name: "platform off refuses full-width digits", cfg: off, contact: "+２５４７１２３４５６７８", want: true},
+		{name: "platform on leaves junk to later validation", cfg: on, partition: "p-on", contact: "not-a-contact", want: false},
 		{name: "platform on accepts phone", cfg: on, partition: "p-on", contact: "+254712345678", want: false},
 		{name: "disabled partition refuses phone", cfg: on, partition: "p-off", contact: "+254712345678", want: true},
 		{name: "disabled partition accepts email", cfg: on, partition: "p-off", contact: "jane@example.com", want: false},
@@ -69,7 +73,7 @@ func TestRefusesPhoneContact(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, refusesPhoneContact(tt.cfg, tt.partition, tt.contact))
+			require.Equal(t, tt.want, refusesNonEmailContact(tt.cfg, tt.partition, tt.contact))
 		})
 	}
 }

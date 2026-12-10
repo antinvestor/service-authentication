@@ -61,12 +61,16 @@ func (s *LoginPhoneAvailabilityTestSuite) TestNoPhoneChannelRefusesPhoneBeforeAn
 		require.NotContains(t, html, "Email or Phone")
 
 		phone := randomPhone()
-		location := flow.submit(t, eventID, phone, "", nil)
-		u, err := url.Parse(location)
-		require.NoError(t, err)
-		require.Equal(t, "/s/login", u.Path, location)
-		require.NotEmpty(t, u.Query().Get("login_challenge"))
-		require.Equal(t, "phone_unavailable", u.Query().Get("error"))
+		// The profile service reads all of these as the phone number.
+		for _, input := range []string{phone, phone + " x1", "tel:" + phone} {
+			_, eventID = flow.loginPage(t, "")
+			location := flow.submit(t, eventID, input, "", nil)
+			u, err := url.Parse(location)
+			require.NoError(t, err)
+			require.Equal(t, "/s/login", u.Path, location)
+			require.NotEmpty(t, u.Query().Get("login_challenge"))
+			require.Equal(t, "phone_unavailable", u.Query().Get("error"), input)
+		}
 
 		// Refused before the contact was created, so no code went anywhere.
 		_, lookupErr := flow.server.ProfileCli().GetByContact(util.SetTenancy(flow.ctx, nil), &profilev1.GetByContactRequest{Contact: phone})
@@ -118,8 +122,8 @@ func (s *LoginPhoneAvailabilityTestSuite) TestEmailResendUnaffectedWhenPhoneOff(
 		requireVerificationRedirect(t, flow.submit(t, eventID, contactFor("resend"), "", nil), eventID)
 
 		status, body := postResend(t, flow.client.Client, flow.baseURL, eventID)
-		require.NotEqual(t, http.StatusConflict, status, body)
-		require.NotContains(t, body, "coming soon")
+		require.Equal(t, http.StatusOK, status, body)
+		require.Contains(t, body, `"success":true`)
 	})
 }
 

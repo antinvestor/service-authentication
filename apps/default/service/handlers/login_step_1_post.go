@@ -59,23 +59,6 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 		return nil
 	}
 
-	// Step 2.1: Phone sign-in needs a deliverable phone channel. Refuse a
-	// phone number before any contact is created or code is sent.
-	if loginEvt.PartitionID == "" && hasDisabledPartitions(h.config) {
-		// Only the partition list needs the partition; resolve it now
-		// rather than refuse a phone for want of it.
-		if tid, pid, hydraErr := h.tenancyIDsFromHydraClient(parent, loginEvt.ClientID); hydraErr == nil {
-			applyLoginEventTenancy(loginEvt, tid, pid)
-		} else {
-			log.WithError(hydraErr).Debug("login partition unresolved for phone sign-in check")
-		}
-	}
-	if refusesPhoneContact(h.config, loginEvt.PartitionID, contactDetail) {
-		log.WithField("partition_id", loginEvt.PartitionID).Info("phone sign-in refused: no phone channel")
-		http.Redirect(rw, req, "/s/login?login_challenge="+url.QueryEscape(loginEvt.LoginChallengeID)+"&error="+loginErrorPhoneUnavailable, http.StatusSeeOther)
-		return nil
-	}
-
 	// Log prefix safely (avoid panic on short strings)
 	contactPrefix := contactDetail
 	if len(contactPrefix) > 3 {
@@ -102,6 +85,24 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 	// bound to this login event.
 	if code := h.checkTurnstile(parent, req, turnstile.ActionLogin, loginEventID); code != "" {
 		http.Redirect(rw, req, internalRedirectLinkToSignIn+"&error="+code, http.StatusSeeOther)
+		return nil
+	}
+
+	// Step 2.7: Phone sign-in needs a deliverable phone channel. While there
+	// is none, only an email is accepted, before any contact is created or
+	// code is sent.
+	if loginEvt.PartitionID == "" && hasDisabledPartitions(h.config) {
+		// Only the partition list needs the partition; resolve it now
+		// rather than refuse a phone for want of it.
+		if tid, pid, hydraErr := h.tenancyIDsFromHydraClient(parent, loginEvt.ClientID); hydraErr == nil {
+			applyLoginEventTenancy(loginEvt, tid, pid)
+		} else {
+			log.WithError(hydraErr).Debug("login partition unresolved for phone sign-in check")
+		}
+	}
+	if refusesNonEmailContact(h.config, loginEvt.PartitionID, contactDetail) {
+		log.WithField("partition_id", loginEvt.PartitionID).Info("phone sign-in refused: no phone channel")
+		http.Redirect(rw, req, internalRedirectLinkToSignIn+"&error="+loginErrorPhoneUnavailable, http.StatusSeeOther)
 		return nil
 	}
 
@@ -156,6 +157,15 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 	profileID := ""
 	if existingProfile != nil {
 		profileID = existingProfile.GetId()
+	}
+
+	// Backstop: the profile service may read as a phone what the local check
+	// did not (extensions, tel: URIs); never send it a code while phone
+	// sign-in is off.
+	if contactType == profilev1.ContactType_MSISDN && !phoneLoginAvailableForLogin(h.config, loginEvt.PartitionID) {
+		log.WithField("contact_id", contactID).Info("phone sign-in refused after contact resolution: no phone channel")
+		http.Redirect(rw, req, internalRedirectLinkToSignIn+"&error="+loginErrorPhoneUnavailable, http.StatusSeeOther)
+		return nil
 	}
 
 	// Step 7: Create verification and send code (still service-bot Plane-1 path)

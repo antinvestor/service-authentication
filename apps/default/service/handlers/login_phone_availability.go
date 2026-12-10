@@ -69,13 +69,15 @@ func hasDisabledPartitions(cfg *aconfig.AuthenticationConfig) bool {
 	return false
 }
 
-// refusesPhoneContact reports whether contact is a phone number that cannot
-// be used to sign in to an OAuth login of partitionID.
-func refusesPhoneContact(cfg *aconfig.AuthenticationConfig, partitionID, contact string) bool {
+// refusesNonEmailContact reports whether contact must be refused for an OAuth
+// login of partitionID: while phone sign-in is off only an email is accepted,
+// so input the profile service might still read as a phone number
+// (extensions, tel: URIs, other digit forms) never gets a code.
+func refusesNonEmailContact(cfg *aconfig.AuthenticationConfig, partitionID, contact string) bool {
 	if phoneLoginAvailableForLogin(cfg, partitionID) {
 		return false
 	}
-	return utils.GetContactType(strings.TrimSpace(contact)) == utils.ContactTypePhone
+	return !utils.IsEmail(strings.TrimSpace(contact))
 }
 
 // loginEventPropertyContactType records the contact type a code was sent to,
