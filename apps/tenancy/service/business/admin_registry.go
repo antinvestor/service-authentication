@@ -40,7 +40,7 @@ var (
 	ErrAdminManifestNamespaceUnregistered = errors.New("admin manifest service has no registered permission namespace")
 
 	adminProcedureRegexp = regexp.MustCompile(`^/[A-Za-z_][A-Za-z0-9_.]*/[A-Za-z_][A-Za-z0-9_]*$`) //nolint:gochecknoglobals
-	adminIDRegexp        = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)                          //nolint:gochecknoglobals
+	adminIDRegexp        = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)                           //nolint:gochecknoglobals
 )
 
 // Admin manifest scopes as protojson writes them (enum names).
