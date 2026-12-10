@@ -40,6 +40,7 @@ func TestFunctionAccessProcedures_LeavesPartitionRPCsToTargetChecks(t *testing.T
 		tenancyv1connect.TenancyServiceListPartitionRoleProcedure,
 		tenancyv1connect.TenancyServiceUpdatePartitionRoleProcedure,
 		tenancyv1connect.TenancyServiceRemovePartitionRoleProcedure,
+		tenancyv1connect.TenancyServiceCheckPartitionSetupProcedure,
 	}
 	for _, procedure := range targetChecked {
 		require.Contains(t, all, procedure, "the proto annotates %s", procedure)

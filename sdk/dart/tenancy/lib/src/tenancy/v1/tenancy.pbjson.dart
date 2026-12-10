@@ -1735,8 +1735,8 @@ const CheckPartitionSetupRequest$json = {
 /// Descriptor for `CheckPartitionSetupRequest`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List checkPartitionSetupRequestDescriptor =
     $convert.base64Decode(
-        'ChpDaGVja1BhcnRpdGlvblNldHVwUmVxdWVzdBI+CgxwYXJ0aXRpb25faWQYASABKAlCG7pIGH'
-        'IWEAMYKDIQWzAtOWEtel8tXXszLDQwfVILcGFydGl0aW9uSWQ=');
+        'ChpDaGVja1BhcnRpdGlvblNldHVwUmVxdWVzdBJBCgxwYXJ0aXRpb25faWQYASABKAlCHrpIG9'
+        'gBAXIWEAMYKDIQWzAtOWEtel8tXXszLDQwfVILcGFydGl0aW9uSWQ=');
 
 @$core.Deprecated('Use checkPartitionSetupResponseDescriptor instead')
 const CheckPartitionSetupResponse$json = {

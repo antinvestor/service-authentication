@@ -22,7 +22,6 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/datastore/pool"
-	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/workerpool"
 	"gorm.io/gorm/clause"
 )
@@ -55,7 +54,7 @@ func NewServiceAdminManifestRepository(
 func (r *serviceAdminManifestRepository) GetByService(
 	ctx context.Context, service string,
 ) (*models.ServiceAdminManifest, error) {
-	ctx = security.SkipTenancyChecksOnClaims(ctx)
+	ctx = PlatformScope(ctx)
 	manifest := &models.ServiceAdminManifest{}
 	if err := r.Pool().DB(ctx, false).First(manifest, "service = ?", service).Error; err != nil {
 		return nil, err
@@ -64,7 +63,7 @@ func (r *serviceAdminManifestRepository) GetByService(
 }
 
 func (r *serviceAdminManifestRepository) ListAll(ctx context.Context) ([]*models.ServiceAdminManifest, error) {
-	ctx = security.SkipTenancyChecksOnClaims(ctx)
+	ctx = PlatformScope(ctx)
 	var manifests []*models.ServiceAdminManifest
 	if err := r.Pool().DB(ctx, true).Order("service").Find(&manifests).Error; err != nil {
 		return nil, err
@@ -78,7 +77,7 @@ func (r *serviceAdminManifestRepository) Upsert(
 	if manifest == nil || manifest.Service == "" || manifest.ContentHash == "" {
 		return false, false, errors.New("upsert admin manifest: service and content hash are required")
 	}
-	ctx = security.SkipTenancyChecksOnClaims(ctx)
+	ctx = PlatformScope(ctx)
 	db := r.Pool().DB(ctx, false)
 
 	create := db.Clauses(clause.OnConflict{

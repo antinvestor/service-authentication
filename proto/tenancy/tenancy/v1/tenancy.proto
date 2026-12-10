@@ -866,7 +866,10 @@ message ListAdminManifestsResponse {
 }
 
 message CheckPartitionSetupRequest {
+  // Partition to check. Empty means the caller's own partition. Only
+  // platform operators may name another partition.
   string partition_id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.min_len = 3,
     (buf.validate.field).string.max_len = 40,
     (buf.validate.field).string.pattern = "[0-9a-z_-]{3,40}"
@@ -885,6 +888,15 @@ message CheckPartitionSetupResponse {
 // TenancyService provides multi-tenancy and data isolation.
 // All RPCs require authentication via Bearer token.
 service TenancyService {
+  // Admin console wizard "partition". Save binding: for each step the widget
+  // takes the load response's `data` (a PartitionObject: every field,
+  // including `id` and `version`), overlays the edited field values at their
+  // request-relative paths (`name`, `properties.branding_name`, ...) and sends
+  // the result as the UpdatePartitionRequest. PartitionObject and
+  // UpdatePartitionRequest share the JSON names `id`, `name`, `description`,
+  // `state`, `properties`, `domain` and `version`; PartitionObject's other
+  // fields (`tenantId`, `parentId`, `createdAt`) are unknown to the request
+  // and dropped by the server. `version` makes the save compare-and-set.
   option (common.v1.admin_manifest) = {
     schema_version: 1
     service: "service_tenancy"
