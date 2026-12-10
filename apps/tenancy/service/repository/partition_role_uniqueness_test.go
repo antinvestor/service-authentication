@@ -128,3 +128,49 @@ func (s *PartitionRoleRepositoryTestSuite) TestDedupePartitionRoles() {
 		s.Require().NoError(db.Migrator().CreateIndex(&models.PartitionRole{}, repository.PartitionRoleNameIndex))
 	})
 }
+
+// DedupeAccessRoles retires all but the oldest live row of each
+// (access, partition role) pair, is idempotent, and lets the unique index be
+// built; AddRole then returns the live row instead of inserting another.
+func (s *PartitionRoleRepositoryTestSuite) TestDedupeAccessRoles() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, _, deps := s.CreateService(t, dep)
+		conn, err := pgx.Connect(ctx, deps.AdminDSN)
+		s.Require().NoError(err)
+		defer func() { _ = conn.Close(ctx) }()
+
+		_, err = conn.Exec(ctx, `DROP INDEX `+repository.AccessRoleIndex)
+		s.Require().NoError(err)
+		accessID, roleID, otherRoleID := util.IDString(), util.IDString(), util.IDString()
+		rowIDs := []string{util.IDString(), util.IDString(), util.IDString()}
+		for _, rowID := range rowIDs {
+			_, err = conn.Exec(ctx, `INSERT INTO access_roles (id, tenant_id, partition_id, access_id, partition_role_id, version, created_at, modified_at)
+				VALUES ($1, 't', 'p', $2, $3, 1, now(), now())`, rowID, accessID, roleID)
+			s.Require().NoError(err)
+		}
+		other := util.IDString()
+		_, err = conn.Exec(ctx, `INSERT INTO access_roles (id, tenant_id, partition_id, access_id, partition_role_id, version, created_at, modified_at)
+			VALUES ($1, 't', 'p', $2, $3, 1, now(), now())`, other, accessID, otherRoleID)
+		s.Require().NoError(err)
+
+		db, err := gorm.Open(postgres.Open(deps.AdminDSN), &gorm.Config{})
+		s.Require().NoError(err)
+		retired, err := repository.DedupeAccessRoles(context.Background(), db)
+		s.Require().NoError(err)
+		s.Equal(2, retired)
+
+		var live []string
+		s.Require().NoError(db.Table("access_roles").Where("access_id = ? AND deleted_at IS NULL", accessID).
+			Pluck("id", &live).Error)
+		s.ElementsMatch([]string{rowIDs[0], other}, live, "the oldest row of the pair survives, other roles untouched")
+
+		retired, err = repository.DedupeAccessRoles(context.Background(), db)
+		s.Require().NoError(err)
+		s.Zero(retired, "a re-run changes nothing")
+
+		s.Require().NoError(db.Migrator().CreateIndex(&models.AccessRole{}, repository.AccessRoleIndex))
+		_, err = conn.Exec(ctx, `INSERT INTO access_roles (id, tenant_id, partition_id, access_id, partition_role_id, version, created_at, modified_at)
+			VALUES ($1, 't', 'p', $2, $3, 1, now(), now())`, util.IDString(), accessID, roleID)
+		s.Require().Error(err, "the index refuses a second live row of the pair")
+	})
+}

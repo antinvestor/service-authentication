@@ -60,6 +60,11 @@ func Migrate(
 	if _, err := DedupePartitionRoles(dedupeCtx, pool.DB(dedupeCtx, false)); err != nil {
 		return err
 	}
+	// Then the duplicate access roles (including those the merge above
+	// produced) would stop it from building the access_roles index.
+	if _, err := DedupeAccessRoles(dedupeCtx, pool.DB(dedupeCtx, false)); err != nil {
+		return err
+	}
 
 	return dbManager.Migrate(ctx, pool, migrationPath, migrationModels...)
 }

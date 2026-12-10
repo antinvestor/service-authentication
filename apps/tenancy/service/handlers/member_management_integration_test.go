@@ -486,7 +486,7 @@ type failingAddRoles struct {
 
 func (f failingAddRoles) ReplaceRoles(
 	ctx context.Context, access *models.Access, desired map[string]string, guard func(held []string) error,
-) ([]string, error) {
+) error {
 	broken := make(map[string]string, len(desired))
 	for name := range desired {
 		broken[name] = strings.Repeat("x", 80)
@@ -759,7 +759,9 @@ func (s *MemberManagementTestSuite) TestSetAccessRoles_ConcurrentReplacementsKee
 	}
 	for round := range 10 {
 		s.Run(fmt.Sprintf("round %d", round), func() {
-			_, target := s.member(partition, authz.RoleMember)
+			// Starts as owner, a set no caller asks for: a round in which
+			// every call failed cannot pass.
+			_, target := s.member(partition, authz.RoleOwner)
 
 			errs := make([]error, len(sets))
 			var wg sync.WaitGroup
@@ -776,10 +778,8 @@ func (s *MemberManagementTestSuite) TestSetAccessRoles_ConcurrentReplacementsKee
 			close(start)
 			wg.Wait()
 
-			for _, err := range errs {
-				if err != nil {
-					s.Equal(connect.CodeAborted, connect.CodeOf(err), err.Error())
-				}
+			for i, err := range errs {
+				s.Require().NoError(err, "call %d (%v)", i, sets[i])
 			}
 			held, err := s.SuiteDeps.AccessRoleRepo.RoleNamesByAccessIDs(s.skip(), []string{target.GetId()})
 			s.Require().NoError(err)
@@ -793,6 +793,109 @@ func (s *MemberManagementTestSuite) TestSetAccessRoles_ConcurrentReplacementsKee
 			s.True(matches, "rows hold exactly one caller's set, got %v", got)
 		})
 	}
+}
+
+// liveRoleRows counts each role's live access_roles rows on the access.
+func (s *MemberManagementTestSuite) liveRoleRows(accessID string) map[string]int {
+	rows, err := s.SuiteDeps.AccessRoleRepo.GetByAccessID(s.skip(), accessID)
+	s.Require().NoError(err)
+	counts := map[string]int{}
+	for _, row := range rows {
+		roles, roleErr := s.SuiteDeps.PartitionRoleRepo.GetRolesByID(s.skip(), row.PartitionRoleID)
+		s.Require().NoError(roleErr)
+		s.Require().Len(roles, 1)
+		counts[roles[0].Name]++
+	}
+	return counts
+}
+
+// CreateAccessRole racing SetAccessRoles on one access never leaves a role
+// held twice: every write to an access's roles runs after the other.
+func (s *MemberManagementTestSuite) TestCreateAccessRole_ConcurrentWithSetAccessRolesNoDuplicates() {
+	partition := s.newPartition()
+	ownerCtx, _ := s.member(partition, authz.RoleOwner)
+	_, seed := s.member(partition, authz.RoleAdmin)
+	adminRoleID := s.partitionRoleID(partition.GetID(), authz.RoleAdmin)
+	for round := range 10 {
+		s.Run(fmt.Sprintf("round %d", round), func() {
+			_, target := s.member(partition, authz.RoleMember)
+			errs := make([]error, 6)
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			for i := range errs {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					if i%2 == 0 {
+						_, errs[i] = s.srv().CreateAccessRole(ownerCtx, &tenancyv1.CreateAccessRoleRequest{
+							AccessId: target.GetId(), PartitionRoleId: adminRoleID})
+						return
+					}
+					_, errs[i] = s.srv().SetAccessRoles(ownerCtx, &tenancyv1.SetAccessRolesRequest{
+						AccessId: target.GetId(), Roles: []string{authz.RoleAdmin, authz.RoleMember}})
+				}()
+			}
+			close(start)
+			wg.Wait()
+			for i, err := range errs {
+				s.Require().NoError(err, "call %d", i)
+			}
+			for role, count := range s.liveRoleRows(target.GetId()) {
+				s.Equal(1, count, "%s is held once", role)
+			}
+		})
+	}
+	s.Require().NotEmpty(seed.GetId())
+}
+
+// RemoveAccess racing SetAccessRoles on one access leaves no live role row
+// behind: either the removal runs last and retires every row with the
+// access, or it runs first and the replacement finds no access.
+func (s *MemberManagementTestSuite) TestRemoveAccess_ConcurrentWithSetAccessRolesLeavesNoOrphans() {
+	partition := s.newPartition()
+	ownerCtx, _ := s.member(partition, authz.RoleOwner)
+	for round := range 10 {
+		s.Run(fmt.Sprintf("round %d", round), func() {
+			_, target := s.member(partition, authz.RoleMember)
+			var removeErr error
+			setErrs := make([]error, 4)
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				_, removeErr = s.srv().RemoveAccess(ownerCtx, &tenancyv1.RemoveAccessRequest{Id: target.GetId()})
+			}()
+			for i := range setErrs {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					_, setErrs[i] = s.srv().SetAccessRoles(ownerCtx, &tenancyv1.SetAccessRolesRequest{
+						AccessId: target.GetId(), Roles: []string{authz.RoleAdmin}})
+				}()
+			}
+			close(start)
+			wg.Wait()
+
+			s.Require().NoError(removeErr)
+			for _, err := range setErrs {
+				if err != nil {
+					s.Equal(connect.CodeNotFound, connect.CodeOf(err), err.Error())
+				}
+			}
+			s.Empty(s.liveRoleRows(target.GetId()), "no live role row outlives the access")
+		})
+	}
+}
+
+func (s *MemberManagementTestSuite) partitionRoleID(partitionID, name string) string {
+	roles, err := s.SuiteDeps.PartitionRoleRepo.GetByPartitionAndNames(s.skip(), partitionID, []string{name})
+	s.Require().NoError(err)
+	s.Require().Len(roles, 1)
+	return roles[0].GetID()
 }
 
 func (s *MemberManagementTestSuite) accessRoleID(accessID, roleName string) string {

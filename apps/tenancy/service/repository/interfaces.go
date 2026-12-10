@@ -71,20 +71,30 @@ type AccessRoleRepository interface {
 	// CountAccessesWithRole counts the partition's live accesses, other than
 	// excludeAccessID, that hold the named role.
 	CountAccessesWithRole(ctx context.Context, partitionID, roleName, excludeAccessID string) (int64, error)
-	// RetireOwnerRoles soft-deletes the access's owner access roles in one
-	// short transaction on the primary that first writes the partition's
-	// owners_version (serialising concurrent owner removals) and then counts
-	// the partition's other owners. With none it changes nothing and returns
-	// ErrLastOwner.
-	RetireOwnerRoles(ctx context.Context, partitionID, accessID string, accessRoleIDs []string) error
+	// AddRole, RemoveRole, RemoveAccess and ReplaceRoles change an access's
+	// roles in one short transaction on the primary that first bumps the
+	// access's roles_version, so role writes on one access run one after
+	// another, each seeing the rows the previous one committed. guard sees
+	// the held role names and may refuse. Taking owner away also writes the
+	// partition's owners_version and needs another owner (ErrLastOwner).
+	//
+	// AddRole adds the role unless the access already holds it, returning the
+	// live row and whether it was created.
+	AddRole(ctx context.Context, access *models.Access, partitionRoleID, roleName string, guard RoleGuard) (*models.AccessRole, bool, error)
+	// RemoveRole retires one access-role row, returning its role name and the
+	// role names the access keeps.
+	RemoveRole(ctx context.Context, access *models.Access, accessRoleID string, guard RoleGuard) (string, []string, error)
+	// RemoveAccess retires the access with all its role rows, returning the
+	// role names it held.
+	RemoveAccess(ctx context.Context, access *models.Access, guard RoleGuard) ([]string, error)
 	// ReplaceRoles makes the access hold exactly the desired roles (name ->
 	// partition role id) in one short transaction on the primary. It first
 	// bumps the access's roles_version, so concurrent replacements on the
 	// access run one after another and each diffs against the rows the last
 	// one committed. guard sees the held role names and may refuse. Removing
 	// owner also writes the partition's owners_version and needs another
-	// owner (ErrLastOwner). It returns the role names held before.
-	ReplaceRoles(ctx context.Context, access *models.Access, desired map[string]string, guard func(held []string) error) ([]string, error)
+	// owner (ErrLastOwner).
+	ReplaceRoles(ctx context.Context, access *models.Access, desired map[string]string, guard func(held []string) error) error
 	// CountActiveWithRole counts the live accesses on partitionID that hold
 	// the partition role named roleName (an access that is inactive or
 	// deleted does not count).

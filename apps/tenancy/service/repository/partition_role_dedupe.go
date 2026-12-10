@@ -24,6 +24,9 @@ import (
 	"gorm.io/gorm"
 )
 
+// AccessRoleIndex is the unique index on an access's live (access, role) rows.
+const AccessRoleIndex = "uq_access_roles_access_role"
+
 // PartitionRoleNameIndex is the unique index on a partition's live role names.
 const PartitionRoleNameIndex = "uq_partition_roles_partition_name"
 
@@ -82,33 +85,100 @@ func DedupePartitionRoles(ctx context.Context, db *gorm.DB) (int, error) {
 
 func mergePartitionRoles(tx *gorm.DB, survivor string, losers []string) error {
 	now := time.Now().UTC()
-	if err := tx.Table("access_roles").
-		Where("partition_role_id IN ? AND deleted_at IS NULL", losers).
-		UpdateColumns(map[string]any{"partition_role_id": survivor, "modified_at": now}).Error; err != nil {
-		return err
-	}
-	// An access that held two of the duplicates now holds the survivor twice.
+	// Each access keeps one live row for the survivor: its existing survivor
+	// row, else its oldest row for a loser, repointed. Every other row is
+	// retired first, so the repoint never collides with the access_roles
+	// unique index.
 	var rows []struct {
-		ID       string
-		AccessID string
+		ID              string
+		AccessID        string
+		PartitionRoleID string
 	}
-	if err := tx.Table("access_roles").Select("id, access_id").
-		Where("partition_role_id = ? AND deleted_at IS NULL", survivor).
+	ids := append([]string{survivor}, losers...)
+	if err := tx.Table("access_roles").Select("id, access_id, partition_role_id").
+		Where("partition_role_id IN ? AND deleted_at IS NULL", ids).
 		Order("access_id, id").Scan(&rows).Error; err != nil {
 		return err
 	}
-	var extra []string
-	for i := 1; i < len(rows); i++ {
-		if rows[i].AccessID == rows[i-1].AccessID {
-			extra = append(extra, rows[i].ID)
+	keeper := map[string]string{}
+	for _, row := range rows {
+		if row.PartitionRoleID == survivor {
+			if _, ok := keeper[row.AccessID]; !ok {
+				keeper[row.AccessID] = row.ID
+			}
 		}
 	}
-	if len(extra) > 0 {
-		if err := tx.Table("access_roles").Where("id IN ?", extra).
+	var retire, repoint []string
+	for _, row := range rows {
+		if kept, ok := keeper[row.AccessID]; ok {
+			if row.ID != kept {
+				retire = append(retire, row.ID)
+			}
+			continue
+		}
+		keeper[row.AccessID] = row.ID
+		repoint = append(repoint, row.ID)
+	}
+	if len(retire) > 0 {
+		if err := tx.Table("access_roles").Where("id IN ?", retire).
 			UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now}).Error; err != nil {
+			return err
+		}
+	}
+	if len(repoint) > 0 {
+		if err := tx.Table("access_roles").Where("id IN ?", repoint).
+			UpdateColumns(map[string]any{"partition_role_id": survivor, "modified_at": now}).Error; err != nil {
 			return err
 		}
 	}
 	return tx.Table("partition_roles").Where("id IN ?", losers).
 		UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now}).Error
+}
+
+// DedupeAccessRoles retires all but the oldest live access_roles row of each
+// (access_id, partition_role_id) pair, so the unique index can be built. It
+// returns how many rows it retired. Idempotent; runs on the setup path after
+// DedupePartitionRoles (which repoints rows) and before AutoMigrate; a
+// database without the table is skipped.
+func DedupeAccessRoles(ctx context.Context, db *gorm.DB) (int, error) {
+	db = db.WithContext(ctx)
+	if !db.Migrator().HasTable(&models.AccessRole{}) {
+		return 0, nil
+	}
+	var groups []struct {
+		AccessID        string
+		PartitionRoleID string
+	}
+	err := db.Table("access_roles").Select("access_id, partition_role_id").
+		Where("deleted_at IS NULL").Group("access_id, partition_role_id").Having("COUNT(*) > 1").
+		Scan(&groups).Error
+	if err != nil {
+		return 0, fmt.Errorf("find duplicate access roles: %w", err)
+	}
+	retired := 0
+	for _, group := range groups {
+		var ids []string
+		err = db.Table("access_roles").
+			Where("access_id = ? AND partition_role_id = ? AND deleted_at IS NULL", group.AccessID, group.PartitionRoleID).
+			Order("id").Pluck("id", &ids).Error
+		if err != nil {
+			return retired, fmt.Errorf("load duplicate access roles: %w", err)
+		}
+		if len(ids) < 2 {
+			continue
+		}
+		now := time.Now().UTC()
+		if err = db.Table("access_roles").Where("id IN ? AND deleted_at IS NULL", ids[1:]).
+			UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now}).Error; err != nil {
+			return retired, fmt.Errorf("retire duplicate access roles: %w", err)
+		}
+		retired += len(ids) - 1
+		util.Log(ctx).WithFields(map[string]any{
+			"access_id":         group.AccessID,
+			"partition_role_id": group.PartitionRoleID,
+			"survivor":          ids[0],
+			"retired":           ids[1:],
+		}).Warn("retired duplicate access roles")
+	}
+	return retired, nil
 }

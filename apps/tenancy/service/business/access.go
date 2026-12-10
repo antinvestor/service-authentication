@@ -17,6 +17,7 @@ package business
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
@@ -41,6 +42,11 @@ type AccessBusiness interface {
 	EnsureAccess(ctx context.Context, partition *models.Partition, profileID string) (*models.Access, bool, error)
 
 	RemoveAccessRole(ctx context.Context, request *tenancyv1.RemoveAccessRoleRequest) error
+	// The Guarded variants run guard inside the role write (see
+	// repository.RoleGuard); the plain ones pass none.
+	CreateAccessRoleGuarded(ctx context.Context, request *tenancyv1.CreateAccessRoleRequest, guard repository.RoleGuard) (*tenancyv1.AccessRoleObject, error)
+	RemoveAccessRoleGuarded(ctx context.Context, request *tenancyv1.RemoveAccessRoleRequest, guard repository.RoleGuard) error
+	RemoveAccessGuarded(ctx context.Context, request *tenancyv1.RemoveAccessRequest, guard repository.RoleGuard) error
 	ListAccessRoles(
 		ctx context.Context,
 		request *tenancyv1.ListAccessRoleRequest) (*tenancyv1.ListAccessRoleResponse, error)
@@ -199,60 +205,39 @@ func (ab *accessBusiness) ListAccess(
 func (ab *accessBusiness) RemoveAccess(
 	ctx context.Context,
 	request *tenancyv1.RemoveAccessRequest) error {
-	logger := ab.service.Log(ctx)
+	return ab.RemoveAccessGuarded(ctx, request, nil)
+}
 
-	// Look up the access record before deleting to get tenant/partition info
+// RemoveAccessGuarded retires the access and its role rows in one role write
+// and deletes every tuple they implied, built from the roles held at that
+// moment: member, the root service tuple, and each role's tuples.
+func (ab *accessBusiness) RemoveAccessGuarded(
+	ctx context.Context,
+	request *tenancyv1.RemoveAccessRequest,
+	guard repository.RoleGuard) error {
 	access, err := ab.accessRepo.GetByID(ctx, request.GetId())
 	if err != nil {
 		return err
 	}
-
-	// Collect all role tuples before deleting so we can clean up Keto fully.
-	tenancyPath := fmt.Sprintf("%s/%s", access.TenantID, access.PartitionID)
-	var roleTuples []security.RelationTuple
-
-	accessRoles, roleErr := ab.accessRoleRepo.GetByAccessID(ctx, request.GetId())
-	if roleErr != nil {
-		logger.WithError(roleErr).Warn("failed to list access roles for cleanup")
-	} else if len(accessRoles) > 0 {
-		roleIDs := make([]string, 0, len(accessRoles))
-		for _, ar := range accessRoles {
-			roleIDs = append(roleIDs, ar.PartitionRoleID)
-		}
-
-		roles, resolveErr := ab.partitionRoleRepo.GetRolesByID(ctx, roleIDs...)
-		if resolveErr != nil {
-			logger.WithError(resolveErr).Warn("failed to resolve role names for cleanup")
-		} else {
-			for _, role := range roles {
-				roleTuples = append(roleTuples, authz.BuildRoleTuples(tenancyPath, access.ProfileID, role.Name, ab.registeredNamespaces(ctx))...)
-			}
-		}
-	}
-
-	err = ab.accessRepo.Delete(ctx, request.GetId())
+	held, err := ab.accessRoleRepo.RemoveAccess(ctx, access, guard)
 	if err != nil {
 		return err
 	}
 
-	// Delete all Keto tuples: member, service (if root), and all role tuples
 	if ab.eventsMan != nil {
-		tuples := []security.RelationTuple{
-			authz.BuildAccessTuple(tenancyPath, access.ProfileID),
-		}
-
+		tenancyPath := fmt.Sprintf("%s/%s", access.TenantID, access.PartitionID)
+		tuples := []security.RelationTuple{authz.BuildAccessTuple(tenancyPath, access.ProfileID)}
 		if authz.IsRootPartition(access.PartitionID) {
 			tuples = append(tuples, authz.BuildServiceAccessTuple(tenancyPath, access.ProfileID))
 		}
-
-		tuples = append(tuples, roleTuples...)
-
-		payload := events.TuplesToPayload(tuples)
-		if emitErr := ab.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete, payload); emitErr != nil {
-			logger.WithError(emitErr).Warn("failed to emit authorization tuple delete event")
+		namespaces := ab.registeredNamespaces(ctx)
+		for _, role := range held {
+			tuples = append(tuples, authz.BuildRoleTuples(tenancyPath, access.ProfileID, role, namespaces)...)
+		}
+		if emitErr := ab.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); emitErr != nil {
+			util.Log(ctx).WithError(emitErr).Warn("failed to emit authorization tuple delete event")
 		}
 	}
-
 	return nil
 }
 
@@ -396,50 +381,52 @@ func (ab *accessBusiness) ListAccessRoles(
 func (ab *accessBusiness) RemoveAccessRole(
 	ctx context.Context,
 	request *tenancyv1.RemoveAccessRoleRequest) error {
-	// Look up the access role to get the profile and role info before deleting
+	return ab.RemoveAccessRoleGuarded(ctx, request, nil)
+}
+
+// RemoveAccessRoleGuarded retires one role row in a role write, then deletes
+// the role's tuples; the root service tuple goes only when no owner or admin
+// role is left.
+func (ab *accessBusiness) RemoveAccessRoleGuarded(
+	ctx context.Context,
+	request *tenancyv1.RemoveAccessRoleRequest,
+	guard repository.RoleGuard) error {
 	accessRole, err := ab.accessRoleRepo.GetByID(ctx, request.GetId())
 	if err != nil {
 		return err
 	}
-
-	access, accessErr := ab.accessRepo.GetByID(ctx, accessRole.AccessID)
-	if accessErr != nil {
-		return accessErr
-	}
-
-	partitionRoles, roleErr := ab.partitionRoleRepo.GetRolesByID(ctx, accessRole.PartitionRoleID)
-	if roleErr != nil {
-		return roleErr
-	}
-
-	err = ab.accessRoleRepo.Delete(ctx, request.GetId())
+	access, err := ab.accessRepo.GetByID(ctx, accessRole.AccessID)
 	if err != nil {
 		return err
 	}
-
-	// Emit event to delete cross-service Keto tuples asynchronously
-	if ab.eventsMan != nil && len(partitionRoles) > 0 {
-		// The root service tuple goes only when no owner or admin role is
-		// left on the access.
-		kept, keptErr := ab.accessRoleRepo.RoleNamesByAccessIDs(ctx, []string{access.GetID()})
-		if keptErr != nil {
-			return fmt.Errorf("load remaining access roles: %w", keptErr)
-		}
-		tuples := RemovedRoleTuples(access, []string{partitionRoles[0].Name}, kept[access.GetID()],
-			ab.registeredNamespaces(ctx))
-
-		payload := events.TuplesToPayload(tuples)
-		if emitErr := ab.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete, payload); emitErr != nil {
-			util.Log(ctx).WithError(emitErr).Warn("failed to emit authorization tuple delete event")
-		}
+	removed, kept, err := ab.accessRoleRepo.RemoveRole(ctx, access, accessRole.GetID(), guard)
+	if err != nil {
+		return err
 	}
-
+	// The same role may still be held through another row (an old duplicate);
+	// its tuples then stay.
+	if ab.eventsMan == nil || slices.Contains(kept, removed) {
+		return nil
+	}
+	tuples := RemovedRoleTuples(access, []string{removed}, kept, ab.registeredNamespaces(ctx))
+	if emitErr := ab.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); emitErr != nil {
+		util.Log(ctx).WithError(emitErr).Warn("failed to emit authorization tuple delete event")
+	}
 	return nil
 }
 
 func (ab *accessBusiness) CreateAccessRole(
 	ctx context.Context,
 	request *tenancyv1.CreateAccessRoleRequest) (*tenancyv1.AccessRoleObject, error) {
+	return ab.CreateAccessRoleGuarded(ctx, request, nil)
+}
+
+// CreateAccessRoleGuarded adds the role in a role write (returning the live
+// row when the access already holds it) and writes its tuples.
+func (ab *accessBusiness) CreateAccessRoleGuarded(
+	ctx context.Context,
+	request *tenancyv1.CreateAccessRoleRequest,
+	guard repository.RoleGuard) (*tenancyv1.AccessRoleObject, error) {
 	access, err := ab.accessRepo.GetByID(ctx, request.GetAccessId())
 	if err != nil {
 		return nil, err
@@ -456,12 +443,7 @@ func (ab *accessBusiness) CreateAccessRole(
 		return nil, fmt.Errorf("partition role %q does not belong to the access's partition", request.GetPartitionRoleId())
 	}
 
-	accessRole := &models.AccessRole{
-		AccessID:        access.GetID(),
-		PartitionRoleID: partitionRoles[0].GetID(),
-	}
-
-	err = ab.accessRoleRepo.Create(ctx, accessRole)
+	accessRole, _, err := ab.accessRoleRepo.AddRole(ctx, access, partitionRoles[0].GetID(), partitionRoles[0].Name, guard)
 	if err != nil {
 		return nil, err
 	}
