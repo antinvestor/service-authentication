@@ -77,6 +77,14 @@ type AccessRoleRepository interface {
 	// the partition's other owners. With none it changes nothing and returns
 	// ErrLastOwner.
 	RetireOwnerRoles(ctx context.Context, partitionID, accessID string, accessRoleIDs []string) error
+	// ReplaceRoles makes the access hold exactly the desired roles (name ->
+	// partition role id) in one short transaction on the primary. It first
+	// bumps the access's roles_version, so concurrent replacements on the
+	// access run one after another and each diffs against the rows the last
+	// one committed. guard sees the held role names and may refuse. Removing
+	// owner also writes the partition's owners_version and needs another
+	// owner (ErrLastOwner). It returns the role names held before.
+	ReplaceRoles(ctx context.Context, access *models.Access, desired map[string]string, guard func(held []string) error) ([]string, error)
 	// CountActiveWithRole counts the live accesses on partitionID that hold
 	// the partition role named roleName (an access that is inactive or
 	// deleted does not count).

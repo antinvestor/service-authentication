@@ -18,10 +18,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
+	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/frame/v3/workerpool"
@@ -125,6 +127,103 @@ func (ar *accessRoleRepository) RetireOwnerRoles(
 			Where("id IN ? AND deleted_at IS NULL", accessRoleIDs).
 			UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now}).Error
 	})
+}
+
+func (ar *accessRoleRepository) ReplaceRoles(
+	ctx context.Context,
+	access *models.Access,
+	desired map[string]string,
+	guard func(held []string) error,
+) ([]string, error) {
+	var held []string
+	err := ar.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+		bump := tx.Table("accesses").
+			Where("id = ? AND deleted_at IS NULL", access.GetID()).
+			UpdateColumn("roles_version", gorm.Expr("roles_version + 1"))
+		if bump.Error != nil {
+			return bump.Error
+		}
+		if bump.RowsAffected != 1 {
+			return fmt.Errorf("access %s: %w", access.GetID(), gorm.ErrRecordNotFound)
+		}
+
+		var rows []struct {
+			ID   string
+			Name string
+		}
+		if err := tx.Table("access_roles").
+			Select("access_roles.id, partition_roles.name").
+			Joins("JOIN partition_roles ON partition_roles.id = access_roles.partition_role_id AND partition_roles.deleted_at IS NULL").
+			Where("access_roles.access_id = ? AND access_roles.deleted_at IS NULL", access.GetID()).
+			Order("access_roles.id").
+			Scan(&rows).Error; err != nil {
+			return err
+		}
+		held = held[:0]
+		var drop []string
+		kept := map[string]bool{}
+		for _, row := range rows {
+			if !slices.Contains(held, row.Name) {
+				held = append(held, row.Name)
+			}
+			_, wanted := desired[row.Name]
+			if !wanted || kept[row.Name] {
+				drop = append(drop, row.ID) // not wanted, or a duplicate row
+				continue
+			}
+			kept[row.Name] = true
+		}
+		if err := guard(held); err != nil {
+			return err
+		}
+
+		_, keepOwner := desired[ownerRoleName]
+		if slices.Contains(held, ownerRoleName) && !keepOwner {
+			if err := tx.Table("partitions").
+				Where("id = ? AND deleted_at IS NULL", access.PartitionID).
+				UpdateColumn("owners_version", gorm.Expr("owners_version + 1")).Error; err != nil {
+				return err
+			}
+			others, err := countAccessesWithRole(tx, access.PartitionID, ownerRoleName, access.GetID())
+			if err != nil {
+				return err
+			}
+			if others == 0 {
+				return ErrLastOwner
+			}
+		}
+
+		now := time.Now().UTC()
+		if len(drop) > 0 {
+			if err := tx.Table("access_roles").Where("id IN ?", drop).
+				UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now}).Error; err != nil {
+				return err
+			}
+		}
+		names := make([]string, 0, len(desired))
+		for name := range desired {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			if kept[name] {
+				continue
+			}
+			row := &models.AccessRole{
+				AccessID:        access.GetID(),
+				PartitionRoleID: desired[name],
+				BaseModel:       data.BaseModel{TenantID: access.TenantID, PartitionID: access.PartitionID},
+			}
+			if err := tx.Create(row).Error; err != nil {
+				return fmt.Errorf("add role %s: %w", name, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return held, nil
 }
 
 func (ar *accessRoleRepository) CountActiveWithRole(

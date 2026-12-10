@@ -455,9 +455,13 @@ func (c RoleChange) OwnerChanged() bool {
 	return slices.Contains(c.Add, authz.RoleOwner) || slices.Contains(c.Remove, authz.RoleOwner)
 }
 
-// replaceRoles makes access hold exactly desired, then moves the Keto tuples:
-// the removed roles' tuples are deleted and the access is re-synced. The two
-// tuple sets are disjoint, so the order the events run in does not matter.
+// replaceRoles makes access hold exactly desired. The partition's roles for
+// the desired names are resolved (or created) first; the diff against the
+// held rows and its application then run in one repository transaction that
+// serialises replacements on the access, so concurrent calls cannot mix or
+// empty the set: the rows always end as one caller's desired set. The owner
+// rules are checked against the rows as that transaction sees them. Keto
+// follows through the converging access sync.
 func (mb *memberBusiness) replaceRoles(
 	ctx context.Context,
 	access *models.Access,
@@ -465,63 +469,26 @@ func (mb *memberBusiness) replaceRoles(
 	desired []string,
 	authority MemberAuthority,
 ) (*tenancyv1.AccessObject, error) {
-	accessRoles, err := mb.deps.AccessRoleRepo.GetByAccessID(ctx, access.GetID())
-	if err != nil {
-		return nil, fmt.Errorf("load access roles: %w", err)
-	}
-	roleIDs := make([]string, 0, len(accessRoles))
-	for _, accessRole := range accessRoles {
-		roleIDs = append(roleIDs, accessRole.PartitionRoleID)
-	}
-	heldRoles, err := mb.deps.PartitionRoleRepo.GetRolesByID(ctx, roleIDs...)
-	if err != nil {
-		return nil, fmt.Errorf("load partition roles: %w", err)
-	}
-	nameByRoleID := make(map[string]string, len(heldRoles))
-	held := make([]string, 0, len(heldRoles))
-	for _, role := range heldRoles {
-		nameByRoleID[role.GetID()] = role.Name
-		held = append(held, role.Name)
-	}
-
-	change := DiffRoles(held, desired)
-	if change.OwnerChanged() && !authority.ManagesOwners {
-		return nil, ownerDenied()
-	}
-	var ownerRoleIDs []string
-	if slices.Contains(change.Remove, authz.RoleOwner) {
-		for _, accessRole := range accessRoles {
-			if nameByRoleID[accessRole.PartitionRoleID] == authz.RoleOwner {
-				ownerRoleIDs = append(ownerRoleIDs, accessRole.GetID())
-			}
-		}
-		// Owner goes first, under the last-owner guard, before anything else
-		// changes; its tuples follow at once, so a later failure cannot
-		// leave the demoted owner holding them.
-		if err = mb.retireOwnerRoles(ctx, access, ownerRoleIDs, authority); err != nil {
+	roleIDs := make(map[string]string, len(desired))
+	for _, name := range desired {
+		role, err := mb.ensurePartitionRole(ctx, partition, name)
+		if err != nil {
 			return nil, err
 		}
-		mb.emitAccessSync(ctx, access)
+		roleIDs[name] = role.GetID()
 	}
 
-	stamp := data.BaseModel{TenantID: access.TenantID, PartitionID: access.PartitionID}
-	for _, name := range change.Add {
-		role, roleErr := mb.ensurePartitionRole(ctx, partition, name)
-		if roleErr != nil {
-			return nil, roleErr
+	_, err := mb.deps.AccessRoleRepo.ReplaceRoles(ctx, access, roleIDs, func(held []string) error {
+		if DiffRoles(held, desired).OwnerChanged() && !authority.ManagesOwners {
+			return ownerDenied()
 		}
-		accessRole := &models.AccessRole{AccessID: access.GetID(), PartitionRoleID: role.GetID(), BaseModel: stamp}
-		if err = mb.deps.AccessRoleRepo.Create(ctx, accessRole); err != nil {
-			return nil, fmt.Errorf("add role %s: %w", name, err)
-		}
+		return nil
+	})
+	if errors.Is(err, repository.ErrLastOwner) {
+		return nil, lastOwner()
 	}
-	for _, accessRole := range accessRoles {
-		if slices.Contains(change.Remove, nameByRoleID[accessRole.PartitionRoleID]) &&
-			!slices.Contains(ownerRoleIDs, accessRole.GetID()) {
-			if err = mb.deps.AccessRoleRepo.Delete(ctx, accessRole.GetID()); err != nil {
-				return nil, fmt.Errorf("remove role %s: %w", nameByRoleID[accessRole.PartitionRoleID], err)
-			}
-		}
+	if err != nil {
+		return nil, err
 	}
 
 	mb.emitAccessSync(ctx, access)

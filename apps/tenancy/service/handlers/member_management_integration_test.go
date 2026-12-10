@@ -16,9 +16,9 @@ package handlers_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -471,21 +471,29 @@ func (s *MemberManagementTestSuite) TestRemoveAccess_OwnerLeavesNoOwnerTuples() 
 	}, 20*time.Second, 200*time.Millisecond, "no owner tuple survives the removal")
 }
 
-// failingAddRoles makes every access-role insert fail, to break
-// SetAccessRoles after the owner role was retired.
+// failingAddRoles corrupts the role insert inside the replacement (a role id
+// longer than the column allows), so Postgres fails the transaction after the
+// owner row was already deleted in it.
 type failingAddRoles struct {
 	repository.AccessRoleRepository
 }
 
-func (failingAddRoles) Create(context.Context, *models.AccessRole) error {
-	return errors.New("injected access role insert failure")
+func (f failingAddRoles) ReplaceRoles(
+	ctx context.Context, access *models.Access, desired map[string]string, guard func(held []string) error,
+) ([]string, error) {
+	broken := make(map[string]string, len(desired))
+	for name := range desired {
+		broken[name] = strings.Repeat("x", 80)
+	}
+	return f.AccessRoleRepository.ReplaceRoles(ctx, access, broken, guard)
 }
 
-// A SetAccessRoles that fails after taking owner away still takes the owner
-// tuples away: the demoted owner keeps no owner authority in Keto.
-func (s *MemberManagementTestSuite) TestSetAccessRoles_FailureAfterOwnerRetiredDropsOwnerTuples() {
+// A replacement that fails part-way changes nothing: the owner row deleted
+// earlier in the same transaction is rolled back with it, so rows and Keto
+// still agree that the access is owner.
+func (s *MemberManagementTestSuite) TestSetAccessRoles_FailedReplacementChangesNothing() {
 	partition := s.newPartition()
-	_, demoted := s.member(partition, authz.RoleOwner)
+	_, target := s.member(partition, authz.RoleOwner)
 	_, _ = s.member(partition, authz.RoleOwner)
 	srv := s.srv()
 	broken := business.NewMemberBusiness(business.MemberDeps{
@@ -500,21 +508,19 @@ func (s *MemberManagementTestSuite) TestSetAccessRoles_FailureAfterOwnerRetiredD
 	})
 
 	_, err := broken.SetAccessRoles(s.platformOperator(), &tenancyv1.SetAccessRolesRequest{
-		AccessId: demoted.GetId(), Roles: []string{authz.RoleAdmin}}, business.MemberAuthority{ManagesOwners: true})
-	s.Require().ErrorContains(err, "injected")
+		AccessId: target.GetId(), Roles: []string{authz.RoleAdmin}}, business.MemberAuthority{ManagesOwners: true})
+	s.Require().Error(err)
 
-	held, err := s.SuiteDeps.AccessRoleRepo.RoleNamesByAccessIDs(s.skip(), []string{demoted.GetId()})
+	held, err := s.SuiteDeps.AccessRoleRepo.RoleNamesByAccessIDs(s.skip(), []string{target.GetId()})
 	s.Require().NoError(err)
-	s.Empty(held[demoted.GetId()], "the owner role was retired before the failure")
-	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
-	s.Require().Eventually(func() bool {
-		result, checkErr := auth.Check(s.SuiteCtx, security.CheckRequest{
-			Object:     security.ObjectRef{Namespace: authz.NamespaceTenancyAccess, ID: partition.TenantID + "/" + partition.GetID()},
-			Permission: authz.RoleOwner,
-			Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: demoted.GetProfileId()},
-		})
-		return checkErr == nil && !result.Allowed
-	}, 30*time.Second, 200*time.Millisecond, "the owner tuple is deleted despite the failure")
+	s.Equal([]string{authz.RoleOwner}, held[target.GetId()], "the owner row is rolled back")
+	result, err := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx).Check(s.SuiteCtx, security.CheckRequest{
+		Object:     security.ObjectRef{Namespace: authz.NamespaceTenancyAccess, ID: partition.TenantID + "/" + partition.GetID()},
+		Permission: authz.RoleOwner,
+		Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: target.GetProfileId()},
+	})
+	s.Require().NoError(err)
+	s.True(result.Allowed, "and Keto still holds the owner tuple")
 }
 
 func (s *MemberManagementTestSuite) TestPartitionAdmin_CannotTouchAnotherPartition() {
@@ -729,6 +735,58 @@ func (s *MemberManagementTestSuite) TestSetAccessRoles_ConcurrentChangesConverge
 		})
 		return checkErr == nil && result.Allowed == holdsAdmin
 	}, 30*time.Second, 200*time.Millisecond, "Keto admin tuple matches the rows (admin held: %t)", holdsAdmin)
+}
+
+// Concurrent SetAccessRoles calls on one access each replace the whole role
+// set: whichever commits last wins, so the rows end up exactly one caller's
+// set, never empty and never a mix of two.
+func (s *MemberManagementTestSuite) TestSetAccessRoles_ConcurrentReplacementsKeepOneCallersSet() {
+	partition := s.newPartition()
+	ownerCtx, _ := s.member(partition, authz.RoleOwner)
+	sets := [][]string{
+		{authz.RoleAdmin},
+		{authz.RoleMember},
+		{authz.RoleAdmin, authz.RoleMember},
+		{authz.RoleMember},
+		{authz.RoleAdmin},
+		{authz.RoleAdmin, authz.RoleMember},
+	}
+	for round := range 10 {
+		s.Run(fmt.Sprintf("round %d", round), func() {
+			_, target := s.member(partition, authz.RoleMember)
+
+			errs := make([]error, len(sets))
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			for i, roles := range sets {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					_, errs[i] = s.srv().SetAccessRoles(ownerCtx,
+						&tenancyv1.SetAccessRolesRequest{AccessId: target.GetId(), Roles: roles})
+				}()
+			}
+			close(start)
+			wg.Wait()
+
+			for _, err := range errs {
+				if err != nil {
+					s.Equal(connect.CodeAborted, connect.CodeOf(err), err.Error())
+				}
+			}
+			held, err := s.SuiteDeps.AccessRoleRepo.RoleNamesByAccessIDs(s.skip(), []string{target.GetId()})
+			s.Require().NoError(err)
+			got := held[target.GetId()]
+			matches := false
+			for _, roles := range sets {
+				if slices.Equal(sorted(roles), got) {
+					matches = true
+				}
+			}
+			s.True(matches, "rows hold exactly one caller's set, got %v", got)
+		})
+	}
 }
 
 func (s *MemberManagementTestSuite) accessRoleID(accessID, roleName string) string {
