@@ -273,7 +273,7 @@ func (e *AuthzServiceAccountSyncEvent) Execute(ictx context.Context, payload any
 	// registered) must not hold back the account's other grants, nor take
 	// away what it already applied: its tuples stay exactly as they are until
 	// the owning service registers and the policy is re-queued.
-	desired = append(desired, keptTuples(applied, unresolved)...)
+	desired = append(desired, keptTuples(applied, desired, unresolved)...)
 
 	deletes, writes := diffAuthorizationTuples(applied, desired)
 	if len(deletes) > 0 {
@@ -527,6 +527,10 @@ func (e *AuthzServiceAccountSyncEvent) desiredTuples(
 		desiredRelations = append(desiredRelations, authz.BuildServiceAccessTuple(tenancyPath, profileID))
 	}
 	authz.SortRelationTuples(desiredRelations)
+	// Two grants in one namespace can cover the same partition with the same
+	// permission (a tree grant and a partition_only grant inside it): the
+	// applied state records each tuple once.
+	desiredRelations = slices.CompactFunc(desiredRelations, sameRelationTuple)
 
 	desired := make([]*models.ServiceAccountAppliedTuple, 0, len(desiredRelations))
 	for _, relation := range desiredRelations {
@@ -537,17 +541,28 @@ func (e *AuthzServiceAccountSyncEvent) desiredTuples(
 
 // keptTuples returns fresh copies of the applied tuples in the namespaces of
 // unresolved grants, so the reconciliation neither deletes them nor drops
-// them from the recorded state.
+// them from the recorded state. A tuple already desired is not kept again:
+// a namespace can hold a grant that resolves next to one that does not
+// (a permission its service has not registered yet), and the recorded state
+// holds each tuple once.
 func keptTuples(
 	applied []*models.ServiceAccountAppliedTuple,
+	desired []*models.ServiceAccountAppliedTuple,
 	unresolved map[string]error,
 ) []*models.ServiceAccountAppliedTuple {
 	if len(unresolved) == 0 {
 		return nil
 	}
+	desiredKeys := make(map[string]struct{}, len(desired))
+	for _, tuple := range desired {
+		desiredKeys[appliedTupleKey(tuple)] = struct{}{}
+	}
 	kept := make([]*models.ServiceAccountAppliedTuple, 0)
 	for _, tuple := range applied {
 		if _, ok := unresolved[tuple.Namespace]; !ok {
+			continue
+		}
+		if _, ok := desiredKeys[appliedTupleKey(tuple)]; ok {
 			continue
 		}
 		kept = append(kept, &models.ServiceAccountAppliedTuple{
@@ -704,6 +719,13 @@ func buildPartitionTree(
 		return compareTupleKey(left.ID, right.ID)
 	})
 	return result, nil
+}
+
+// sameRelationTuple reports whether left and right are the same Keto tuple.
+func sameRelationTuple(left, right security.RelationTuple) bool {
+	return left.Object.Namespace == right.Object.Namespace && left.Object.ID == right.Object.ID &&
+		left.Relation == right.Relation && left.Subject.Namespace == right.Subject.Namespace &&
+		left.Subject.ID == right.Subject.ID && left.Subject.Relation == right.Subject.Relation
 }
 
 func appliedTupleModel(

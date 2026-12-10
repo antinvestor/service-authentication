@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/queue/push"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/stretchr/testify/require"
 )
 
@@ -140,7 +143,7 @@ func TestUnresolvedGrantKeepsItsAppliedTuplesAndOnlyThose(t *testing.T) {
 	}
 	unresolved := map[string]error{"service_finance": errors.New(`authorization namespace "service_finance" is not registered`)}
 
-	kept := keptTuples(applied, unresolved)
+	kept := keptTuples(applied, nil, unresolved)
 	require.Len(t, kept, 1)
 	require.Equal(t, "service_finance", kept[0].Namespace)
 	require.Empty(t, kept[0].GetID(), "kept tuples are fresh rows for the new applied state")
@@ -155,6 +158,64 @@ func TestUnresolvedGrantKeepsItsAppliedTuplesAndOnlyThose(t *testing.T) {
 	require.Len(t, writes, 1)
 	require.Equal(t, "granted_loan_job_run", writes[0].Relation)
 
-	require.Nil(t, keptTuples(applied, nil))
+	require.Nil(t, keptTuples(applied, nil, nil))
 	require.ErrorContains(t, unresolvedGrantsError(unresolved), "service_finance")
+}
+
+// A namespace can hold a grant that resolves next to one that does not yet
+// (a permission its service has not registered). The tuple the resolved
+// grant still wants is desired already; keeping it again would record it
+// twice, and the applied state's unique index refuses the whole
+// reconciliation.
+func TestUnresolvedGrantDoesNotKeepATupleAlreadyDesired(t *testing.T) {
+	t.Parallel()
+
+	stawiCV := &models.ServiceAccountAppliedTuple{Namespace: "service_profile", Object: "t/cv", Relation: "granted_profile_view",
+		SubjectNamespace: "profile_user", SubjectObject: "bot"}
+	root := &models.ServiceAccountAppliedTuple{Namespace: "service_profile", Object: "t/root", Relation: "granted_profile_view",
+		SubjectNamespace: "profile_user", SubjectObject: "bot"}
+	applied := []*models.ServiceAccountAppliedTuple{stawiCV, root}
+	desired := []*models.ServiceAccountAppliedTuple{{Namespace: "service_profile", Object: "t/cv", Relation: "granted_profile_view",
+		SubjectNamespace: "profile_user", SubjectObject: "bot"}}
+	unresolved := map[string]error{"service_profile": errors.New(`permission "contact_manage" is not registered`)}
+
+	kept := keptTuples(applied, desired, unresolved)
+	require.Len(t, kept, 1, "only the tuple no resolved grant wants is kept")
+	require.Equal(t, "t/root", kept[0].Object)
+
+	all := append(desired, kept...)
+	keys := map[string]int{}
+	for _, tuple := range all {
+		keys[appliedTupleKey(tuple)]++
+	}
+	for key, n := range keys {
+		require.Equal(t, 1, n, "recorded once: %q", key)
+	}
+	deletes, writes := diffAuthorizationTuples(applied, all)
+	require.Empty(t, deletes)
+	require.Empty(t, writes)
+}
+
+// Sorted desired tuples are compacted by sameRelationTuple: a tuple two
+// grants both want is recorded once.
+func TestSameRelationTupleCompactsDuplicateGrants(t *testing.T) {
+	t.Parallel()
+
+	tuple := func(object, relation string) security.RelationTuple {
+		return security.RelationTuple{
+			Object:   security.ObjectRef{Namespace: "service_profile", ID: object},
+			Relation: relation,
+			Subject:  security.SubjectRef{Namespace: "profile_user", ID: "bot"},
+		}
+	}
+	relations := []security.RelationTuple{
+		tuple("t/cv", "granted_profile_view"),
+		tuple("t/root", "granted_profile_view"),
+		tuple("t/cv", "granted_profile_view"),
+		tuple("t/cv", "granted_contact_manage"),
+	}
+	authz.SortRelationTuples(relations)
+	got := slices.CompactFunc(relations, sameRelationTuple)
+	require.Len(t, got, 3)
+	require.False(t, sameRelationTuple(tuple("t/cv", "granted_profile_view"), tuple("t/root", "granted_profile_view")))
 }
