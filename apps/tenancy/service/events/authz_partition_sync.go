@@ -88,7 +88,9 @@ func (e *AuthzPartitionSyncEvent) Execute(ictx context.Context, payload any) err
 	}
 
 	jsonPayload := data.JSONMap(*d)
-	ctx := security.SkipTenancyChecksOnClaims(ictx)
+	// The queue binds the emitting request's tenancy; the sync reads rows
+	// outside it (other partitions, the namespace registry).
+	ctx := repository.PlatformScope(ictx)
 	partitionID := jsonPayload.GetString("id")
 	logger := util.Log(ctx).WithFields(map[string]any{
 		"partition_id": partitionID,
@@ -156,7 +158,8 @@ func (e *AuthzPartitionSyncEvent) Execute(ictx context.Context, payload any) err
 	}
 	if len(schemaTuples) > 0 {
 		authz.SortRelationTuples(schemaTuples)
-		if writeErr := writeTupleChunks(ctx, e.Name()+".schema", schemaTuples, e.authorizer.WriteTuples); writeErr != nil {
+		if writeErr := writeTuplesSkippingUnknown(ctx, e.Name()+".schema", schemaTuples,
+			skippableServiceNamespaces(namespaces), e.authorizer.WriteTuples); writeErr != nil {
 			return fmt.Errorf("failed to write schema-validated partition tuples: %w", writeErr)
 		}
 	}

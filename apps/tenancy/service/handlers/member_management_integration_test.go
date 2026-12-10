@@ -207,13 +207,19 @@ func (s *MemberManagementTestSuite) TestRoles_ModeratorValidOnceANamespaceBindsI
 	s.Equal(connect.CodeInvalidArgument, connect.CodeOf(err), "not bound by any namespace yet")
 
 	now := time.Now().UTC()
-	_, err = s.SuiteDeps.ServiceNamespaceRepo.RegisterOwned(s.SuiteCtx, &models.ServiceNamespace{
+	registration, err := s.SuiteDeps.ServiceNamespaceRepo.RegisterOwned(s.SuiteCtx, &models.ServiceNamespace{
 		Namespace:    "service_members_" + util.RandomAlphaNumericString(6),
 		Permissions:  data.JSONMap{"values": []string{"listing_moderate"}},
 		RoleBindings: data.JSONMap{role: []string{"listing_moderate"}, authz.RoleService: []string{"listing_moderate"}},
 		RegisteredAt: &now,
 	}, "test-service-account-"+util.RandomAlphaNumericString(6))
 	s.Require().NoError(err)
+	// The test Keto schema has no such namespace, and every access sync
+	// writes role tuples for every registered namespace: left registered, it
+	// would fail the access syncs of the tests that run after this one.
+	s.T().Cleanup(func() {
+		s.Require().NoError(s.SuiteDeps.ServiceNamespaceRepo.Delete(s.skip(), registration.Namespace.GetID()))
+	})
 
 	resp, err := s.srv().SetAccessRoles(ownerCtx, &tenancyv1.SetAccessRolesRequest{
 		AccessId: target.GetId(), Roles: []string{authz.RoleMember, role}})

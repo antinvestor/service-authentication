@@ -61,7 +61,9 @@ func (a *tokenAuthenticator) Authenticate(
 	if !ok {
 		return ctx, errors.New("unknown token")
 	}
-	return claims.ClaimsToContext(ctx), nil
+	// As Frame's JWT authenticator does: the token's claims, also recorded
+	// as verified so header-supplied tenancy is never taken for them.
+	return security.VerifiedTokenClaimsToContext(claims.ClaimsToContext(ctx), claims), nil
 }
 
 // bearerTransport adds a bearer token to every request.
