@@ -105,8 +105,20 @@ type RoleGuard func(held []string, role string) error
 
 // heldRole is one live access_roles row with its role name.
 type heldRole struct {
-	ID   string
-	Name string
+	ID              string
+	PartitionRoleID string
+	Name            string
+}
+
+// bumpRolesVersion bumps roles_version of the given accesses, so a role
+// write that started before (by a pod still serving the old code during a
+// setup Job, say) and one after are ordered around this change.
+func bumpRolesVersion(tx *gorm.DB, accessIDs []string) error {
+	if len(accessIDs) == 0 {
+		return nil
+	}
+	return tx.Table("accesses").Where("id IN ?", accessIDs).
+		UpdateColumn("roles_version", gorm.Expr("roles_version + 1")).Error
 }
 
 // lockAccessRoles starts a role write on access: it bumps roles_version, so
@@ -123,10 +135,12 @@ func lockAccessRoles(tx *gorm.DB, accessID string) ([]heldRole, error) {
 	if bump.RowsAffected != 1 {
 		return nil, fmt.Errorf("access %s: %w", accessID, gorm.ErrRecordNotFound)
 	}
+	// LEFT JOIN: a row whose partition role was deleted is still the
+	// access's (name ""), so removals retire it and replacements drop it.
 	var rows []heldRole
 	err := tx.Table("access_roles").
-		Select("access_roles.id, partition_roles.name").
-		Joins("JOIN partition_roles ON partition_roles.id = access_roles.partition_role_id AND partition_roles.deleted_at IS NULL").
+		Select("access_roles.id, access_roles.partition_role_id, COALESCE(partition_roles.name, '') AS name").
+		Joins("LEFT JOIN partition_roles ON partition_roles.id = access_roles.partition_role_id AND partition_roles.deleted_at IS NULL").
 		Where("access_roles.access_id = ? AND access_roles.deleted_at IS NULL", accessID).
 		Order("access_roles.id").
 		Scan(&rows).Error
@@ -136,7 +150,7 @@ func lockAccessRoles(tx *gorm.DB, accessID string) ([]heldRole, error) {
 func roleNames(rows []heldRole) []string {
 	names := make([]string, 0, len(rows))
 	for _, row := range rows {
-		if !slices.Contains(names, row.Name) {
+		if row.Name != "" && !slices.Contains(names, row.Name) {
 			names = append(names, row.Name)
 		}
 	}
@@ -211,6 +225,12 @@ func (ar *accessRoleRepository) AddRole(
 			if err = guard(roleNames(rows), roleName); err != nil {
 				return err
 			}
+		}
+		// Already held: the rows read after the bump are current, so this
+		// holds without relying on the unique index.
+		if idx := slices.IndexFunc(rows, func(r heldRole) bool { return r.PartitionRoleID == partitionRoleID }); idx >= 0 {
+			row = &models.AccessRole{}
+			return tx.First(row, "id = ?", rows[idx].ID).Error
 		}
 		row, created, err = insertRole(tx, access, partitionRoleID)
 		return err

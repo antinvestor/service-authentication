@@ -17,6 +17,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
@@ -53,6 +54,7 @@ func DedupePartitionRoles(ctx context.Context, db *gorm.DB) (int, error) {
 		return 0, fmt.Errorf("find duplicate partition roles: %w", err)
 	}
 
+	bumpAccesses := db.Migrator().HasColumn(&models.Access{}, "RolesVersion")
 	retired := 0
 	for _, group := range groups {
 		var ids []string
@@ -67,7 +69,7 @@ func DedupePartitionRoles(ctx context.Context, db *gorm.DB) (int, error) {
 		}
 		survivor, losers := ids[0], ids[1:]
 		err = db.Transaction(func(tx *gorm.DB) error {
-			return mergePartitionRoles(tx, survivor, losers)
+			return mergePartitionRoles(tx, survivor, losers, bumpAccesses)
 		})
 		if err != nil {
 			return retired, fmt.Errorf("merge partition roles onto %s: %w", survivor, err)
@@ -83,7 +85,7 @@ func DedupePartitionRoles(ctx context.Context, db *gorm.DB) (int, error) {
 	return retired, nil
 }
 
-func mergePartitionRoles(tx *gorm.DB, survivor string, losers []string) error {
+func mergePartitionRoles(tx *gorm.DB, survivor string, losers []string, bumpAccesses bool) error {
 	now := time.Now().UTC()
 	// Each access keeps one live row for the survivor: its existing survivor
 	// row, else its oldest row for a loser, repointed. Every other row is
@@ -131,6 +133,18 @@ func mergePartitionRoles(tx *gorm.DB, survivor string, losers []string) error {
 			return err
 		}
 	}
+	if bumpAccesses {
+		// Every access that held a loser had its rows changed.
+		var touched []string
+		for _, row := range rows {
+			if row.PartitionRoleID != survivor && !slices.Contains(touched, row.AccessID) {
+				touched = append(touched, row.AccessID)
+			}
+		}
+		if err := bumpRolesVersion(tx, touched); err != nil {
+			return err
+		}
+	}
 	return tx.Table("partition_roles").Where("id IN ?", losers).
 		UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now}).Error
 }
@@ -155,6 +169,9 @@ func DedupeAccessRoles(ctx context.Context, db *gorm.DB) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("find duplicate access roles: %w", err)
 	}
+	// roles_version arrives with the same release's AutoMigrate on an older
+	// database; until then no running code reads it, so there is nothing to bump.
+	bumpAccesses := db.Migrator().HasColumn(&models.Access{}, "RolesVersion")
 	retired := 0
 	for _, group := range groups {
 		var ids []string
@@ -167,9 +184,15 @@ func DedupeAccessRoles(ctx context.Context, db *gorm.DB) (int, error) {
 		if len(ids) < 2 {
 			continue
 		}
-		now := time.Now().UTC()
-		if err = db.Table("access_roles").Where("id IN ? AND deleted_at IS NULL", ids[1:]).
-			UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now}).Error; err != nil {
+		err = db.Transaction(func(tx *gorm.DB) error {
+			if bumpAccesses {
+				if bumpErr := bumpRolesVersion(tx, []string{group.AccessID}); bumpErr != nil {
+					return bumpErr
+				}
+			}
+			return retireRows(tx, "access_roles", ids[1:])
+		})
+		if err != nil {
 			return retired, fmt.Errorf("retire duplicate access roles: %w", err)
 		}
 		retired += len(ids) - 1

@@ -33,11 +33,14 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/antinvestor/service-authentication/apps/tenancy/tests"
 	"github.com/antinvestor/service-authentication/pkg/tenantenv"
+	"github.com/jackc/pgx/v5"
 	"github.com/pitabwire/frame/v3/data"
 	fevents "github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/suite"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 )
 
 // MemberManagementTestSuite covers InviteMember, SetAccessRoles and the
@@ -795,6 +798,21 @@ func (s *MemberManagementTestSuite) TestSetAccessRoles_ConcurrentReplacementsKee
 	}
 }
 
+// withoutAccessRoleIndex drops the access_roles unique index for the rest of
+// the test and builds it again at cleanup.
+func (s *MemberManagementTestSuite) withoutAccessRoleIndex() {
+	conn, err := pgx.Connect(s.SuiteCtx, s.SuiteDeps.AdminDSN)
+	s.Require().NoError(err)
+	defer func() { _ = conn.Close(s.SuiteCtx) }()
+	_, err = conn.Exec(s.SuiteCtx, `DROP INDEX IF EXISTS `+repository.AccessRoleIndex)
+	s.Require().NoError(err)
+	s.T().Cleanup(func() {
+		db, openErr := gorm.Open(postgres.Open(s.SuiteDeps.AdminDSN), &gorm.Config{})
+		s.Require().NoError(openErr)
+		s.Require().NoError(db.Migrator().CreateIndex(&models.AccessRole{}, repository.AccessRoleIndex))
+	})
+}
+
 // liveRoleRows counts each role's live access_roles rows on the access.
 func (s *MemberManagementTestSuite) liveRoleRows(accessID string) map[string]int {
 	rows, err := s.SuiteDeps.AccessRoleRepo.GetByAccessID(s.skip(), accessID)
@@ -809,16 +827,22 @@ func (s *MemberManagementTestSuite) liveRoleRows(accessID string) map[string]int
 	return counts
 }
 
-// CreateAccessRole racing SetAccessRoles on one access never leaves a role
-// held twice: every write to an access's roles runs after the other.
+// CreateAccessRole racing SetAccessRoles({admin, member}) on one access:
+// both write admin, and every write runs after the previous one, sees its
+// rows and adds only what is missing. Whatever the order, the access ends
+// holding exactly admin and member, once each.
 func (s *MemberManagementTestSuite) TestCreateAccessRole_ConcurrentWithSetAccessRolesNoDuplicates() {
 	partition := s.newPartition()
 	ownerCtx, _ := s.member(partition, authz.RoleOwner)
-	_, seed := s.member(partition, authz.RoleAdmin)
+	_, _ = s.member(partition, authz.RoleAdmin) // creates the partition's admin role
 	adminRoleID := s.partitionRoleID(partition.GetID(), authz.RoleAdmin)
+	// Without the unique index only the role-write ordering prevents a
+	// duplicate (an old pod writes without it, and the index arrives with
+	// the release), so the test runs without it.
+	s.withoutAccessRoleIndex()
 	for round := range 10 {
 		s.Run(fmt.Sprintf("round %d", round), func() {
-			_, target := s.member(partition, authz.RoleMember)
+			_, target := s.member(partition, authz.RoleOwner)
 			errs := make([]error, 6)
 			var wg sync.WaitGroup
 			start := make(chan struct{})
@@ -841,12 +865,10 @@ func (s *MemberManagementTestSuite) TestCreateAccessRole_ConcurrentWithSetAccess
 			for i, err := range errs {
 				s.Require().NoError(err, "call %d", i)
 			}
-			for role, count := range s.liveRoleRows(target.GetId()) {
-				s.Equal(1, count, "%s is held once", role)
-			}
+			s.Equal(map[string]int{authz.RoleAdmin: 1, authz.RoleMember: 1}, s.liveRoleRows(target.GetId()),
+				"exactly admin and member, one row each")
 		})
 	}
-	s.Require().NotEmpty(seed.GetId())
 }
 
 // RemoveAccess racing SetAccessRoles on one access leaves no live role row
@@ -889,6 +911,34 @@ func (s *MemberManagementTestSuite) TestRemoveAccess_ConcurrentWithSetAccessRole
 			s.Empty(s.liveRoleRows(target.GetId()), "no live role row outlives the access")
 		})
 	}
+}
+
+// RemoveAccess retires every role row of the access, including one whose
+// partition role was deleted meanwhile.
+func (s *MemberManagementTestSuite) TestRemoveAccess_RetiresRowsOfDeletedRoles() {
+	partition := s.newPartition()
+	ownerCtx, _ := s.member(partition, authz.RoleOwner)
+	role := "moderator_" + util.RandomAlphaNumericString(6)
+	now := time.Now().UTC()
+	_, err := s.SuiteDeps.ServiceNamespaceRepo.RegisterOwned(s.SuiteCtx, &models.ServiceNamespace{
+		Namespace:    "service_rm_" + util.RandomAlphaNumericString(6),
+		Permissions:  data.JSONMap{"values": []string{"x_view"}},
+		RoleBindings: data.JSONMap{role: []string{"x_view"}},
+		RegisteredAt: &now,
+	}, "test-service-account-"+util.RandomAlphaNumericString(6))
+	s.Require().NoError(err)
+	_, target := s.member(partition, authz.RoleMember)
+	_, err = s.srv().SetAccessRoles(ownerCtx, &tenancyv1.SetAccessRolesRequest{
+		AccessId: target.GetId(), Roles: []string{authz.RoleMember, role}})
+	s.Require().NoError(err)
+	s.Require().NoError(s.SuiteDeps.PartitionRoleRepo.Delete(s.skip(), s.partitionRoleID(partition.GetID(), role)))
+
+	_, err = s.srv().RemoveAccess(ownerCtx, &tenancyv1.RemoveAccessRequest{Id: target.GetId()})
+	s.Require().NoError(err)
+
+	rows, err := s.SuiteDeps.AccessRoleRepo.GetByAccessID(s.skip(), target.GetId())
+	s.Require().NoError(err)
+	s.Empty(rows, "no live role row outlives the access, even for a deleted role")
 }
 
 func (s *MemberManagementTestSuite) partitionRoleID(partitionID, name string) string {

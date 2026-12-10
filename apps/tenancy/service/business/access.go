@@ -296,12 +296,8 @@ func (ab *accessBusiness) CreateAccess(
 	}
 	if len(defaultRoles) > 0 {
 		for _, role := range defaultRoles {
-			accessRole := &models.AccessRole{
-				AccessID:        access.GetID(),
-				PartitionRoleID: role.GetID(),
-			}
-			if createErr := ab.accessRoleRepo.Create(ctx, accessRole); createErr != nil {
-				logger.WithError(createErr).Warn("failed to create default access role")
+			if _, _, addErr := ab.accessRoleRepo.AddRole(ctx, access, role.GetID(), role.Name, nil); addErr != nil {
+				logger.WithError(addErr).Warn("failed to create default access role")
 				continue
 			}
 			if ab.eventsMan != nil {
