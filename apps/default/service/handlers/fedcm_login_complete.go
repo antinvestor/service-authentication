@@ -66,12 +66,6 @@ func (h *AuthServer) FedCMCompleteLogin(w http.ResponseWriter, r *http.Request) 
 	if err != nil || ev == nil {
 		return h.refuseFedCMComplete(ctx, w, loginEventID, "", "unknown_login_event")
 	}
-	// The FedCM sign-in rests on the IdP session cookie alone; it never
-	// answers a request for re-authentication.
-	if reauth, _ := ev.Properties[loginEventPropertyReauthRequested].(bool); reauth {
-		log.Info("fedcm-complete: refused, re-authentication was requested")
-		return writeFedCMError(w, http.StatusForbidden, "login_required")
-	}
 
 	// The id_token must come from our own /fedcm/id-assertion called by our
 	// own login page, for this login event's OAuth client, posted from the
@@ -81,6 +75,14 @@ func (h *AuthServer) FedCMCompleteLogin(w http.ResponseWriter, r *http.Request) 
 	tokenRef, reason := h.fedcmCompleteBindingRefusal(ctx, ev, body.IDToken)
 	if reason != "" {
 		return h.refuseFedCMComplete(ctx, w, loginEventID, ev.ClientID, reason)
+	}
+
+	// Only a bound caller learns that re-authentication was requested; the
+	// FedCM sign-in rests on the IdP session cookie alone and never answers it.
+	// Nothing is claimed yet, so the login can still be completed another way.
+	if reauth, _ := ev.Properties[loginEventPropertyReauthRequested].(bool); reauth {
+		log.WithField("login_event_id", loginEventID).Info("fedcm-complete: refused, re-authentication was requested")
+		return writeFedCMError(w, http.StatusForbidden, "login_required")
 	}
 
 	// Extract the subject without re-verifying Hydra's JWT signature; the

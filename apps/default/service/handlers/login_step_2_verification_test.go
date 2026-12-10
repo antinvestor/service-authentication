@@ -690,7 +690,10 @@ func (suite *LoginVerificationTestSuite) TestRememberMe_ReauthenticationShowsThe
 				require.Regexp(t, `/s/login/[a-zA-Z0-9_-]+/post`, string(body), "the credential form is rendered")
 				require.NotContains(t, string(body), "probeAndComplete", "no silent FedCM sign-in")
 
-				// Nor does a FedCM completion answer it.
+				// Nor does a FedCM completion answer it. This caller holds no
+				// browser-bound token, so it gets the uniform refusal; the bound
+				// browser's 403 login_required is covered in tests/fedcm
+				// (TestFedCMComplete_ReauthRefusalOnlyReachesTheBoundBrowser).
 				eventID := regexp.MustCompile(`/s/login/([a-zA-Z0-9_-]+)/post`).FindStringSubmatch(string(body))[1]
 				fedcmReq, reqErr := http.NewRequestWithContext(opCtx, http.MethodPost,
 					cli.AuthServiceURL+"/s/login/"+eventID+"/fedcm-complete", strings.NewReader(`{"id_token":"x.y.z"}`))
@@ -700,8 +703,8 @@ func (suite *LoginVerificationTestSuite) TestRememberMe_ReauthenticationShowsThe
 				require.NoError(t, doErr)
 				defer util.CloseAndLogOnError(opCtx, fedcmResp.Body)
 				fedcmBody, _ := io.ReadAll(fedcmResp.Body)
-				require.Equal(t, http.StatusForbidden, fedcmResp.StatusCode, string(fedcmBody))
-				require.Contains(t, string(fedcmBody), "login_required")
+				require.Equal(t, http.StatusUnauthorized, fedcmResp.StatusCode, string(fedcmBody))
+				require.Contains(t, string(fedcmBody), "invalid_token")
 			})
 		}
 	})

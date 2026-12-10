@@ -486,3 +486,76 @@ func (s *FedCMFlowSuite) TestFedCMComplete_LegitimateCompletionIsNotRemembered()
 	require.Equal(t, http.StatusOK, resp.StatusCode, "Y must show the login page, not skip it")
 	require.True(t, loginEventIDPattern.Match(body), "Y must render the login form")
 }
+
+// openReauthLoginPage is openLoginPage for an authorization that asks the
+// person to authenticate again (prompt=login).
+func (s *FedCMFlowSuite) openReauthLoginPage(
+	ctx context.Context,
+	t *testing.T,
+	oauthCli *tests.OAuth2TestClient,
+	client *tests.OAuth2Client,
+	browser *http.Client,
+) string {
+	t.Helper()
+	oauthCli.ClearSession()
+	loginURL, err := oauthCli.InitiateLoginFlowWithParams(ctx, client, url.Values{"prompt": {"login"}})
+	require.NoError(t, err)
+	return s.loadLoginPage(ctx, t, browser, loginURL)
+}
+
+// TestFedCMComplete_ReauthRefusalOnlyReachesTheBoundBrowser covers the order
+// of refusals around a re-authentication request: an unbound caller always
+// gets the uniform 401, so it cannot learn that reauthentication was asked
+// for; the bound browser gets 403 login_required and nothing is spent.
+func (s *FedCMFlowSuite) TestFedCMComplete_ReauthRefusalOnlyReachesTheBoundBrowser() {
+	t := s.T()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	authServer := s.Handler()
+	authServer.ResetLoginRateLimit(ctx, "127.0.0.1")
+	authServer.ResetLoginRateLimit(ctx, "::1")
+
+	oauthCli := tests.NewOAuth2TestClient(authServer)
+	oauthCli.SetAuthServiceURL(s.baseURL())
+	oauthCli.SetTestingT(t)
+	client, err := oauthCli.CreateFedCMOAuth2Client(ctx, "fedcm_reauth",
+		s.baseURL()+"/oauth2/callback", s.baseURL()+"/_internal/fedcm-callback")
+	require.NoError(t, err)
+
+	victim, accountID := s.signedInVictim(ctx, t, authServer, oauthCli)
+	attacker := newBrowser(t)
+	_ = s.openLoginPage(ctx, t, oauthCli, client, attacker)
+
+	t.Run("an unbound caller gets 401 whether or not reauthentication was requested", func(t *testing.T) {
+		plainEvent := s.openLoginPage(ctx, t, oauthCli, client, victim)
+		reauthEvent := s.openReauthLoginPage(ctx, t, oauthCli, client, victim)
+		for name, event := range map[string]string{"plain": plainEvent, "reauth": reauthEvent} {
+			token := s.idAssertionFrom(ctx, t, victim, s.baseURL(), client.ClientID, accountID)
+			status, redirect := s.completeFedCM(ctx, t, attacker, event, token)
+			require.Equal(t, http.StatusUnauthorized, status, "%s event from an unbound browser", name)
+			require.Empty(t, redirect)
+		}
+	})
+
+	t.Run("the bound browser gets 403 on a reauth request and nothing is spent", func(t *testing.T) {
+		reauthEvent := s.openReauthLoginPage(ctx, t, oauthCli, client, victim)
+		token := s.idAssertionFrom(ctx, t, victim, s.baseURL(), client.ClientID, accountID)
+
+		status, redirect := s.completeFedCM(ctx, t, victim, reauthEvent, token)
+		require.Equal(t, http.StatusForbidden, status)
+		require.Empty(t, redirect)
+
+		stored, err := authServer.LoginEventRepo().GetByID(ctx, reauthEvent)
+		require.NoError(t, err)
+		if stored != nil {
+			require.Nil(t, stored.FedCMCompletedAt, "a refused reauth request must not spend the claim")
+		}
+
+		// The token was not spent either: it still completes an ordinary login.
+		plainEvent := s.openLoginPage(ctx, t, oauthCli, client, victim)
+		status, redirect = s.completeFedCM(ctx, t, victim, plainEvent, token)
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, redirect, "login_verifier=")
+	})
+}
