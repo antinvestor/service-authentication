@@ -475,6 +475,32 @@ func (suite *ProvidersTestSuite) TestGoogleOIDCProvider_AuthCodeURL_WithoutNonce
 	assert.NotContains(t, url, "nonce=")
 }
 
+// Re-authentication: Google has no prompt=login, so max_age is the signal.
+// It is always 0: a larger value lets Google reuse a session up to that age,
+// which then fails our "auth_time no older than the request" check, so the
+// person could never step up. select_account and the nonce stay.
+func (suite *ProvidersTestSuite) TestGoogleOIDCProvider_ReauthAuthCodeURL_ForwardsMaxAge() {
+	t := suite.T()
+	p := &GoogleOIDCProvider{oauth2: oauth2.Config{
+		ClientID: "google-client",
+		Endpoint: oauth2.Endpoint{AuthURL: "https://accounts.google.com/o/oauth2/v2/auth"},
+	}}
+	var reauth Reauthenticator = p
+	for _, tc := range []struct {
+		maxAge time.Duration
+		want   string
+	}{{0, "0"}, {300 * time.Second, "0"}, {time.Hour, "0"}} {
+		raw := reauth.ReauthAuthCodeURL("state-val", "challenge-val", "nonce-val", tc.maxAge)
+		parsed, err := url.Parse(raw)
+		require.NoError(t, err)
+		q := parsed.Query()
+		assert.Equal(t, tc.want, q.Get("max_age"))
+		assert.Equal(t, "select_account", q.Get("prompt"))
+		assert.Equal(t, "nonce-val", q.Get("nonce"))
+		assert.Equal(t, "challenge-val", q.Get("code_challenge"))
+	}
+}
+
 func (suite *ProvidersTestSuite) TestGoogleOIDCProvider_AuthCodeURL_WithNonce() {
 	t := suite.T()
 	p := &GoogleOIDCProvider{
@@ -606,6 +632,22 @@ func (suite *ProvidersTestSuite) TestMicrosoftProvider_AuthCodeURL_WithoutNonce(
 	assert.Contains(t, url, "code_challenge=challenge-val")
 	assert.Contains(t, url, "code_challenge_method=S256")
 	assert.NotContains(t, url, "nonce=")
+}
+
+// Re-authentication: Microsoft supports prompt=login and max_age.
+func (suite *ProvidersTestSuite) TestMicrosoftProvider_ReauthAuthCodeURL_ForwardsPromptAndMaxAge() {
+	t := suite.T()
+	p := &MicrosoftProvider{oauth2: oauth2.Config{
+		ClientID: "ms-client",
+		Endpoint: oauth2.Endpoint{AuthURL: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"},
+	}}
+	var reauth Reauthenticator = p
+	parsed, err := url.Parse(reauth.ReauthAuthCodeURL("state-val", "challenge-val", "nonce-val", 120*time.Second))
+	require.NoError(t, err)
+	q := parsed.Query()
+	assert.Equal(t, "login", q.Get("prompt"))
+	assert.Equal(t, "120", q.Get("max_age"))
+	assert.Equal(t, "nonce-val", q.Get("nonce"))
 }
 
 func (suite *ProvidersTestSuite) TestMicrosoftProvider_AuthCodeURL_WithNonce() {

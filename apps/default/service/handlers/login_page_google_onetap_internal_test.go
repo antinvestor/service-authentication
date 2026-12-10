@@ -44,6 +44,7 @@ func baseLoginPayload() map[string]any {
 		"ClientID":           "antinvestor-client",
 		"GoogleClientID":     "web-client.apps.googleusercontent.com",
 		"FedCMNonce":         "nonce-xyz",
+		"FedCMProbe":         true,
 		"PostHogAPIKey":      "",
 		"PostHogHost":        "",
 		"enableContactLogin": true,
@@ -186,4 +187,16 @@ func stripJSComments(src string) string {
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+// A login that answers a request for re-authentication renders no FedCM
+// probe: our FedCM sign-in rests on the IdP session cookie alone.
+func TestLoginPageOmitsFedCMProbeWhenReauthenticating(t *testing.T) {
+	payload := baseLoginPayload()
+	payload["FedCMProbe"] = false
+
+	html := renderLoginPage(t, payload)
+
+	require.NotContains(t, html, "stawiFedCM.probeAndComplete")
+	require.Contains(t, html, "/s/login/le-123/post", "the credential form is still rendered")
 }

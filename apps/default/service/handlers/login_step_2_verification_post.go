@@ -130,13 +130,17 @@ func (h *AuthServer) VerificationEndpointSubmit(rw http.ResponseWriter, req *htt
 		return nil
 	}
 
-	// Step 5.5: Ensure login event is bound to the authenticated profile and tenancy access.
-	if loginEvent.ProfileID != profileID {
-		loginEvent.ProfileID = profileID
-		if _, err = h.loginEventRepo.Update(parent, loginEvent, "profile_id"); err != nil {
-			log.WithError(err).Error("failed to update login event with profile_id")
-			return err
-		}
+	// Step 5.5: Ensure login event is bound to the authenticated profile and
+	// record when the credential (the code) was presented: a workspace resume
+	// may keep this login fresh only shortly after it.
+	loginEvent.ProfileID = profileID
+	if loginEvent.Properties == nil {
+		loginEvent.Properties = data.JSONMap{}
+	}
+	loginEvent.Properties[loginEventPropertyCredentialAt] = time.Now().Unix()
+	if _, err = h.loginEventRepo.Update(parent, loginEvent, "profile_id", "properties"); err != nil {
+		log.WithError(err).Error("failed to update login event with profile_id")
+		return err
 	}
 
 	// Access provisioning targets the OAuth client's partition — restore user tenancy.
