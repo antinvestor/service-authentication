@@ -55,7 +55,7 @@ func (s *LoginPhoneAvailabilityTestSuite) TestNoPhoneChannelRefusesPhoneBeforeAn
 			"AUTH_PHONE_LOGIN_ENABLED": "false",
 		})
 
-		html, eventID := flow.loginPage(t, "")
+		html, _ := flow.loginPage(t, "")
 		require.Contains(t, html, phoneComingSoonNotice)
 		require.Contains(t, html, `type="email"`)
 		require.NotContains(t, html, "Email or Phone")
@@ -63,7 +63,7 @@ func (s *LoginPhoneAvailabilityTestSuite) TestNoPhoneChannelRefusesPhoneBeforeAn
 		phone := randomPhone()
 		// The profile service reads all of these as the phone number.
 		for _, input := range []string{phone, phone + " x1", "tel:" + phone} {
-			_, eventID = flow.loginPage(t, "")
+			_, eventID := flow.loginPage(t, "")
 			location := flow.submit(t, eventID, input, "", nil)
 			u, err := url.Parse(location)
 			require.NoError(t, err)
@@ -83,7 +83,7 @@ func (s *LoginPhoneAvailabilityTestSuite) TestNoPhoneChannelRefusesPhoneBeforeAn
 		require.NotContains(t, refused, "alert-error")
 
 		// Email still signs in.
-		_, eventID = flow.loginPage(t, "")
+		_, eventID := flow.loginPage(t, "")
 		requireVerificationRedirect(t, flow.submit(t, eventID, contactFor("phone-off"), "", nil), eventID)
 	})
 }

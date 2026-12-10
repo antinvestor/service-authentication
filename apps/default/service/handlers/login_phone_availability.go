@@ -15,12 +15,14 @@
 package handlers
 
 import (
+	"context"
 	"strings"
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	aconfig "github.com/antinvestor/service-authentication/apps/default/config"
 	"github.com/antinvestor/service-authentication/apps/default/service/models"
 	"github.com/antinvestor/service-authentication/apps/default/utils"
+	"github.com/pitabwire/util"
 )
 
 // loginPayloadPhoneLoginComingSoon is the login template flag: true renders an
@@ -78,6 +80,25 @@ func refusesNonEmailContact(cfg *aconfig.AuthenticationConfig, partitionID, cont
 		return false
 	}
 	return !utils.IsEmail(strings.TrimSpace(contact))
+}
+
+// refusesContactWithoutPhoneChannel applies refusesNonEmailContact to a
+// login contact submission. When some partitions have phone sign-in off and
+// the soft enrichment left the login's partition empty, it resolves the
+// partition from the Hydra client first (the result stays on loginEvt).
+func (h *AuthServer) refusesContactWithoutPhoneChannel(ctx context.Context, loginEvt *models.LoginEvent, contact string) bool {
+	if loginEvt.PartitionID == "" && hasDisabledPartitions(h.config) {
+		if tid, pid, err := h.tenancyIDsFromHydraClient(ctx, loginEvt.ClientID); err == nil {
+			applyLoginEventTenancy(loginEvt, tid, pid)
+		} else {
+			util.Log(ctx).WithError(err).Debug("login partition unresolved for phone sign-in check")
+		}
+	}
+	if !refusesNonEmailContact(h.config, loginEvt.PartitionID, contact) {
+		return false
+	}
+	util.Log(ctx).WithField("partition_id", loginEvt.PartitionID).Info("contact refused: phone sign-in is off, email only")
+	return true
 }
 
 // loginEventPropertyContactType records the contact type a code was sent to,
