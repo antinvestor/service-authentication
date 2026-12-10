@@ -79,7 +79,8 @@ func (s *MemberManagementTestSuite) newPartition() *models.Partition {
 func (s *MemberManagementTestSuite) platformOperator() context.Context {
 	profileID := util.IDString()
 	s.SeedTenantRole(s.SuiteCtx, s.SuiteSvc, authz.RootTenantID, authz.RootPartitionID, profileID, authz.RoleOwner)
-	return s.WithAuthClaimsAndRoles(s.SuiteCtx, authz.RootTenantID, authz.RootPartitionID, profileID, []string{"internal"})
+	return s.WithFreshLogin(
+		s.WithAuthClaimsAndRoles(s.SuiteCtx, authz.RootTenantID, authz.RootPartitionID, profileID, []string{"internal"}))
 }
 
 // member makes a person (no internal role) with the given roles on partition:
@@ -104,7 +105,7 @@ func (s *MemberManagementTestSuite) member(partition *models.Partition, roles ..
 				})))
 		}
 	}
-	ctx := s.WithAuthClaims(s.SuiteCtx, partition.TenantID, partition.GetID(), access.GetProfileId())
+	ctx := s.WithFreshLogin(s.WithAuthClaims(s.SuiteCtx, partition.TenantID, partition.GetID(), access.GetProfileId()))
 	return ctx, access
 }
 
