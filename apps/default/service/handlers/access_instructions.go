@@ -17,6 +17,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"github.com/antinvestor/service-authentication/apps/default/service/hydra"
@@ -212,7 +214,13 @@ func (h *AuthServer) WorkspaceSelectorEndpoint(rw http.ResponseWriter, req *http
 		return fmt.Errorf("failed to load login event for workspace selection: %w", err)
 	}
 	if loginEvent == nil {
-		return fmt.Errorf("login event not found for workspace selection")
+		writeWorkspaceSelectionRefused(rw)
+		return nil
+	}
+	submittedChallenge := strings.TrimSpace(req.FormValue("login_challenge"))
+	if verifyWorkspaceSelectionBinding(req.Context(), loginEvent, submittedChallenge, time.Now()) != nil {
+		writeWorkspaceSelectionRefused(rw)
+		return nil
 	}
 
 	workspaces, requestedPartition, err := h.workspaceSelectionOptions(req.Context(), loginEvent)
@@ -234,7 +242,13 @@ func (h *AuthServer) WorkspaceSelectorSubmitEndpoint(rw http.ResponseWriter, req
 		return fmt.Errorf("failed to load login event for workspace submission: %w", err)
 	}
 	if loginEvent == nil {
-		return fmt.Errorf("login event not found for workspace submission")
+		writeWorkspaceSelectionRefused(rw)
+		return nil
+	}
+	submittedChallenge := strings.TrimSpace(req.FormValue("login_challenge"))
+	if verifyWorkspaceSelectionBinding(req.Context(), loginEvent, submittedChallenge, time.Now()) != nil {
+		writeWorkspaceSelectionRefused(rw)
+		return nil
 	}
 
 	workspaces, requestedPartition, err := h.workspaceSelectionOptions(req.Context(), loginEvent)
@@ -258,6 +272,14 @@ func (h *AuthServer) WorkspaceSelectorSubmitEndpoint(rw http.ResponseWriter, req
 		return h.renderWorkspaceSelectorPage(rw, req, loginEvent, workspaces, requestedPartition, "The selected workspace is no longer available.")
 	}
 
+	if claimErr := h.claimWorkspaceSelection(req.Context(), loginEvent, time.Now()); claimErr != nil {
+		if errors.Is(claimErr, errWorkspaceSelectionRefused) {
+			writeWorkspaceSelectionRefused(rw)
+			return nil
+		}
+		return claimErr
+	}
+
 	setSelectedPartitionID(loginEvent, selectedPartitionID)
 	_, updateErr := h.loginEventRepo.Update(req.Context(), loginEvent, "properties")
 	if updateErr != nil {
@@ -277,10 +299,9 @@ func (h *AuthServer) WorkspaceSelectorSubmitEndpoint(rw http.ResponseWriter, req
 		return nil
 	}
 
-	loginChallenge := strings.TrimSpace(req.FormValue("login_challenge"))
-	if loginChallenge == "" {
-		loginChallenge = strings.TrimSpace(loginEvent.LoginChallengeID)
-	}
+	// Always the event's own challenge: the submitted one was verified equal
+	// to it, and an event can only resume the login that created it.
+	loginChallenge := strings.TrimSpace(loginEvent.LoginChallengeID)
 	if loginChallenge == "" {
 		return fmt.Errorf("login_challenge is required to resume login")
 	}
