@@ -125,7 +125,7 @@ func (suite *SyncPartitionsTestSuite) TestSynchronizePartitions() {
 					Roles:       []string{"internal"},
 				}
 				claims.Subject = "sync-bot"
-				req = req.WithContext(claims.ClaimsToContext(ctx))
+				req = req.WithContext(security.VerifiedTokenClaimsToContext(claims.ClaimsToContext(ctx), claims))
 				rw := httptest.NewRecorder()
 				// Call handler
 				dep.Server.SynchronizeSystemClients(rw, req)
@@ -208,7 +208,7 @@ func (suite *SyncPartitionsTestSuite) TestSynchronizeClients_SlowProfileServiceD
 		}
 		claims.Subject = "sync-bot"
 		req := httptest.NewRequest(http.MethodPost, handlers.SyncClientsHTTPPath, nil)
-		req = req.WithContext(claims.ClaimsToContext(ctx))
+		req = req.WithContext(security.VerifiedTokenClaimsToContext(claims.ClaimsToContext(ctx), claims))
 		rw := httptest.NewRecorder()
 
 		started := time.Now()
@@ -254,12 +254,13 @@ func (suite *SyncPartitionsTestSuite) TestServiceAccountProfileAudit_RequiresPla
 			{"tenant owner", &security.AuthenticationClaims{TenantID: "tenant", PartitionID: "partition", Roles: []string{"owner"}}, http.StatusForbidden},
 			{"tenant internal", &security.AuthenticationClaims{TenantID: "tenant", PartitionID: "partition", Roles: []string{"internal"}}, http.StatusForbidden},
 			{"root member", &security.AuthenticationClaims{TenantID: authz.RootTenantID, PartitionID: authz.RootPartitionID, Roles: []string{"user"}}, http.StatusForbidden},
+			{"root tenant, other partition, internal", &security.AuthenticationClaims{TenantID: authz.RootTenantID, PartitionID: "partition", Roles: []string{"internal"}}, http.StatusForbidden},
 			{"root internal", &security.AuthenticationClaims{TenantID: authz.RootTenantID, PartitionID: authz.RootPartitionID, Roles: []string{"internal"}}, http.StatusOK},
 		}
 		for _, tc := range cases {
 			tc.claims.Subject = "caller"
 			req := httptest.NewRequest(http.MethodGet, handlers.ServiceAccountProfileAuditPath, nil)
-			reqCtx, cancel := context.WithTimeout(tc.claims.ClaimsToContext(ctx), time.Second)
+			reqCtx, cancel := context.WithTimeout(security.VerifiedTokenClaimsToContext(tc.claims.ClaimsToContext(ctx), tc.claims), time.Second)
 			rw := httptest.NewRecorder()
 			dep.Server.ServeServiceAccountProfileAudit(rw, req.WithContext(reqCtx))
 			cancel()
