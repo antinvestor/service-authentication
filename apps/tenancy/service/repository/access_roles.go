@@ -88,6 +88,16 @@ func (ar *accessRoleRepository) SoftDeleteByPartitionRole(ctx context.Context, p
 	return result.RowsAffected, result.Error
 }
 
+func (ar *accessRoleRepository) LiveRoleNames(ctx context.Context, accessID string) ([]string, error) {
+	var names []string
+	err := ar.Pool().DB(ctx, false).Table("access_roles").
+		Joins("JOIN partition_roles ON partition_roles.id = access_roles.partition_role_id AND partition_roles.deleted_at IS NULL").
+		Where("access_roles.access_id = ? AND access_roles.deleted_at IS NULL", accessID).
+		Distinct("partition_roles.name").Order("partition_roles.name").
+		Pluck("partition_roles.name", &names).Error
+	return names, err
+}
+
 func (ar *accessRoleRepository) CountAccessesWithRole(
 	ctx context.Context,
 	partitionID, roleName, excludeAccessID string,

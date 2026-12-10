@@ -142,6 +142,44 @@ func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string)
 		return fmt.Errorf("failed to get access %s: %w", accessID, err)
 	}
 
+	// Syncs of one access are not ordered: one that read the roles before a
+	// change can finish after one that read them after it and undo its
+	// tuples. Each pass reads roles_version (primary) before the roles and
+	// again after applying them; a pass that raced a role write runs again,
+	// so whichever sync finishes last has applied the current roles.
+	for range maxAccessSyncPasses {
+		before, versionErr := e.accessRepo.RolesVersion(ctx, accessID)
+		if versionErr != nil {
+			if isPermanentError(versionErr) {
+				logger.WithError(versionErr).Warn("access record removed — skipping sync")
+				return nil
+			}
+			return fmt.Errorf("read roles version of access %s: %w", accessID, versionErr)
+		}
+		if err = e.syncOnce(ctx, access); err != nil {
+			return err
+		}
+		after, versionErr := e.accessRepo.RolesVersion(ctx, accessID)
+		if versionErr != nil {
+			if isPermanentError(versionErr) {
+				return nil // removed; the removal deletes its tuples
+			}
+			return fmt.Errorf("read roles version of access %s: %w", accessID, versionErr)
+		}
+		if after == before {
+			return nil
+		}
+	}
+	return fmt.Errorf("access %s: roles kept changing during the sync", accessID)
+}
+
+// maxAccessSyncPasses bounds the re-syncs of one event while the access's
+// roles keep changing; past it the event fails and is retried.
+const maxAccessSyncPasses = 5
+
+func (e *AuthzAccessSyncEvent) syncOnce(ctx context.Context, access *models.Access) error {
+	var err error
+
 	tenancyPath := fmt.Sprintf("%s/%s", access.TenantID, access.PartitionID)
 	profileID := access.ProfileID
 
@@ -152,25 +190,9 @@ func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string)
 
 	// Role tuples for each assigned access role
 	var rolesErr error
-	var held []string
-	accessRoles, err := e.accessRoleRepo.GetByAccessID(ctx, accessID)
+	held, err := e.accessRoleRepo.LiveRoleNames(ctx, access.GetID())
 	if err != nil {
 		rolesErr = fmt.Errorf("%w: list access roles: %w", ErrAccessRolesNotSynced, err)
-	} else {
-		roleIDs := make([]string, 0, len(accessRoles))
-		for _, ar := range accessRoles {
-			roleIDs = append(roleIDs, ar.PartitionRoleID)
-		}
-		if len(roleIDs) > 0 {
-			roles, roleErr := e.roleRepo.GetRolesByID(ctx, roleIDs...)
-			if roleErr != nil {
-				rolesErr = fmt.Errorf("%w: resolve role names: %w", ErrAccessRolesNotSynced, roleErr)
-			} else {
-				for _, role := range roles {
-					held = append(held, role.Name)
-				}
-			}
-		}
 	}
 
 	registeredNS, nsErr := e.serviceNamespaceRepo.ListAll(ctx)

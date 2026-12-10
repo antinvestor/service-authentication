@@ -64,6 +64,8 @@ type AccessRepository interface {
 	GetByPartitionAndProfile(ctx context.Context, partitionID string, profile string) (*models.Access, error)
 	ListByPartition(ctx context.Context, partitionID string) ([]*models.Access, error)
 	ListByProfileID(ctx context.Context, profileID string) ([]*models.Access, error)
+	// RolesVersion reads the access's roles_version from the primary.
+	RolesVersion(ctx context.Context, accessID string) (int64, error)
 	CountByPartitionID(ctx context.Context, partitionID string) (int64, error)
 }
 type AccessRoleRepository interface {
@@ -72,6 +74,9 @@ type AccessRoleRepository interface {
 	// RoleNamesByAccessIDs returns the role names held through each access,
 	// keyed by access id, in one query.
 	RoleNamesByAccessIDs(ctx context.Context, accessIDs []string) (map[string][]string, error)
+	// LiveRoleNames reads, from the primary, the names of the live roles the
+	// access holds.
+	LiveRoleNames(ctx context.Context, accessID string) ([]string, error)
 	// CountAccessesWithRole counts the partition's live accesses, other than
 	// excludeAccessID, that hold the named role.
 	CountAccessesWithRole(ctx context.Context, partitionID, roleName, excludeAccessID string) (int64, error)

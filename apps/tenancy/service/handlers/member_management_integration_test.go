@@ -1006,6 +1006,53 @@ func (s *MemberManagementTestSuite) TestRemoveAccessRole_DeletedRoleRowTouchesNo
 	}
 }
 
+// staleFirstRead returns the roles an access held before a role change that
+// it commits during the sync's first read (with no events), as a sync that
+// read the rows just before another write would see them.
+type staleFirstRead struct {
+	repository.AccessRoleRepository
+	change func()
+	done   bool
+}
+
+func (r *staleFirstRead) LiveRoleNames(ctx context.Context, accessID string) ([]string, error) {
+	names, err := r.AccessRoleRepository.LiveRoleNames(ctx, accessID)
+	if !r.done {
+		r.done = true
+		r.change()
+	}
+	return names, err
+}
+
+// A sync whose role read raced a role write runs again, so it applies the
+// current roles rather than the ones it first read.
+func (s *MemberManagementTestSuite) TestAccessSync_RerunsWhenRolesChangedDuringIt() {
+	partition := s.newPartition()
+	_, target := s.member(partition, authz.RoleMember)
+	access, err := s.SuiteDeps.AccessRepo.GetByID(s.skip(), target.GetId())
+	s.Require().NoError(err)
+	_, _ = s.member(partition, authz.RoleAdmin) // creates the partition's admin role
+	srv := s.srv()
+	repo := &staleFirstRead{AccessRoleRepository: srv.AccessRoleRepo, change: func() {
+		s.Require().NoError(srv.AccessRoleRepo.ReplaceRoles(s.skip(), access, map[string]string{
+			authz.RoleAdmin:  s.partitionRoleID(partition.GetID(), authz.RoleAdmin),
+			authz.RoleMember: s.partitionRoleID(partition.GetID(), authz.RoleMember),
+		}, func([]string) error { return nil }))
+	}}
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
+	sync := events.NewAuthzAccessSync(srv.AccessRepo, repo, srv.PartitionRoleRepo, srv.ServiceNamespaceRepo, auth)
+
+	s.Require().NoError(sync.SyncAccess(s.SuiteCtx, target.GetId()))
+
+	result, err := auth.Check(s.SuiteCtx, security.CheckRequest{
+		Object:     security.ObjectRef{Namespace: authz.NamespaceTenancyAccess, ID: partition.TenantID + "/" + partition.GetID()},
+		Permission: authz.RoleAdmin,
+		Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: target.GetProfileId()},
+	})
+	s.Require().NoError(err)
+	s.True(result.Allowed, "the admin role added during the sync is written")
+}
+
 func (s *MemberManagementTestSuite) partitionRoleID(partitionID, name string) string {
 	roles, err := s.SuiteDeps.PartitionRoleRepo.GetByPartitionAndNames(s.skip(), partitionID, []string{name})
 	s.Require().NoError(err)
