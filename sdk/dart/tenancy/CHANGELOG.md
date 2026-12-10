@@ -1,6 +1,6 @@
 ## 3.2.0
 
-- Add `ListAdminManifests` (admin console manifests filtered to what the caller may use) and `CheckPartitionSetup` (`PartitionSetupStatus`).
+- Add `ListAdminManifests` (admin console manifests filtered to what the caller may use) and `CheckPartitionSetup` (`common.v1.ProbeResult`). `TenancyService` declares its admin manifest (`common.v1.admin_manifest`).
 - Add `PartitionObject.version` and `UpdatePartitionRequest.version` (compare-and-set). `UpdatePartition` properties now merge: a null value removes a key.
 
 ## 3.1.0

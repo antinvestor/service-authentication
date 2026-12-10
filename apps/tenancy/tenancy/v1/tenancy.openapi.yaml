@@ -1500,6 +1500,27 @@ components:
       description: |-
         PageCursor provides standard offset-based pagination/cursor stream parameters.
          Used for list operations that return large result sets.
+    common.v1.ProbeResult:
+      type: object
+      properties:
+        state:
+          title: state
+          $ref: '#/components/schemas/common.v1.ProbeResult.State'
+        message:
+          type: string
+          title: message
+      title: ProbeResult
+      additionalProperties: false
+      description: ProbeResult is what a wizard's check RPC returns.
+    common.v1.ProbeResult.State:
+      type: string
+      title: State
+      enum:
+        - STATE_UNSPECIFIED
+        - COMPLETE
+        - INCOMPLETE
+        - ERROR
+      description: buf:lint:ignore ENUM_VALUE_PREFIX
     common.v1.STATE:
       type: string
       title: STATE
@@ -1839,9 +1860,10 @@ components:
     tenancy.v1.CheckPartitionSetupResponse:
       type: object
       properties:
-        status:
-          title: status
-          $ref: '#/components/schemas/tenancy.v1.PartitionSetupStatus'
+        result:
+          title: result
+          description: COMPLETE, or INCOMPLETE with what is missing in the message.
+          $ref: '#/components/schemas/common.v1.ProbeResult'
       title: CheckPartitionSetupResponse
       additionalProperties: false
     tenancy.v1.CreateAccessRequest:
@@ -2606,28 +2628,6 @@ components:
       title: PartitionRoleObject
       additionalProperties: false
       description: PartitionRoleObject represents a role within a partition.
-    tenancy.v1.PartitionSetupStatus:
-      type: object
-      properties:
-        state:
-          title: state
-          $ref: '#/components/schemas/tenancy.v1.PartitionSetupStatus.State'
-        message:
-          type: string
-          title: message
-          description: What is missing, when the state is INCOMPLETE or ERROR.
-      title: PartitionSetupStatus
-      additionalProperties: false
-      description: PartitionSetupStatus has the shape of common.v1.ProbeResult.
-    tenancy.v1.PartitionSetupStatus.State:
-      type: string
-      title: State
-      enum:
-        - STATE_UNSPECIFIED
-        - COMPLETE
-        - INCOMPLETE
-        - ERROR
-      description: buf:lint:ignore ENUM_VALUE_PREFIX
     tenancy.v1.RemoveAccessRequest:
       type: object
       properties:

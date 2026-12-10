@@ -20,6 +20,7 @@ import 'package:protobuf/well_known_types/google/protobuf/struct.pbjson.dart'
 import 'package:protobuf/well_known_types/google/protobuf/timestamp.pbjson.dart'
     as $1;
 
+import '../../common/v1/admin.pbjson.dart' as $3;
 import '../../common/v1/common.pbjson.dart' as $2;
 
 @$core.Deprecated('Use tenantEnvironmentDescriptor instead')
@@ -1737,52 +1738,17 @@ final $typed_data.Uint8List checkPartitionSetupRequestDescriptor =
         'ChpDaGVja1BhcnRpdGlvblNldHVwUmVxdWVzdBI+CgxwYXJ0aXRpb25faWQYASABKAlCG7pIGH'
         'IWEAMYKDIQWzAtOWEtel8tXXszLDQwfVILcGFydGl0aW9uSWQ=');
 
-@$core.Deprecated('Use partitionSetupStatusDescriptor instead')
-const PartitionSetupStatus$json = {
-  '1': 'PartitionSetupStatus',
-  '2': [
-    {
-      '1': 'state',
-      '3': 1,
-      '4': 1,
-      '5': 14,
-      '6': '.tenancy.v1.PartitionSetupStatus.State',
-      '10': 'state'
-    },
-    {'1': 'message', '3': 2, '4': 1, '5': 9, '10': 'message'},
-  ],
-  '4': [PartitionSetupStatus_State$json],
-};
-
-@$core.Deprecated('Use partitionSetupStatusDescriptor instead')
-const PartitionSetupStatus_State$json = {
-  '1': 'State',
-  '2': [
-    {'1': 'STATE_UNSPECIFIED', '2': 0},
-    {'1': 'COMPLETE', '2': 1},
-    {'1': 'INCOMPLETE', '2': 2},
-    {'1': 'ERROR', '2': 3},
-  ],
-};
-
-/// Descriptor for `PartitionSetupStatus`. Decode as a `google.protobuf.DescriptorProto`.
-final $typed_data.Uint8List partitionSetupStatusDescriptor = $convert.base64Decode(
-    'ChRQYXJ0aXRpb25TZXR1cFN0YXR1cxI8CgVzdGF0ZRgBIAEoDjImLnRlbmFuY3kudjEuUGFydG'
-    'l0aW9uU2V0dXBTdGF0dXMuU3RhdGVSBXN0YXRlEhgKB21lc3NhZ2UYAiABKAlSB21lc3NhZ2Ui'
-    'RwoFU3RhdGUSFQoRU1RBVEVfVU5TUEVDSUZJRUQQABIMCghDT01QTEVURRABEg4KCklOQ09NUE'
-    'xFVEUQAhIJCgVFUlJPUhAD');
-
 @$core.Deprecated('Use checkPartitionSetupResponseDescriptor instead')
 const CheckPartitionSetupResponse$json = {
   '1': 'CheckPartitionSetupResponse',
   '2': [
     {
-      '1': 'status',
+      '1': 'result',
       '3': 1,
       '4': 1,
       '5': 11,
-      '6': '.tenancy.v1.PartitionSetupStatus',
-      '10': 'status'
+      '6': '.common.v1.ProbeResult',
+      '10': 'result'
     },
   ],
 };
@@ -1790,8 +1756,8 @@ const CheckPartitionSetupResponse$json = {
 /// Descriptor for `CheckPartitionSetupResponse`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List checkPartitionSetupResponseDescriptor =
     $convert.base64Decode(
-        'ChtDaGVja1BhcnRpdGlvblNldHVwUmVzcG9uc2USOAoGc3RhdHVzGAEgASgLMiAudGVuYW5jeS'
-        '52MS5QYXJ0aXRpb25TZXR1cFN0YXR1c1IGc3RhdHVz');
+        'ChtDaGVja1BhcnRpdGlvblNldHVwUmVzcG9uc2USLgoGcmVzdWx0GAEgASgLMhYuY29tbW9uLn'
+        'YxLlByb2JlUmVzdWx0UgZyZXN1bHQ=');
 
 const $core.Map<$core.String, $core.dynamic> TenancyServiceBase$json = {
   '1': 'TenancyService',
@@ -2098,7 +2064,7 @@ const $core.Map<$core.String, $core.Map<$core.String, $core.dynamic>>
   '.tenancy.v1.ListAdminManifestsResponse': ListAdminManifestsResponse$json,
   '.tenancy.v1.CheckPartitionSetupRequest': CheckPartitionSetupRequest$json,
   '.tenancy.v1.CheckPartitionSetupResponse': CheckPartitionSetupResponse$json,
-  '.tenancy.v1.PartitionSetupStatus': PartitionSetupStatus$json,
+  '.common.v1.ProbeResult': $3.ProbeResult$json,
 };
 
 /// Descriptor for `TenancyService`. Decode as a `google.protobuf.ServiceDescriptorProto`.
@@ -2262,7 +2228,7 @@ final $typed_data.Uint8List tenancyServiceDescriptor = $convert.base64Decode(
     'sAGQAgG6R5UBCgVBZG1pbhIVQ2hlY2sgcGFydGl0aW9uIHNldHVwGmBDb21wbGV0ZSB3aGVuIH'
     'RoZSBwYXJ0aXRpb24gaGFzIGEgYnJhbmRpbmcgbmFtZSwgYSBwcmltYXJ5IGNvbG91ciBhbmQg'
     'YXQgbGVhc3Qgb25lIGFjdGl2ZSBvd25lci4qE2NoZWNrUGFydGl0aW9uU2V0dXCCtRgQCg5wYX'
-    'J0aXRpb25fdmlldxq2CIK1GLEICg9zZXJ2aWNlX3RlbmFuY3kSC3RlbmFudF92aWV3Eg10ZW5h'
+    'J0aXRpb25fdmlldxqIEIK1GLEICg9zZXJ2aWNlX3RlbmFuY3kSC3RlbmFudF92aWV3Eg10ZW5h'
     'bnRfbWFuYWdlEg5wYXJ0aXRpb25fdmlldxIQcGFydGl0aW9uX21hbmFnZRILYWNjZXNzX3ZpZX'
     'cSDWFjY2Vzc19tYW5hZ2USC3JvbGVfbWFuYWdlEglwYWdlX3ZpZXcSC3BhZ2VfbWFuYWdlEhBw'
     'ZXJtaXNzaW9uX2dyYW50EhRzZXJ2aWNlX2FjY291bnRfdmlldxIWc2VydmljZV9hY2NvdW50X2'
@@ -2281,4 +2247,22 @@ final $typed_data.Uint8List tenancyServiceDescriptor = $convert.base64Decode(
     '10ZW5hbnRfbWFuYWdlEg5wYXJ0aXRpb25fdmlldxIQcGFydGl0aW9uX21hbmFnZRILYWNjZXNz'
     'X3ZpZXcSDWFjY2Vzc19tYW5hZ2USC3JvbGVfbWFuYWdlEglwYWdlX3ZpZXcSC3BhZ2VfbWFuYW'
     'dlEhBwZXJtaXNzaW9uX2dyYW50EhRzZXJ2aWNlX2FjY291bnRfdmlldxIWc2VydmljZV9hY2Nv'
-    'dW50X21hbmFnZRILY2xpZW50X3ZpZXcSDWNsaWVudF9tYW5hZ2U=');
+    'dW50X21hbmFnZRILY2xpZW50X3ZpZXcSDWNsaWVudF9tYW5hZ2WKtRjNBwgBEg9zZXJ2aWNlX3'
+    'RlbmFuY3kaCC90ZW5hbmN5Iq0HCglwYXJ0aXRpb24SCVBhcnRpdGlvbhgCIjAKLi90ZW5hbmN5'
+    'LnYxLlRlbmFuY3lTZXJ2aWNlL0NoZWNrUGFydGl0aW9uU2V0dXAqiAEKB2RldGFpbHMSB0RldG'
+    'FpbHMaKQonL3RlbmFuY3kudjEuVGVuYW5jeVNlcnZpY2UvR2V0UGFydGl0aW9uIiwKKi90ZW5h'
+    'bmN5LnYxLlRlbmFuY3lTZXJ2aWNlL1VwZGF0ZVBhcnRpdGlvbjIKCgRuYW1lEAEYATIPCgtkZX'
+    'NjcmlwdGlvbhABKs8DCghicmFuZGluZxIIQnJhbmRpbmcaKQonL3RlbmFuY3kudjEuVGVuYW5j'
+    'eVNlcnZpY2UvR2V0UGFydGl0aW9uIiwKKi90ZW5hbmN5LnYxLlRlbmFuY3lTZXJ2aWNlL1VwZG'
+    'F0ZVBhcnRpdGlvbjIeChhwcm9wZXJ0aWVzLmJyYW5kaW5nX25hbWUQARgBMiAKHHByb3BlcnRp'
+    'ZXMuYnJhbmRpbmdfbG9nb191cmwQAzIgChxwcm9wZXJ0aWVzLmJyYW5kaW5nX2ljb25fdXJsEA'
+    'MyKAoicHJvcGVydGllcy5icmFuZGluZ19wcmltYXJ5X2NvbG91chAEGAEyKQolcHJvcGVydGll'
+    'cy5icmFuZGluZ19iYWNrZ3JvdW5kX2NvbG91chAEMiUKIXByb3BlcnRpZXMuYnJhbmRpbmdfYW'
+    'NjZW50X2NvbG91chAEMhwKGHByb3BlcnRpZXMuc3VwcG9ydF9lbWFpbBACMhoKFnByb3BlcnRp'
+    'ZXMuc3VwcG9ydF91cmwQAzIhCh1wcm9wZXJ0aWVzLnByaXZhY3lfcG9saWN5X3VybBADMiMKH3'
+    'Byb3BlcnRpZXMudGVybXNfb2Zfc2VydmljZV91cmwQAyqDAgoGbG9jYWxlEhVMb2NhbGUgYW5k'
+    'IGN1cnJlbmNpZXMaKQonL3RlbmFuY3kudjEuVGVuYW5jeVNlcnZpY2UvR2V0UGFydGl0aW9uIi'
+    'wKKi90ZW5hbmN5LnYxLlRlbmFuY3lTZXJ2aWNlL1VwZGF0ZVBhcnRpdGlvbjIVChFwcm9wZXJ0'
+    'aWVzLmxvY2FsZRAFMjoKFXByb3BlcnRpZXMuY3VycmVuY2llcxALMh9JU08gNDIxNyBjb2Rlcy'
+    'wgcHJlZmVycmVkIGZpcnN0MjYKG3Byb3BlcnRpZXMuZGVmYXVsdF9jdXJyZW5jeRAGMhVPbmUg'
+    'b2YgdGhlIGN1cnJlbmNpZXM=');

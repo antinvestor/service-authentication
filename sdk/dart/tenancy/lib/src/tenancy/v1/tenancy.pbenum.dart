@@ -40,33 +40,5 @@ class TenantEnvironment extends $pb.ProtobufEnum {
   const TenantEnvironment._(super.value, super.name);
 }
 
-/// buf:lint:ignore ENUM_VALUE_PREFIX
-class PartitionSetupStatus_State extends $pb.ProtobufEnum {
-  static const PartitionSetupStatus_State STATE_UNSPECIFIED =
-      PartitionSetupStatus_State._(
-          0, _omitEnumNames ? '' : 'STATE_UNSPECIFIED');
-  static const PartitionSetupStatus_State COMPLETE =
-      PartitionSetupStatus_State._(1, _omitEnumNames ? '' : 'COMPLETE');
-  static const PartitionSetupStatus_State INCOMPLETE =
-      PartitionSetupStatus_State._(2, _omitEnumNames ? '' : 'INCOMPLETE');
-  static const PartitionSetupStatus_State ERROR =
-      PartitionSetupStatus_State._(3, _omitEnumNames ? '' : 'ERROR');
-
-  static const $core.List<PartitionSetupStatus_State> values =
-      <PartitionSetupStatus_State>[
-    STATE_UNSPECIFIED,
-    COMPLETE,
-    INCOMPLETE,
-    ERROR,
-  ];
-
-  static final $core.List<PartitionSetupStatus_State?> _byValue =
-      $pb.ProtobufEnum.$_initByValueList(values, 3);
-  static PartitionSetupStatus_State? valueOf($core.int value) =>
-      value < 0 || value >= _byValue.length ? null : _byValue[value];
-
-  const PartitionSetupStatus_State._(super.value, super.name);
-}
-
 const $core.bool _omitEnumNames =
     $core.bool.fromEnvironment('protobuf.omit_enum_names');

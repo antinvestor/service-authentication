@@ -18,6 +18,7 @@ import 'package:protobuf/well_known_types/google/protobuf/struct.pb.dart' as $0;
 import 'package:protobuf/well_known_types/google/protobuf/timestamp.pb.dart'
     as $1;
 
+import '../../common/v1/admin.pb.dart' as $3;
 import '../../common/v1/common.pb.dart' as $2;
 import 'tenancy.pbenum.dart';
 
@@ -5710,86 +5711,13 @@ class CheckPartitionSetupRequest extends $pb.GeneratedMessage {
   void clearPartitionId() => $_clearField(1);
 }
 
-/// PartitionSetupStatus has the shape of common.v1.ProbeResult.
-class PartitionSetupStatus extends $pb.GeneratedMessage {
-  factory PartitionSetupStatus({
-    PartitionSetupStatus_State? state,
-    $core.String? message,
-  }) {
-    final result = PartitionSetupStatus._();
-    if (state != null) result.state = state;
-    if (message != null) result.message = message;
-    return result;
-  }
-
-  PartitionSetupStatus._();
-
-  factory PartitionSetupStatus.fromBuffer($core.List<$core.int> data,
-          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
-      PartitionSetupStatus()..mergeFromBuffer(data, registry);
-  factory PartitionSetupStatus.fromJson($core.String json,
-          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
-      PartitionSetupStatus()..mergeFromJson(json, registry);
-
-  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
-      _omitMessageNames ? '' : 'PartitionSetupStatus',
-      package: const $pb.PackageName(_omitMessageNames ? '' : 'tenancy.v1'),
-      createEmptyInstance: PartitionSetupStatus.$_createMessage)
-    ..aE<PartitionSetupStatus_State>(1, _omitFieldNames ? '' : 'state',
-        enumValues: PartitionSetupStatus_State.values)
-    ..aOS(2, _omitFieldNames ? '' : 'message')
-    ..hasRequiredFields = false;
-
-  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
-  PartitionSetupStatus clone() => deepCopy();
-  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
-  PartitionSetupStatus copyWith(void Function(PartitionSetupStatus) updates) =>
-      super.copyWith((message) => updates(message as PartitionSetupStatus))
-          as PartitionSetupStatus;
-
-  @$core.override
-  $pb.BuilderInfo get info_ => _i;
-
-  @$core.pragma('dart2js:noInline')
-  @$core.Deprecated(
-      'Use PartitionSetupStatus() / PartitionSetupStatus.new instead')
-  static PartitionSetupStatus create() => PartitionSetupStatus._();
-  static $pb.GeneratedMessage $_createMessage() => PartitionSetupStatus._();
-  @$core.override
-  PartitionSetupStatus createEmptyInstance() => PartitionSetupStatus._();
-  @$core.pragma('dart2js:noInline')
-  static PartitionSetupStatus getDefault() => _defaultInstance ??=
-      $pb.GeneratedMessage.$_defaultFor<PartitionSetupStatus>(
-          PartitionSetupStatus.$_createMessage);
-  static PartitionSetupStatus? _defaultInstance;
-
-  @$pb.TagNumber(1)
-  PartitionSetupStatus_State get state => $_getN(0);
-  @$pb.TagNumber(1)
-  set state(PartitionSetupStatus_State value) => $_setField(1, value);
-  @$pb.TagNumber(1)
-  $core.bool hasState() => $_has(0);
-  @$pb.TagNumber(1)
-  void clearState() => $_clearField(1);
-
-  /// What is missing, when the state is INCOMPLETE or ERROR.
-  @$pb.TagNumber(2)
-  $core.String get message => $_getSZ(1);
-  @$pb.TagNumber(2)
-  set message($core.String value) => $_setString(1, value);
-  @$pb.TagNumber(2)
-  $core.bool hasMessage() => $_has(1);
-  @$pb.TagNumber(2)
-  void clearMessage() => $_clearField(2);
-}
-
 class CheckPartitionSetupResponse extends $pb.GeneratedMessage {
   factory CheckPartitionSetupResponse({
-    PartitionSetupStatus? status,
+    $3.ProbeResult? result,
   }) {
-    final result = CheckPartitionSetupResponse._();
-    if (status != null) result.status = status;
-    return result;
+    final result$ = CheckPartitionSetupResponse._();
+    if (result != null) result$.result = result;
+    return result$;
   }
 
   CheckPartitionSetupResponse._();
@@ -5805,8 +5733,8 @@ class CheckPartitionSetupResponse extends $pb.GeneratedMessage {
       _omitMessageNames ? '' : 'CheckPartitionSetupResponse',
       package: const $pb.PackageName(_omitMessageNames ? '' : 'tenancy.v1'),
       createEmptyInstance: CheckPartitionSetupResponse.$_createMessage)
-    ..aOM<PartitionSetupStatus>(1, _omitFieldNames ? '' : 'status',
-        subBuilder: PartitionSetupStatus.$_createMessage)
+    ..aOM<$3.ProbeResult>(1, _omitFieldNames ? '' : 'result',
+        subBuilder: $3.ProbeResult.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -5837,16 +5765,17 @@ class CheckPartitionSetupResponse extends $pb.GeneratedMessage {
           CheckPartitionSetupResponse.$_createMessage);
   static CheckPartitionSetupResponse? _defaultInstance;
 
+  /// COMPLETE, or INCOMPLETE with what is missing in the message.
   @$pb.TagNumber(1)
-  PartitionSetupStatus get status => $_getN(0);
+  $3.ProbeResult get result => $_getN(0);
   @$pb.TagNumber(1)
-  set status(PartitionSetupStatus value) => $_setField(1, value);
+  set result($3.ProbeResult value) => $_setField(1, value);
   @$pb.TagNumber(1)
-  $core.bool hasStatus() => $_has(0);
+  $core.bool hasResult() => $_has(0);
   @$pb.TagNumber(1)
-  void clearStatus() => $_clearField(1);
+  void clearResult() => $_clearField(1);
   @$pb.TagNumber(1)
-  PartitionSetupStatus ensureStatus() => $_ensure(0);
+  $3.ProbeResult ensureResult() => $_ensure(0);
 }
 
 /// TenancyService provides multi-tenancy and data isolation.

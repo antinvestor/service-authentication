@@ -27,6 +27,7 @@ package tenancy.v1;
 // -----------------------------------------------------
 
 import "buf/validate/validate.proto";
+import "common/v1/admin.proto";
 import "common/v1/common.proto";
 import "common/v1/permissions.proto";
 import "gnostic/openapi/v3/annotations.proto";
@@ -872,22 +873,9 @@ message CheckPartitionSetupRequest {
   ];
 }
 
-// PartitionSetupStatus has the shape of common.v1.ProbeResult.
-message PartitionSetupStatus {
-  // buf:lint:ignore ENUM_VALUE_PREFIX
-  enum State {
-    STATE_UNSPECIFIED = 0;
-    COMPLETE = 1;
-    INCOMPLETE = 2;
-    ERROR = 3;
-  }
-  State state = 1;
-  // What is missing, when the state is INCOMPLETE or ERROR.
-  string message = 2;
-}
-
 message CheckPartitionSetupResponse {
-  PartitionSetupStatus status = 1;
+  // COMPLETE, or INCOMPLETE with what is missing in the message.
+  common.v1.ProbeResult result = 1;
 }
 
 // -----------------------------------------------------
@@ -897,6 +885,100 @@ message CheckPartitionSetupResponse {
 // TenancyService provides multi-tenancy and data isolation.
 // All RPCs require authentication via Bearer token.
 service TenancyService {
+  option (common.v1.admin_manifest) = {
+    schema_version: 1
+    service: "service_tenancy"
+    audience_path: "/tenancy"
+    wizards: {
+      id: "partition"
+      title: "Partition"
+      scope: PARTITION
+      check: {procedure: "/tenancy.v1.TenancyService/CheckPartitionSetup"}
+      steps: {
+        id: "details"
+        title: "Details"
+        load: {procedure: "/tenancy.v1.TenancyService/GetPartition"}
+        save: {procedure: "/tenancy.v1.TenancyService/UpdatePartition"}
+        fields: {
+          path: "name"
+          type: TEXT
+          required: true
+        }
+        fields: {
+          path: "description"
+          type: TEXT
+        }
+      }
+      steps: {
+        id: "branding"
+        title: "Branding"
+        load: {procedure: "/tenancy.v1.TenancyService/GetPartition"}
+        save: {procedure: "/tenancy.v1.TenancyService/UpdatePartition"}
+        fields: {
+          path: "properties.branding_name"
+          type: TEXT
+          required: true
+        }
+        fields: {
+          path: "properties.branding_logo_url"
+          type: URL
+        }
+        fields: {
+          path: "properties.branding_icon_url"
+          type: URL
+        }
+        fields: {
+          path: "properties.branding_primary_colour"
+          type: COLOUR
+          required: true
+        }
+        fields: {
+          path: "properties.branding_background_colour"
+          type: COLOUR
+        }
+        fields: {
+          path: "properties.branding_accent_colour"
+          type: COLOUR
+        }
+        fields: {
+          path: "properties.support_email"
+          type: EMAIL
+        }
+        fields: {
+          path: "properties.support_url"
+          type: URL
+        }
+        fields: {
+          path: "properties.privacy_policy_url"
+          type: URL
+        }
+        fields: {
+          path: "properties.terms_of_service_url"
+          type: URL
+        }
+      }
+      steps: {
+        id: "locale"
+        title: "Locale and currencies"
+        load: {procedure: "/tenancy.v1.TenancyService/GetPartition"}
+        save: {procedure: "/tenancy.v1.TenancyService/UpdatePartition"}
+        fields: {
+          path: "properties.locale"
+          type: LOCALE
+        }
+        fields: {
+          path: "properties.currencies"
+          type: ORDERED_LIST
+          help: "ISO 4217 codes, preferred first"
+        }
+        fields: {
+          path: "properties.default_currency"
+          type: CURRENCY
+          help: "One of the currencies"
+        }
+      }
+    }
+  };
   option (common.v1.service_permissions) = {
     namespace: "service_tenancy"
     permissions: [

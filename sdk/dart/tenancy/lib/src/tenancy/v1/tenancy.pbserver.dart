@@ -15,151 +15,151 @@ import 'dart:core' as $core;
 
 import 'package:protobuf/protobuf.dart' as $pb;
 
-import 'tenancy.pb.dart' as $3;
+import 'tenancy.pb.dart' as $4;
 import 'tenancy.pbjson.dart';
 
 export 'tenancy.pb.dart';
 
 abstract class TenancyServiceBase extends $pb.GeneratedService {
-  $async.Future<$3.GetTenantResponse> getTenant(
-      $pb.ServerContext ctx, $3.GetTenantRequest request);
-  $async.Future<$3.ListTenantResponse> listTenant(
-      $pb.ServerContext ctx, $3.ListTenantRequest request);
-  $async.Future<$3.CreateTenantResponse> createTenant(
-      $pb.ServerContext ctx, $3.CreateTenantRequest request);
-  $async.Future<$3.UpdateTenantResponse> updateTenant(
-      $pb.ServerContext ctx, $3.UpdateTenantRequest request);
-  $async.Future<$3.RemoveTenantResponse> removeTenant(
-      $pb.ServerContext ctx, $3.RemoveTenantRequest request);
-  $async.Future<$3.ListPartitionResponse> listPartition(
-      $pb.ServerContext ctx, $3.ListPartitionRequest request);
-  $async.Future<$3.CreatePartitionResponse> createPartition(
-      $pb.ServerContext ctx, $3.CreatePartitionRequest request);
-  $async.Future<$3.GetPartitionResponse> getPartition(
-      $pb.ServerContext ctx, $3.GetPartitionRequest request);
-  $async.Future<$3.GetPartitionParentsResponse> getPartitionParents(
-      $pb.ServerContext ctx, $3.GetPartitionParentsRequest request);
-  $async.Future<$3.RemovePartitionResponse> removePartition(
-      $pb.ServerContext ctx, $3.RemovePartitionRequest request);
-  $async.Future<$3.UpdatePartitionResponse> updatePartition(
-      $pb.ServerContext ctx, $3.UpdatePartitionRequest request);
-  $async.Future<$3.CreatePartitionRoleResponse> createPartitionRole(
-      $pb.ServerContext ctx, $3.CreatePartitionRoleRequest request);
-  $async.Future<$3.ListPartitionRoleResponse> listPartitionRole(
-      $pb.ServerContext ctx, $3.ListPartitionRoleRequest request);
-  $async.Future<$3.UpdatePartitionRoleResponse> updatePartitionRole(
-      $pb.ServerContext ctx, $3.UpdatePartitionRoleRequest request);
-  $async.Future<$3.RemovePartitionRoleResponse> removePartitionRole(
-      $pb.ServerContext ctx, $3.RemovePartitionRoleRequest request);
-  $async.Future<$3.CreatePageResponse> createPage(
-      $pb.ServerContext ctx, $3.CreatePageRequest request);
-  $async.Future<$3.ListPageResponse> listPage(
-      $pb.ServerContext ctx, $3.ListPageRequest request);
-  $async.Future<$3.GetPageResponse> getPage(
-      $pb.ServerContext ctx, $3.GetPageRequest request);
-  $async.Future<$3.UpdatePageResponse> updatePage(
-      $pb.ServerContext ctx, $3.UpdatePageRequest request);
-  $async.Future<$3.RemovePageResponse> removePage(
-      $pb.ServerContext ctx, $3.RemovePageRequest request);
-  $async.Future<$3.CreateAccessResponse> createAccess(
-      $pb.ServerContext ctx, $3.CreateAccessRequest request);
-  $async.Future<$3.GetAccessResponse> getAccess(
-      $pb.ServerContext ctx, $3.GetAccessRequest request);
-  $async.Future<$3.ListAccessResponse> listAccess(
-      $pb.ServerContext ctx, $3.ListAccessRequest request);
-  $async.Future<$3.RemoveAccessResponse> removeAccess(
-      $pb.ServerContext ctx, $3.RemoveAccessRequest request);
-  $async.Future<$3.CreateAccessRoleResponse> createAccessRole(
-      $pb.ServerContext ctx, $3.CreateAccessRoleRequest request);
-  $async.Future<$3.ListAccessRoleResponse> listAccessRole(
-      $pb.ServerContext ctx, $3.ListAccessRoleRequest request);
-  $async.Future<$3.RemoveAccessRoleResponse> removeAccessRole(
-      $pb.ServerContext ctx, $3.RemoveAccessRoleRequest request);
-  $async.Future<$3.InviteMemberResponse> inviteMember(
-      $pb.ServerContext ctx, $3.InviteMemberRequest request);
-  $async.Future<$3.SetAccessRolesResponse> setAccessRoles(
-      $pb.ServerContext ctx, $3.SetAccessRolesRequest request);
-  $async.Future<$3.ListServiceNamespacesResponse> listServiceNamespaces(
-      $pb.ServerContext ctx, $3.ListServiceNamespacesRequest request);
-  $async.Future<$3.GrantPermissionResponse> grantPermission(
-      $pb.ServerContext ctx, $3.GrantPermissionRequest request);
-  $async.Future<$3.RevokePermissionResponse> revokePermission(
-      $pb.ServerContext ctx, $3.RevokePermissionRequest request);
-  $async.Future<$3.ListAdminManifestsResponse> listAdminManifests(
-      $pb.ServerContext ctx, $3.ListAdminManifestsRequest request);
-  $async.Future<$3.CheckPartitionSetupResponse> checkPartitionSetup(
-      $pb.ServerContext ctx, $3.CheckPartitionSetupRequest request);
+  $async.Future<$4.GetTenantResponse> getTenant(
+      $pb.ServerContext ctx, $4.GetTenantRequest request);
+  $async.Future<$4.ListTenantResponse> listTenant(
+      $pb.ServerContext ctx, $4.ListTenantRequest request);
+  $async.Future<$4.CreateTenantResponse> createTenant(
+      $pb.ServerContext ctx, $4.CreateTenantRequest request);
+  $async.Future<$4.UpdateTenantResponse> updateTenant(
+      $pb.ServerContext ctx, $4.UpdateTenantRequest request);
+  $async.Future<$4.RemoveTenantResponse> removeTenant(
+      $pb.ServerContext ctx, $4.RemoveTenantRequest request);
+  $async.Future<$4.ListPartitionResponse> listPartition(
+      $pb.ServerContext ctx, $4.ListPartitionRequest request);
+  $async.Future<$4.CreatePartitionResponse> createPartition(
+      $pb.ServerContext ctx, $4.CreatePartitionRequest request);
+  $async.Future<$4.GetPartitionResponse> getPartition(
+      $pb.ServerContext ctx, $4.GetPartitionRequest request);
+  $async.Future<$4.GetPartitionParentsResponse> getPartitionParents(
+      $pb.ServerContext ctx, $4.GetPartitionParentsRequest request);
+  $async.Future<$4.RemovePartitionResponse> removePartition(
+      $pb.ServerContext ctx, $4.RemovePartitionRequest request);
+  $async.Future<$4.UpdatePartitionResponse> updatePartition(
+      $pb.ServerContext ctx, $4.UpdatePartitionRequest request);
+  $async.Future<$4.CreatePartitionRoleResponse> createPartitionRole(
+      $pb.ServerContext ctx, $4.CreatePartitionRoleRequest request);
+  $async.Future<$4.ListPartitionRoleResponse> listPartitionRole(
+      $pb.ServerContext ctx, $4.ListPartitionRoleRequest request);
+  $async.Future<$4.UpdatePartitionRoleResponse> updatePartitionRole(
+      $pb.ServerContext ctx, $4.UpdatePartitionRoleRequest request);
+  $async.Future<$4.RemovePartitionRoleResponse> removePartitionRole(
+      $pb.ServerContext ctx, $4.RemovePartitionRoleRequest request);
+  $async.Future<$4.CreatePageResponse> createPage(
+      $pb.ServerContext ctx, $4.CreatePageRequest request);
+  $async.Future<$4.ListPageResponse> listPage(
+      $pb.ServerContext ctx, $4.ListPageRequest request);
+  $async.Future<$4.GetPageResponse> getPage(
+      $pb.ServerContext ctx, $4.GetPageRequest request);
+  $async.Future<$4.UpdatePageResponse> updatePage(
+      $pb.ServerContext ctx, $4.UpdatePageRequest request);
+  $async.Future<$4.RemovePageResponse> removePage(
+      $pb.ServerContext ctx, $4.RemovePageRequest request);
+  $async.Future<$4.CreateAccessResponse> createAccess(
+      $pb.ServerContext ctx, $4.CreateAccessRequest request);
+  $async.Future<$4.GetAccessResponse> getAccess(
+      $pb.ServerContext ctx, $4.GetAccessRequest request);
+  $async.Future<$4.ListAccessResponse> listAccess(
+      $pb.ServerContext ctx, $4.ListAccessRequest request);
+  $async.Future<$4.RemoveAccessResponse> removeAccess(
+      $pb.ServerContext ctx, $4.RemoveAccessRequest request);
+  $async.Future<$4.CreateAccessRoleResponse> createAccessRole(
+      $pb.ServerContext ctx, $4.CreateAccessRoleRequest request);
+  $async.Future<$4.ListAccessRoleResponse> listAccessRole(
+      $pb.ServerContext ctx, $4.ListAccessRoleRequest request);
+  $async.Future<$4.RemoveAccessRoleResponse> removeAccessRole(
+      $pb.ServerContext ctx, $4.RemoveAccessRoleRequest request);
+  $async.Future<$4.InviteMemberResponse> inviteMember(
+      $pb.ServerContext ctx, $4.InviteMemberRequest request);
+  $async.Future<$4.SetAccessRolesResponse> setAccessRoles(
+      $pb.ServerContext ctx, $4.SetAccessRolesRequest request);
+  $async.Future<$4.ListServiceNamespacesResponse> listServiceNamespaces(
+      $pb.ServerContext ctx, $4.ListServiceNamespacesRequest request);
+  $async.Future<$4.GrantPermissionResponse> grantPermission(
+      $pb.ServerContext ctx, $4.GrantPermissionRequest request);
+  $async.Future<$4.RevokePermissionResponse> revokePermission(
+      $pb.ServerContext ctx, $4.RevokePermissionRequest request);
+  $async.Future<$4.ListAdminManifestsResponse> listAdminManifests(
+      $pb.ServerContext ctx, $4.ListAdminManifestsRequest request);
+  $async.Future<$4.CheckPartitionSetupResponse> checkPartitionSetup(
+      $pb.ServerContext ctx, $4.CheckPartitionSetupRequest request);
 
   $pb.GeneratedMessage createRequest($core.String methodName) {
     switch (methodName) {
       case 'GetTenant':
-        return $3.GetTenantRequest();
+        return $4.GetTenantRequest();
       case 'ListTenant':
-        return $3.ListTenantRequest();
+        return $4.ListTenantRequest();
       case 'CreateTenant':
-        return $3.CreateTenantRequest();
+        return $4.CreateTenantRequest();
       case 'UpdateTenant':
-        return $3.UpdateTenantRequest();
+        return $4.UpdateTenantRequest();
       case 'RemoveTenant':
-        return $3.RemoveTenantRequest();
+        return $4.RemoveTenantRequest();
       case 'ListPartition':
-        return $3.ListPartitionRequest();
+        return $4.ListPartitionRequest();
       case 'CreatePartition':
-        return $3.CreatePartitionRequest();
+        return $4.CreatePartitionRequest();
       case 'GetPartition':
-        return $3.GetPartitionRequest();
+        return $4.GetPartitionRequest();
       case 'GetPartitionParents':
-        return $3.GetPartitionParentsRequest();
+        return $4.GetPartitionParentsRequest();
       case 'RemovePartition':
-        return $3.RemovePartitionRequest();
+        return $4.RemovePartitionRequest();
       case 'UpdatePartition':
-        return $3.UpdatePartitionRequest();
+        return $4.UpdatePartitionRequest();
       case 'CreatePartitionRole':
-        return $3.CreatePartitionRoleRequest();
+        return $4.CreatePartitionRoleRequest();
       case 'ListPartitionRole':
-        return $3.ListPartitionRoleRequest();
+        return $4.ListPartitionRoleRequest();
       case 'UpdatePartitionRole':
-        return $3.UpdatePartitionRoleRequest();
+        return $4.UpdatePartitionRoleRequest();
       case 'RemovePartitionRole':
-        return $3.RemovePartitionRoleRequest();
+        return $4.RemovePartitionRoleRequest();
       case 'CreatePage':
-        return $3.CreatePageRequest();
+        return $4.CreatePageRequest();
       case 'ListPage':
-        return $3.ListPageRequest();
+        return $4.ListPageRequest();
       case 'GetPage':
-        return $3.GetPageRequest();
+        return $4.GetPageRequest();
       case 'UpdatePage':
-        return $3.UpdatePageRequest();
+        return $4.UpdatePageRequest();
       case 'RemovePage':
-        return $3.RemovePageRequest();
+        return $4.RemovePageRequest();
       case 'CreateAccess':
-        return $3.CreateAccessRequest();
+        return $4.CreateAccessRequest();
       case 'GetAccess':
-        return $3.GetAccessRequest();
+        return $4.GetAccessRequest();
       case 'ListAccess':
-        return $3.ListAccessRequest();
+        return $4.ListAccessRequest();
       case 'RemoveAccess':
-        return $3.RemoveAccessRequest();
+        return $4.RemoveAccessRequest();
       case 'CreateAccessRole':
-        return $3.CreateAccessRoleRequest();
+        return $4.CreateAccessRoleRequest();
       case 'ListAccessRole':
-        return $3.ListAccessRoleRequest();
+        return $4.ListAccessRoleRequest();
       case 'RemoveAccessRole':
-        return $3.RemoveAccessRoleRequest();
+        return $4.RemoveAccessRoleRequest();
       case 'InviteMember':
-        return $3.InviteMemberRequest();
+        return $4.InviteMemberRequest();
       case 'SetAccessRoles':
-        return $3.SetAccessRolesRequest();
+        return $4.SetAccessRolesRequest();
       case 'ListServiceNamespaces':
-        return $3.ListServiceNamespacesRequest();
+        return $4.ListServiceNamespacesRequest();
       case 'GrantPermission':
-        return $3.GrantPermissionRequest();
+        return $4.GrantPermissionRequest();
       case 'RevokePermission':
-        return $3.RevokePermissionRequest();
+        return $4.RevokePermissionRequest();
       case 'ListAdminManifests':
-        return $3.ListAdminManifestsRequest();
+        return $4.ListAdminManifestsRequest();
       case 'CheckPartitionSetup':
-        return $3.CheckPartitionSetupRequest();
+        return $4.CheckPartitionSetupRequest();
       default:
         throw $core.ArgumentError('Unknown method: $methodName');
     }
@@ -169,79 +169,79 @@ abstract class TenancyServiceBase extends $pb.GeneratedService {
       $core.String methodName, $pb.GeneratedMessage request) {
     switch (methodName) {
       case 'GetTenant':
-        return getTenant(ctx, request as $3.GetTenantRequest);
+        return getTenant(ctx, request as $4.GetTenantRequest);
       case 'ListTenant':
-        return listTenant(ctx, request as $3.ListTenantRequest);
+        return listTenant(ctx, request as $4.ListTenantRequest);
       case 'CreateTenant':
-        return createTenant(ctx, request as $3.CreateTenantRequest);
+        return createTenant(ctx, request as $4.CreateTenantRequest);
       case 'UpdateTenant':
-        return updateTenant(ctx, request as $3.UpdateTenantRequest);
+        return updateTenant(ctx, request as $4.UpdateTenantRequest);
       case 'RemoveTenant':
-        return removeTenant(ctx, request as $3.RemoveTenantRequest);
+        return removeTenant(ctx, request as $4.RemoveTenantRequest);
       case 'ListPartition':
-        return listPartition(ctx, request as $3.ListPartitionRequest);
+        return listPartition(ctx, request as $4.ListPartitionRequest);
       case 'CreatePartition':
-        return createPartition(ctx, request as $3.CreatePartitionRequest);
+        return createPartition(ctx, request as $4.CreatePartitionRequest);
       case 'GetPartition':
-        return getPartition(ctx, request as $3.GetPartitionRequest);
+        return getPartition(ctx, request as $4.GetPartitionRequest);
       case 'GetPartitionParents':
         return getPartitionParents(
-            ctx, request as $3.GetPartitionParentsRequest);
+            ctx, request as $4.GetPartitionParentsRequest);
       case 'RemovePartition':
-        return removePartition(ctx, request as $3.RemovePartitionRequest);
+        return removePartition(ctx, request as $4.RemovePartitionRequest);
       case 'UpdatePartition':
-        return updatePartition(ctx, request as $3.UpdatePartitionRequest);
+        return updatePartition(ctx, request as $4.UpdatePartitionRequest);
       case 'CreatePartitionRole':
         return createPartitionRole(
-            ctx, request as $3.CreatePartitionRoleRequest);
+            ctx, request as $4.CreatePartitionRoleRequest);
       case 'ListPartitionRole':
-        return listPartitionRole(ctx, request as $3.ListPartitionRoleRequest);
+        return listPartitionRole(ctx, request as $4.ListPartitionRoleRequest);
       case 'UpdatePartitionRole':
         return updatePartitionRole(
-            ctx, request as $3.UpdatePartitionRoleRequest);
+            ctx, request as $4.UpdatePartitionRoleRequest);
       case 'RemovePartitionRole':
         return removePartitionRole(
-            ctx, request as $3.RemovePartitionRoleRequest);
+            ctx, request as $4.RemovePartitionRoleRequest);
       case 'CreatePage':
-        return createPage(ctx, request as $3.CreatePageRequest);
+        return createPage(ctx, request as $4.CreatePageRequest);
       case 'ListPage':
-        return listPage(ctx, request as $3.ListPageRequest);
+        return listPage(ctx, request as $4.ListPageRequest);
       case 'GetPage':
-        return getPage(ctx, request as $3.GetPageRequest);
+        return getPage(ctx, request as $4.GetPageRequest);
       case 'UpdatePage':
-        return updatePage(ctx, request as $3.UpdatePageRequest);
+        return updatePage(ctx, request as $4.UpdatePageRequest);
       case 'RemovePage':
-        return removePage(ctx, request as $3.RemovePageRequest);
+        return removePage(ctx, request as $4.RemovePageRequest);
       case 'CreateAccess':
-        return createAccess(ctx, request as $3.CreateAccessRequest);
+        return createAccess(ctx, request as $4.CreateAccessRequest);
       case 'GetAccess':
-        return getAccess(ctx, request as $3.GetAccessRequest);
+        return getAccess(ctx, request as $4.GetAccessRequest);
       case 'ListAccess':
-        return listAccess(ctx, request as $3.ListAccessRequest);
+        return listAccess(ctx, request as $4.ListAccessRequest);
       case 'RemoveAccess':
-        return removeAccess(ctx, request as $3.RemoveAccessRequest);
+        return removeAccess(ctx, request as $4.RemoveAccessRequest);
       case 'CreateAccessRole':
-        return createAccessRole(ctx, request as $3.CreateAccessRoleRequest);
+        return createAccessRole(ctx, request as $4.CreateAccessRoleRequest);
       case 'ListAccessRole':
-        return listAccessRole(ctx, request as $3.ListAccessRoleRequest);
+        return listAccessRole(ctx, request as $4.ListAccessRoleRequest);
       case 'RemoveAccessRole':
-        return removeAccessRole(ctx, request as $3.RemoveAccessRoleRequest);
+        return removeAccessRole(ctx, request as $4.RemoveAccessRoleRequest);
       case 'InviteMember':
-        return inviteMember(ctx, request as $3.InviteMemberRequest);
+        return inviteMember(ctx, request as $4.InviteMemberRequest);
       case 'SetAccessRoles':
-        return setAccessRoles(ctx, request as $3.SetAccessRolesRequest);
+        return setAccessRoles(ctx, request as $4.SetAccessRolesRequest);
       case 'ListServiceNamespaces':
         return listServiceNamespaces(
-            ctx, request as $3.ListServiceNamespacesRequest);
+            ctx, request as $4.ListServiceNamespacesRequest);
       case 'GrantPermission':
-        return grantPermission(ctx, request as $3.GrantPermissionRequest);
+        return grantPermission(ctx, request as $4.GrantPermissionRequest);
       case 'RevokePermission':
-        return revokePermission(ctx, request as $3.RevokePermissionRequest);
+        return revokePermission(ctx, request as $4.RevokePermissionRequest);
       case 'ListAdminManifests':
-        return listAdminManifests(ctx, request as $3.ListAdminManifestsRequest);
+        return listAdminManifests(ctx, request as $4.ListAdminManifestsRequest);
       case 'CheckPartitionSetup':
         return checkPartitionSetup(
-            ctx, request as $3.CheckPartitionSetupRequest);
+            ctx, request as $4.CheckPartitionSetupRequest);
       default:
         throw $core.ArgumentError('Unknown method: $methodName');
     }
