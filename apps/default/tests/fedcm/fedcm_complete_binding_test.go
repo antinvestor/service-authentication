@@ -32,43 +32,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// loginStorageTransport keeps the login-storage session cookie the way a
-// browser does. The cookie is Secure, which net/http's cookie jar never sends
-// to the plain-http test server.
-type loginStorageTransport struct {
-	base    http.RoundTripper
-	mu      sync.Mutex
-	session *http.Cookie
-}
-
-func (lt *loginStorageTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	lt.mu.Lock()
-	session := lt.session
-	lt.mu.Unlock()
-	if session != nil {
-		req = req.Clone(req.Context())
-		req.AddCookie(&http.Cookie{Name: session.Name, Value: session.Value})
-	}
-	resp, err := lt.base.RoundTrip(req)
-	if err != nil {
-		return nil, err
-	}
-	for _, c := range resp.Cookies() {
-		if c.Name == handlers.SessionKeySessionStorageName {
-			lt.mu.Lock()
-			lt.session = c
-			lt.mu.Unlock()
-		}
-	}
-	return resp, nil
-}
-
 // newBrowser returns a client with its own cookies and login-storage session.
 func newBrowser(t *testing.T) *http.Client {
 	t.Helper()
 	return &http.Client{
 		Jar:       newCookieJar(t),
-		Transport: &loginStorageTransport{base: http.DefaultTransport},
+		Transport: tests.NewLoginStorageTransport(),
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -352,7 +321,6 @@ func (s *FedCMFlowSuite) TestFedCMComplete_RefusesRelyingPartyTokensAndNeverReme
 	// X's owner drives its own browser through a login for X.
 	owner := tests.NewOAuth2TestClient(authServer)
 	owner.SetAuthServiceURL(s.baseURL())
-	owner.Client.Transport = &loginStorageTransport{base: http.DefaultTransport}
 	ownerEvent := s.openLoginPageWith(ctx, t, owner, clientX)
 
 	status, redirect := s.completeFedCM(ctx, t, owner.Client, ownerEvent, victimToken)
@@ -463,7 +431,6 @@ func (s *FedCMFlowSuite) TestFedCMComplete_LegitimateCompletionIsNotRemembered()
 	// One browser does everything: IdP sign-in, the login for X, then Y.
 	user := tests.NewOAuth2TestClient(authServer)
 	user.SetAuthServiceURL(s.baseURL())
-	user.Client.Transport = &loginStorageTransport{base: http.DefaultTransport}
 	accountID := s.signIn(ctx, t, authServer, setupCli, user.Client)
 
 	eventX := s.openLoginPageWith(ctx, t, user, clientX)
