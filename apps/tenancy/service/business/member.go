@@ -26,6 +26,7 @@ import (
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"connectrpc.com/connect/v2"
 	"github.com/antinvestor/common/audit"
+	"github.com/antinvestor/common/freshlogin"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
@@ -143,8 +144,11 @@ func (mb *memberBusiness) InviteMember(
 	if err != nil {
 		return nil, err
 	}
-	if slices.Contains(desired, authz.RoleOwner) && !authority.ManagesOwners {
-		return nil, ownerDenied()
+	if slices.Contains(desired, authz.RoleOwner) {
+		// Checked before any profile or access is created.
+		if err = authorizeOwnerChange(ctx, authority); err != nil {
+			return nil, err
+		}
 	}
 
 	profileID, profileCreated, err := mb.resolveProfile(ctx, contact)
@@ -205,8 +209,10 @@ func (mb *memberBusiness) CreateAccessRole(
 	if err != nil {
 		return nil, err
 	}
-	if len(roles) == 1 && roles[0].Name == authz.RoleOwner && !authority.ManagesOwners {
-		return nil, ownerDenied()
+	if len(roles) == 1 && roles[0].Name == authz.RoleOwner {
+		if err = authorizeOwnerChange(ctx, authority); err != nil {
+			return nil, err
+		}
 	}
 	if access, accessErr := mb.deps.AccessRepo.GetByID(ctx, req.GetAccessId()); accessErr == nil {
 		audit.WithTarget(ctx, access.ProfileID)
@@ -280,8 +286,8 @@ func (mb *memberBusiness) RemoveAccess(
 func (mb *memberBusiness) retireOwnerRoles(
 	ctx context.Context, access *models.Access, accessRoleIDs []string, authority MemberAuthority,
 ) error {
-	if !authority.ManagesOwners {
-		return ownerDenied()
+	if err := authorizeOwnerChange(ctx, authority); err != nil {
+		return err
 	}
 	err := mb.deps.AccessRoleRepo.RetireOwnerRoles(ctx, access.PartitionID, access.GetID(), accessRoleIDs)
 	if errors.Is(err, repository.ErrLastOwner) {
@@ -367,6 +373,17 @@ func (mb *memberBusiness) dropRootServiceTuple(ctx context.Context, access *mode
 	if err := mb.deps.EventsManager.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); err != nil {
 		util.Log(ctx).WithError(err).WithField("access_id", access.GetID()).Warn("failed to emit root service tuple delete")
 	}
+}
+
+// authorizeOwnerChange allows a grant or revocation of the owner role: the
+// caller must manage owners (else PermissionDenied) and, being a person, must
+// have signed in within the last five minutes (else Unauthenticated "fresh
+// login required", which clients answer by re-authenticating and retrying).
+func authorizeOwnerChange(ctx context.Context, authority MemberAuthority) error {
+	if !authority.ManagesOwners {
+		return ownerDenied()
+	}
+	return freshlogin.Require(ctx, freshlogin.DefaultMaxAge)
 }
 
 func lastOwner() error {
@@ -469,6 +486,19 @@ func (mb *memberBusiness) replaceRoles(
 	desired []string,
 	authority MemberAuthority,
 ) (*tenancyv1.AccessObject, error) {
+	// A caller who may grant owner and asks for it signs in freshly before
+	// anything is written, the partition's owner role included. The held roles
+	// are only known inside the transaction below, so this check runs even
+	// when the owner role ends up unchanged: an owner or operator who sends a
+	// role set containing owner (e.g. editing another owner's other roles)
+	// re-authenticates. Callers who may not manage owners are left to the
+	// guard below: keeping an owner's role as it is needs no fresh login, and
+	// changing it is denied.
+	if authority.ManagesOwners && slices.Contains(desired, authz.RoleOwner) {
+		if err := freshlogin.Require(ctx, freshlogin.DefaultMaxAge); err != nil {
+			return nil, err
+		}
+	}
 	roleIDs := make(map[string]string, len(desired))
 	for _, name := range desired {
 		role, err := mb.ensurePartitionRole(ctx, partition, name)
@@ -479,8 +509,8 @@ func (mb *memberBusiness) replaceRoles(
 	}
 
 	_, err := mb.deps.AccessRoleRepo.ReplaceRoles(ctx, access, roleIDs, func(held []string) error {
-		if DiffRoles(held, desired).OwnerChanged() && !authority.ManagesOwners {
-			return ownerDenied()
+		if DiffRoles(held, desired).OwnerChanged() {
+			return authorizeOwnerChange(ctx, authority)
 		}
 		return nil
 	})

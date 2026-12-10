@@ -22,6 +22,7 @@ require (
 	buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go v1.36.12-20261210103108-22ad44b22b06.2
 	connectrpc.com/connect/v2 v2.1.0
 	github.com/antinvestor/common/audit v0.1.1
+	github.com/antinvestor/common/freshlogin v0.1.0
 	github.com/antinvestor/common/v3 v3.1.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-jose/go-jose/v4 v4.1.9
