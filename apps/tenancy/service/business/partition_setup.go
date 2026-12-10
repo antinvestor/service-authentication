@@ -19,26 +19,11 @@ import (
 	"fmt"
 	"strings"
 
+	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/security"
 )
-
-// PartitionSetupState mirrors common.v1.ProbeResult.State (same numbering).
-type PartitionSetupState int32
-
-const (
-	PartitionSetupUnspecified PartitionSetupState = iota
-	PartitionSetupComplete
-	PartitionSetupIncomplete
-	PartitionSetupError
-)
-
-// PartitionSetupResult is the outcome of CheckPartitionSetup.
-type PartitionSetupResult struct {
-	State   PartitionSetupState
-	Message string
-}
 
 // PartitionSetupDeps are what CheckPartitionSetup reads.
 type PartitionSetupDeps struct {
@@ -51,13 +36,13 @@ type PartitionSetupDeps struct {
 // active owner. The caller is authorised on the partition beforehand.
 func CheckPartitionSetup(
 	ctx context.Context, deps PartitionSetupDeps, partitionID string,
-) (PartitionSetupResult, error) {
+) (*commonv1.ProbeResult, error) {
 	// Authorisation is on the target partition (handler); a platform
 	// operator may check a partition outside its own tenancy scope.
 	readCtx := security.SkipTenancyChecksOnClaims(ctx)
 	partition, err := deps.PartitionRepo.GetByID(readCtx, partitionID)
 	if err != nil {
-		return PartitionSetupResult{}, err
+		return nil, err
 	}
 
 	var missing []string
@@ -69,17 +54,17 @@ func CheckPartitionSetup(
 	}
 	owners, err := deps.AccessRoleRepo.CountActiveWithRole(readCtx, partitionID, authz.RoleOwner)
 	if err != nil {
-		return PartitionSetupResult{}, fmt.Errorf("count partition owners: %w", err)
+		return nil, fmt.Errorf("count partition owners: %w", err)
 	}
 	if owners == 0 {
 		missing = append(missing, "an active owner")
 	}
 
 	if len(missing) == 0 {
-		return PartitionSetupResult{State: PartitionSetupComplete}, nil
+		return &commonv1.ProbeResult{State: commonv1.ProbeResult_COMPLETE}, nil
 	}
-	return PartitionSetupResult{
-		State:   PartitionSetupIncomplete,
+	return &commonv1.ProbeResult{
+		State:   commonv1.ProbeResult_INCOMPLETE,
 		Message: "The partition needs " + strings.Join(missing, ", ") + ".",
 	}, nil
 }

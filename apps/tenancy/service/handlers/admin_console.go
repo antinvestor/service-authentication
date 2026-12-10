@@ -18,10 +18,11 @@ import (
 	"context"
 	"fmt"
 
-	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
+	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/frame/v3/security/authorizer"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -31,6 +32,9 @@ func (prtSrv *TenancyServer) ListAdminManifests(
 	ctx context.Context,
 	req *tenancyv1.ListAdminManifestsRequest,
 ) (*tenancyv1.ListAdminManifestsResponse, error) {
+	if err := requireOwnPartitionUnlessOperator(ctx, req.GetPartitionId()); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	manifests, err := business.ListAdminManifests(ctx, business.AdminManifestListDeps{
 		AdminManifestRepo: prtSrv.AdminManifestRepo,
 		PartitionRepo:     prtSrv.PartitionRepo,
@@ -56,6 +60,9 @@ func (prtSrv *TenancyServer) CheckPartitionSetup(
 	ctx context.Context,
 	req *tenancyv1.CheckPartitionSetupRequest,
 ) (*tenancyv1.CheckPartitionSetupResponse, error) {
+	if err := requireOwnPartitionUnlessOperator(ctx, req.GetPartitionId()); err != nil {
+		return nil, prtSrv.toAPIError(err)
+	}
 	if err := prtSrv.partitionAuthz.authorizePartition(
 		ctx, authz.PermissionPartitionView, req.GetPartitionId(),
 	); err != nil {
@@ -68,8 +75,25 @@ func (prtSrv *TenancyServer) CheckPartitionSetup(
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
-	return &tenancyv1.CheckPartitionSetupResponse{Result: &commonv1.ProbeResult{
-		State:   commonv1.ProbeResult_State(result.State),
-		Message: result.Message,
-	}}, nil
+	return &tenancyv1.CheckPartitionSetupResponse{Result: result}, nil
+}
+
+// requireOwnPartitionUnlessOperator refuses a request naming a partition
+// other than the caller's own unless the caller is a platform operator
+// (internal role). partition_view alone does not decide this: it is checked
+// on the caller's own path, and a member may hold it on other partitions.
+func requireOwnPartitionUnlessOperator(ctx context.Context, partitionID string) error {
+	claims := security.ClaimsFromContext(ctx)
+	if claims == nil {
+		return authorizer.ErrInvalidSubject
+	}
+	if partitionID == "" || partitionID == claims.GetPartitionID() || claims.IsInternalSystem() {
+		return nil
+	}
+	return authorizer.NewPermissionDeniedError(
+		security.ObjectRef{Namespace: authz.NamespaceTenancy, ID: tenancyPath(claims.GetTenantID(), partitionID)},
+		authz.PermissionPartitionView,
+		security.SubjectRef{Namespace: security.NamespaceProfile, ID: claims.GetProfileID()},
+		"only platform operators may name another partition",
+	)
 }

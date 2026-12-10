@@ -167,3 +167,39 @@ func (s *AdminConsoleTestSuite) TestUpdatePartition_VersionIsCompareAndSet() {
 	})
 	s.Require().NoError(err, "version 0 skips the check")
 }
+
+// Only platform operators may name a partition other than their own, even
+// when they hold permissions on it.
+func (s *AdminConsoleTestSuite) TestOtherPartitionNeedsOperator() {
+	ctx := security.SkipTenancyChecksOnClaims(s.SuiteCtx)
+	own := s.partition()
+	other := s.partition()
+	ownerID := util.IDString()
+	for _, partition := range []*models.Partition{own, other} {
+		s.grant(ctx, authz.NamespaceTenancy, partition.TenantID, partition.GetID(), ownerID, authz.RoleOwner)
+	}
+	ownerCtx := s.WithAuthClaims(s.SuiteCtx, own.TenantID, own.GetID(), ownerID)
+
+	_, err := s.SuiteDeps.Server.CheckPartitionSetup(ownerCtx, &tenancyv1.CheckPartitionSetupRequest{
+		PartitionId: other.GetID(),
+	})
+	s.Equal(connect.CodePermissionDenied, connect.CodeOf(err), "CheckPartitionSetup on another partition")
+	_, err = s.SuiteDeps.Server.ListAdminManifests(ownerCtx, &tenancyv1.ListAdminManifestsRequest{
+		PartitionId: other.GetID(),
+	})
+	s.Equal(connect.CodePermissionDenied, connect.CodeOf(err), "ListAdminManifests on another partition")
+
+	operatorID := util.IDString()
+	s.grant(ctx, authz.NamespaceTenancy, authz.RootTenantID, authz.RootPartitionID, operatorID, authz.RoleOwner)
+	operatorCtx := s.WithAuthClaimsAndRoles(s.SuiteCtx, authz.RootTenantID, authz.RootPartitionID, operatorID,
+		[]string{security.ConstantSystemInternalRole})
+	resp, err := s.SuiteDeps.Server.CheckPartitionSetup(operatorCtx, &tenancyv1.CheckPartitionSetupRequest{
+		PartitionId: other.GetID(),
+	})
+	s.Require().NoError(err)
+	s.Equal(commonv1.ProbeResult_INCOMPLETE, resp.GetResult().GetState())
+	_, err = s.SuiteDeps.Server.ListAdminManifests(operatorCtx, &tenancyv1.ListAdminManifestsRequest{
+		PartitionId: other.GetID(),
+	})
+	s.Require().NoError(err)
+}
