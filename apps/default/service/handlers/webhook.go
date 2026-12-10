@@ -479,8 +479,11 @@ func claimString(claims map[string]any, key string) string {
 	return value
 }
 
-// loginEventRoles extracts the "roles" list stored in a login event's Properties.
-// Returns nil if not present, letting callers fall back to a default.
+// loginEventRoles returns the roles claim stored in a login event's
+// Properties, recomputed by UserTokenRoles: reserved names are dropped (an
+// event stored before they were filtered may carry one) and internal is
+// granted again only to root owners and admins. Returns nil when none is
+// left, letting callers fall back to a default.
 func loginEventRoles(loginEvent *models.LoginEvent) []string {
 	if loginEvent == nil || loginEvent.Properties == nil {
 		return nil
@@ -489,19 +492,46 @@ func loginEventRoles(loginEvent *models.LoginEvent) []string {
 	if !ok {
 		return nil
 	}
+	stored := roleNames(raw)
+	roles := UserTokenRoles(loginEvent.TenantID, loginEvent.PartitionID, stored)
+	if len(roles) == 0 {
+		return nil
+	}
+	return roles
+}
+
+// sanitiseUserRoleClaim rebuilds a user token's roles claim with
+// UserTokenRoles for the claims' own tenancy, and removes it when no role is
+// left so callers fall back to the login event or a default.
+func sanitiseUserRoleClaim(claims map[string]any) {
+	raw, ok := claims["roles"]
+	if !ok || raw == nil {
+		return
+	}
+	roles := UserTokenRoles(claimString(claims, "tenant_id"), claimString(claims, "partition_id"), roleNames(raw))
+	if len(roles) == 0 {
+		delete(claims, "roles")
+		return
+	}
+	claims["roles"] = roles
+}
+
+// roleNames reads a roles claim: a string list, a JSON array, or a
+// comma-separated string.
+func roleNames(raw any) []string {
 	switch v := raw.(type) {
 	case []string:
 		return v
 	case []any:
-		roles := make([]string, 0, len(v))
+		names := make([]string, 0, len(v))
 		for _, item := range v {
 			if s, ok := item.(string); ok {
-				roles = append(roles, s)
+				names = append(names, s)
 			}
 		}
-		if len(roles) > 0 {
-			return roles
-		}
+		return names
+	case string:
+		return strings.Split(v, ",")
 	}
 	return nil
 }
@@ -994,21 +1024,18 @@ func (h *AuthServer) handleUserTokenEnrichment(parent context.Context, rw http.R
 		return h.writeWebhookError(rw, "missing user claims in consent session")
 	}
 
-	// If the session claims contain non-user roles (internal/external),
-	// pass them through directly. These tokens were set server-side during consent
-	// and do not require login event lookup — but the tenancy pair is still required.
-	if isNonUserRole(finalClaims["roles"]) {
-		if !ClaimsHaveTenancyPair(finalClaims) {
-			log.Warn("token enrichment rejected: non-user roles without complete tenancy pair")
-			return h.writeWebhookError(rw, "incomplete tenancy claims")
-		}
-		log.Debug("non-user role detected in session claims - passing through without login event lookup")
-		return writeTokenHookResponse(rw, finalClaims)
-	}
+	// The roles a user session or login event carries are rebuilt: a reserved
+	// name (internal, service, …) stored before it was filtered never passes,
+	// and internal is granted again only to root owners and admins. A user
+	// session is never passed through as a non-user token.
+	sanitiseUserRoleClaim(finalClaims)
 
 	// Fast path: if all required claims are present from consent, pass through directly.
 	// This avoids DB and partition service calls during token refresh.
 	if missing := missingRequiredUserClaims(finalClaims); len(missing) == 0 {
+		if finalClaims["roles"] == nil {
+			finalClaims["roles"] = []string{"user"}
+		}
 		h.traceUserTokenWebhook(parent, tokenObject, finalClaims, tokenType, grantType, grantedScopes)
 		log.WithFields(map[string]any{
 			"client_id":      clientID,
@@ -1026,6 +1053,10 @@ func (h *AuthServer) handleUserTokenEnrichment(parent context.Context, rw http.R
 		return h.writeWebhookError(rw, "unable to map token to login event")
 	}
 
+	sanitiseUserRoleClaim(canonicalClaims)
+	if canonicalClaims["roles"] == nil {
+		canonicalClaims["roles"] = []string{"user"}
+	}
 	if missing := missingRequiredUserClaims(canonicalClaims); len(missing) > 0 {
 		log.WithField("missing_claims", missing).Warn("token enrichment rejected: required claims missing")
 		return h.writeWebhookError(rw, "required user claims missing")

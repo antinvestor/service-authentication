@@ -371,12 +371,12 @@ func IsFullAccess(perms []string) bool {
 
 // AssignableRoles lists, sorted, the role names a partition member may hold:
 // owner, admin and member, plus every role a registered namespace binds,
-// except service (service accounts only).
+// except the reserved names (service is for service accounts only).
 func AssignableRoles(namespaces []*models.ServiceNamespace) []string {
 	names := []string{RoleOwner, RoleAdmin, RoleMember}
 	for _, ns := range namespaces {
 		for role := range ns.RoleBindings {
-			if role != RoleService && !slices.Contains(names, role) {
+			if !IsReservedRoleName(role) && !slices.Contains(names, role) {
 				names = append(names, role)
 			}
 		}

@@ -71,6 +71,23 @@ func (ar *accessRoleRepository) RoleNamesByAccessIDs(
 	return result, nil
 }
 
+func (ar *accessRoleRepository) ListByPartitionRoleIncludingDeleted(
+	ctx context.Context, partitionRoleID string,
+) ([]*models.AccessRole, error) {
+	accessRoles := make([]*models.AccessRole, 0)
+	err := ar.Pool().DB(ctx, false).Unscoped().
+		Where("partition_role_id = ?", partitionRoleID).Order("created_at, id").Find(&accessRoles).Error
+	return accessRoles, err
+}
+
+func (ar *accessRoleRepository) SoftDeleteByPartitionRole(ctx context.Context, partitionRoleID string) (int64, error) {
+	now := time.Now().UTC()
+	result := ar.Pool().DB(ctx, false).Table("access_roles").
+		Where("partition_role_id = ? AND deleted_at IS NULL", partitionRoleID).
+		UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now})
+	return result.RowsAffected, result.Error
+}
+
 func (ar *accessRoleRepository) CountAccessesWithRole(
 	ctx context.Context,
 	partitionID, roleName, excludeAccessID string,

@@ -39,4 +39,10 @@ type TenancyConfig struct {
 	// AccessBootstrapAllowRoot must be true for a grant on the root partition
 	// (a platform super-user) to be honoured; otherwise it is refused.
 	AccessBootstrapAllowRoot bool `env:"ACCESS_BOOTSTRAP_ALLOW_ROOT" envDefault:"false"`
+	// ReservedRolesCleanup is the setup Job's handling of partition roles
+	// named after a platform role (internal, service, system_*, …): "report"
+	// (default) logs the evidence and changes nothing; "enforce" retires the
+	// roles, deletes their Keto tuples and revokes their holders' Hydra
+	// sessions.
+	ReservedRolesCleanup string `env:"RESERVED_ROLES_CLEANUP" envDefault:"report"`
 }
