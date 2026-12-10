@@ -25,6 +25,7 @@ import (
 
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"connectrpc.com/connect/v2"
+	aconfig "github.com/antinvestor/service-authentication/apps/tenancy/config"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
@@ -1051,6 +1052,113 @@ func (s *MemberManagementTestSuite) TestAccessSync_RerunsWhenRolesChangedDuringI
 	})
 	s.Require().NoError(err)
 	s.True(result.Allowed, "the admin role added during the sync is written")
+}
+
+// noSessions stands in for Hydra session revocation.
+type noSessions struct{}
+
+func (noSessions) RevokeSubjectSessions(context.Context, string) error { return nil }
+
+// interleavedSync returns a sync whose first role read happens just before
+// change runs: the read is stale by the time the pass writes, as for a sync
+// already in flight when change started.
+func (s *MemberManagementTestSuite) interleavedSync(change func()) *events.AuthzAccessSyncEvent {
+	srv := s.srv()
+	repo := &staleFirstRead{AccessRoleRepository: srv.AccessRoleRepo, change: change}
+	return events.NewAuthzAccessSync(srv.AccessRepo, repo, srv.PartitionRoleRepo, srv.ServiceNamespaceRepo,
+		s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx))
+}
+
+func (s *MemberManagementTestSuite) holds(partition *models.Partition, profileID, relation string) bool {
+	result, err := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx).Check(s.SuiteCtx, security.CheckRequest{
+		Object:     security.ObjectRef{Namespace: authz.NamespaceTenancyAccess, ID: partition.TenantID + "/" + partition.GetID()},
+		Permission: relation,
+		Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: profileID},
+	})
+	s.Require().NoError(err)
+	return result.Allowed
+}
+
+// A sync in flight when RemovePartitionRole retires the role from its holders
+// does not put the role's tuples back.
+func (s *MemberManagementTestSuite) TestRemovePartitionRole_InFlightSyncDoesNotResurrectTuples() {
+	partition := s.newPartition()
+	_, target := s.member(partition, authz.RoleAdmin, authz.RoleMember)
+	s.Require().True(s.holds(partition, target.GetProfileId(), authz.RoleAdmin))
+	adminRole := s.partitionRoleID(partition.GetID(), authz.RoleAdmin)
+
+	// No events manager: the removal's own tuple delete and re-sync are left
+	// out, so only the in-flight sync's re-run can take the tuple away.
+	deps := s.SuiteDeps
+	partitions := business.NewPartitionBusiness(*s.SuiteSvc.Config().(*aconfig.TenancyConfig), nil, deps.TenantRepo,
+		deps.PartitionRepo, deps.PartitionRoleRepo, deps.AccessRepo, deps.ClientRepo, deps.ServiceAccountRepo)
+	sync := s.interleavedSync(func() {
+		s.Require().NoError(partitions.RemovePartitionRole(s.platformOperator(),
+			&tenancyv1.RemovePartitionRoleRequest{Id: adminRole}))
+	})
+	s.Require().NoError(sync.SyncAccess(s.SuiteCtx, target.GetId()))
+
+	s.Empty(s.liveRoleRows(target.GetId())[authz.RoleAdmin], "the admin grant is retired")
+	s.False(s.holds(partition, target.GetProfileId(), authz.RoleAdmin), "the in-flight sync did not put the tuple back")
+	s.True(s.holds(partition, target.GetProfileId(), authz.RoleMember), "member data access stays")
+}
+
+// A sync in flight when the reserved-role cleanup retires a role named
+// "service" does not put tenancy_access#service back for the holder.
+func (s *MemberManagementTestSuite) TestReservedRoleCleanup_InFlightSyncDoesNotResurrectTuples() {
+	partition := s.newPartition()
+	_, target := s.member(partition, authz.RoleMember)
+	access, err := s.SuiteDeps.AccessRepo.GetByID(s.skip(), target.GetId())
+	s.Require().NoError(err)
+	reserved := &models.PartitionRole{
+		Name:      authz.RoleService,
+		BaseModel: data.BaseModel{TenantID: partition.TenantID, PartitionID: partition.GetID()},
+	}
+	s.Require().NoError(s.SuiteDeps.PartitionRoleRepo.Create(s.skip(), reserved))
+	_, _, err = s.SuiteDeps.AccessRoleRepo.AddRole(s.skip(), access, reserved.GetID(), reserved.Name, nil)
+	s.Require().NoError(err)
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
+	path := partition.TenantID + "/" + partition.GetID()
+	s.Require().NoError(auth.WriteTuples(s.SuiteCtx, authz.BuildRoleTuples(path, access.ProfileID, authz.RoleService, nil)))
+	s.Require().True(s.holds(partition, target.GetProfileId(), authz.RoleService))
+
+	cleanup := business.ReservedRoleCleanupDeps{
+		PartitionRoleRepo:    s.SuiteDeps.PartitionRoleRepo,
+		AccessRepo:           s.SuiteDeps.AccessRepo,
+		AccessRoleRepo:       s.SuiteDeps.AccessRoleRepo,
+		ServiceNamespaceRepo: s.SuiteDeps.ServiceNamespaceRepo,
+		ServiceAccountRepo:   s.SuiteDeps.ServiceAccountRepo,
+		Authorizer:           auth,
+		Sessions:             noSessions{},
+		Mode:                 business.ReservedRoleCleanupEnforce,
+	}
+	sync := s.interleavedSync(func() {
+		_, cleanupErr := business.CleanupReservedRoles(s.skip(), cleanup)
+		s.Require().NoError(cleanupErr)
+	})
+	s.Require().NoError(sync.SyncAccess(s.SuiteCtx, target.GetId()))
+
+	s.False(s.holds(partition, target.GetProfileId(), authz.RoleService), "tenancy_access#service stays gone")
+	s.True(s.holds(partition, target.GetProfileId(), authz.RoleMember), "member data access stays")
+}
+
+// A sync in flight when the access is removed leaves no tuple of it behind:
+// whatever its pass wrote after the removal's delete is deleted again.
+func (s *MemberManagementTestSuite) TestRemoveAccess_InFlightSyncLeavesNoTuples() {
+	partition := s.newPartition()
+	ownerCtx, _ := s.member(partition, authz.RoleOwner)
+	_, target := s.member(partition, authz.RoleAdmin)
+
+	sync := s.interleavedSync(func() {
+		_, err := s.srv().RemoveAccess(ownerCtx, &tenancyv1.RemoveAccessRequest{Id: target.GetId()})
+		s.Require().NoError(err)
+	})
+	s.Require().NoError(sync.SyncAccess(s.SuiteCtx, target.GetId()))
+
+	s.Require().Eventually(func() bool {
+		return !s.holds(partition, target.GetProfileId(), authz.RoleMember) &&
+			!s.holds(partition, target.GetProfileId(), authz.RoleAdmin)
+	}, 20*time.Second, 200*time.Millisecond, "no member or role tuple outlives the removal")
 }
 
 func (s *MemberManagementTestSuite) partitionRoleID(partitionID, name string) string {

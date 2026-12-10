@@ -146,23 +146,37 @@ func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string)
 	// change can finish after one that read them after it and undo its
 	// tuples. Each pass reads roles_version (primary) before the roles and
 	// again after applying them; a pass that raced a role write runs again,
-	// so whichever sync finishes last has applied the current roles.
+	// so whichever sync finishes last has applied the current roles. Every
+	// role write, the setup merges and role retirements bump roles_version.
+	//
+	// What an earlier pass wrote and the roles no longer imply is deleted
+	// (it may be a role the stale-role delete does not cover, such as a
+	// retired reserved or custom one). When the access is gone after a pass,
+	// everything that pass wrote is deleted: the removal's own delete may
+	// have run before it.
+	var written []security.RelationTuple
 	for range maxAccessSyncPasses {
 		before, versionErr := e.accessRepo.RolesVersion(ctx, accessID)
 		if versionErr != nil {
 			if isPermanentError(versionErr) {
 				logger.WithError(versionErr).Warn("access record removed — skipping sync")
-				return nil
+				return e.deleteWritten(ctx, written)
 			}
 			return fmt.Errorf("read roles version of access %s: %w", accessID, versionErr)
 		}
-		if err = e.syncOnce(ctx, access); err != nil {
-			return err
+		tuples, syncErr := e.syncOnce(ctx, access)
+		if leftoverErr := e.deleteWritten(ctx, tuplesMinus(written, tuples)); leftoverErr != nil {
+			return leftoverErr
+		}
+		written = tuples
+		if syncErr != nil {
+			return syncErr
 		}
 		after, versionErr := e.accessRepo.RolesVersion(ctx, accessID)
 		if versionErr != nil {
 			if isPermanentError(versionErr) {
-				return nil // removed; the removal deletes its tuples
+				logger.Warn("access removed during the sync — deleting what the sync wrote")
+				return e.deleteWritten(ctx, written)
 			}
 			return fmt.Errorf("read roles version of access %s: %w", accessID, versionErr)
 		}
@@ -173,11 +187,36 @@ func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string)
 	return fmt.Errorf("access %s: roles kept changing during the sync", accessID)
 }
 
+// deleteWritten deletes tuples a sync pass wrote, except the service
+// relation: a service account holds tenancy_access#service of its own, and
+// the sync never deletes it (the removal and member paths do).
+func (e *AuthzAccessSyncEvent) deleteWritten(ctx context.Context, tuples []security.RelationTuple) error {
+	doomed := make([]security.RelationTuple, 0, len(tuples))
+	for _, tuple := range tuples {
+		if tuple.Object.Namespace == authz.NamespaceTenancyAccess && tuple.Relation == authz.RoleService {
+			continue
+		}
+		doomed = append(doomed, tuple)
+	}
+	return writeTuplesSkippingUnknown(ctx, e.Name()+".undo", doomed, anyNamespace, e.authorizer.DeleteTuples)
+}
+
+// tuplesMinus returns the tuples of a not in b.
+func tuplesMinus(a, b []security.RelationTuple) []security.RelationTuple {
+	var out []security.RelationTuple
+	for _, tuple := range a {
+		if !slices.Contains(b, tuple) {
+			out = append(out, tuple)
+		}
+	}
+	return out
+}
+
 // maxAccessSyncPasses bounds the re-syncs of one event while the access's
 // roles keep changing; past it the event fails and is retried.
 const maxAccessSyncPasses = 5
 
-func (e *AuthzAccessSyncEvent) syncOnce(ctx context.Context, access *models.Access) error {
+func (e *AuthzAccessSyncEvent) syncOnce(ctx context.Context, access *models.Access) ([]security.RelationTuple, error) {
 	var err error
 
 	tenancyPath := fmt.Sprintf("%s/%s", access.TenantID, access.PartitionID)
@@ -194,10 +233,15 @@ func (e *AuthzAccessSyncEvent) syncOnce(ctx context.Context, access *models.Acce
 	if err != nil {
 		rolesErr = fmt.Errorf("%w: list access roles: %w", ErrAccessRolesNotSynced, err)
 	}
+	// A reserved role name (service, internal, ...) grants nothing: the
+	// setup cleanup retires such roles, and a sync must not write their
+	// tuples meanwhile (tenancy_access#service would make the holder a
+	// service caller).
+	held = slices.DeleteFunc(held, authz.IsReservedRoleName)
 
 	registeredNS, nsErr := e.serviceNamespaceRepo.ListAll(ctx)
 	if nsErr != nil {
-		return fmt.Errorf("list registered service namespaces: %w", nsErr)
+		return nil, fmt.Errorf("list registered service namespaces: %w", nsErr)
 	}
 	for _, role := range held {
 		tuples = append(tuples, authz.BuildRoleTuples(tenancyPath, profileID, role, registeredNS)...)
@@ -214,10 +258,10 @@ func (e *AuthzAccessSyncEvent) syncOnce(ctx context.Context, access *models.Acce
 	}
 
 	if err = writeTuplesSkippingUnknown(ctx, e.Name(), tuples, skippableServiceNamespaces(registeredNS), e.authorizer.WriteTuples); err != nil {
-		return err
+		return tuples, err
 	}
 	if rolesErr != nil {
-		return rolesErr
+		return tuples, rolesErr
 	}
 
 	// Delete the tuples of every role the access does not hold, so the sync
@@ -234,7 +278,7 @@ func (e *AuthzAccessSyncEvent) syncOnce(ctx context.Context, access *models.Acce
 	// registered before the OPL defines it), in any namespace. Such a delete
 	// is skipped (see writeTuplesSkippingUnknown) so it cannot keep the
 	// others in place: deleting removes access, so skipping one never grants.
-	return writeTuplesSkippingUnknown(ctx, e.Name()+".stale", stale, anyNamespace, e.authorizer.DeleteTuples)
+	return tuples, writeTuplesSkippingUnknown(ctx, e.Name()+".stale", stale, anyNamespace, e.authorizer.DeleteTuples)
 }
 
 // isUndefinedRelation reports a Keto refusal of the tuple itself (NotFound or

@@ -44,6 +44,13 @@ type PartitionRoleRepository interface {
 	GetDefaultByPartitionID(ctx context.Context, partitionID string) ([]*models.PartitionRole, error)
 	GetRolesByID(ctx context.Context, id ...string) ([]*models.PartitionRole, error)
 	GetByPartitionAndNames(ctx context.Context, partitionID string, names []string) ([]*models.PartitionRole, error)
+	// RetireGrants takes the role away from every access holding it, in one
+	// short transaction: it bumps each holder's roles_version (one at a time,
+	// in id order, as every role write does), then retires the live
+	// access-role rows, and with retireRole the role itself. A sync already
+	// in flight for a holder then sees the change and runs again. It returns
+	// the holders.
+	RetireGrants(ctx context.Context, partitionRoleID string, retireRole bool) ([]*models.Access, error)
 	// CreateOrGet inserts role, or returns the partition's live role with the
 	// same name when one exists (the unique index decides).
 	CreateOrGet(ctx context.Context, role *models.PartitionRole) (*models.PartitionRole, error)
@@ -111,9 +118,6 @@ type AccessRoleRepository interface {
 	// ListByPartitionRoleIncludingDeleted lists the access roles, live and
 	// soft-deleted, that grant the partition role.
 	ListByPartitionRoleIncludingDeleted(ctx context.Context, partitionRoleID string) ([]*models.AccessRole, error)
-	// SoftDeleteByPartitionRole soft-deletes the live access roles that grant
-	// the partition role and returns how many it deleted.
-	SoftDeleteByPartitionRole(ctx context.Context, partitionRoleID string) (int64, error)
 }
 
 type ClientRepository interface {

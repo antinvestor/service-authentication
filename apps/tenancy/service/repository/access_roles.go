@@ -80,14 +80,6 @@ func (ar *accessRoleRepository) ListByPartitionRoleIncludingDeleted(
 	return accessRoles, err
 }
 
-func (ar *accessRoleRepository) SoftDeleteByPartitionRole(ctx context.Context, partitionRoleID string) (int64, error) {
-	now := time.Now().UTC()
-	result := ar.Pool().DB(ctx, false).Table("access_roles").
-		Where("partition_role_id = ? AND deleted_at IS NULL", partitionRoleID).
-		UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now})
-	return result.RowsAffected, result.Error
-}
-
 func (ar *accessRoleRepository) LiveRoleNames(ctx context.Context, accessID string) ([]string, error) {
 	var names []string
 	err := ar.Pool().DB(ctx, false).Table("access_roles").
