@@ -61,6 +61,12 @@ func (h *AuthServer) FedCMCompleteLogin(w http.ResponseWriter, r *http.Request) 
 	if err != nil || ev == nil {
 		return writeFedCMError(w, http.StatusBadRequest, "invalid_request")
 	}
+	// The FedCM sign-in rests on the IdP session cookie alone; it never
+	// answers a request for re-authentication.
+	if reauth, _ := ev.Properties[loginEventPropertyReauthRequested].(bool); reauth {
+		log.Info("fedcm-complete: refused, re-authentication was requested")
+		return writeFedCMError(w, http.StatusForbidden, "login_required")
+	}
 
 	// Confirm the id_token came from our own FedCM path. The freshness cache
 	// was written by /fedcm/id-assertion; without this check we'd accept any

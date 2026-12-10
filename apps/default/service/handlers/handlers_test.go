@@ -439,8 +439,45 @@ func (suite *HandlersTestSuite) TestTokenEnrichmentUserAuthTime() {
 		grantType    string
 		extra        map[string]any
 		idTokenClaim any
+		acr          string
 		wantAuthTime any // nil means the claim must be absent
 	}{
+		{
+			name:         "credential login (2_factor) carries the login time",
+			grantType:    "authorization_code",
+			extra:        userExtras(nil),
+			idTokenClaim: loginAt.Format(time.RFC3339Nano),
+			acr:          "2_factor",
+			wantAuthTime: float64(loginAt.Unix()),
+		},
+		{
+			name:         "remember-me login is not a fresh login",
+			grantType:    "authorization_code",
+			extra:        userExtras(nil),
+			idTokenClaim: loginAt.Format(time.RFC3339Nano),
+			acr:          "remembered",
+		},
+		{
+			name:         "skipped login (session refresh) is not a fresh login",
+			grantType:    "authorization_code",
+			extra:        userExtras(nil),
+			idTokenClaim: loginAt.Format(time.RFC3339Nano),
+			acr:          "session_refresh",
+		},
+		{
+			name:         "own-IdP FedCM login is not a fresh login",
+			grantType:    "authorization_code",
+			extra:        userExtras(nil),
+			idTokenClaim: loginAt.Format(time.RFC3339Nano),
+			acr:          "fedcm",
+		},
+		{
+			name:         "workspace resume without credentials is not a fresh login",
+			grantType:    "refresh_token",
+			extra:        userExtras(map[string]any{"auth_time": float64(loginAt.Unix())}),
+			idTokenClaim: loginAt.Format(time.RFC3339Nano),
+			acr:          "workspace_select",
+		},
 		{
 			name:         "authorization code token carries the login time",
 			grantType:    "authorization_code",
@@ -483,6 +520,9 @@ func (suite *HandlersTestSuite) TestTokenEnrichmentUserAuthTime() {
 				idTokenClaims := map[string]any{"sub": "profile-fresh-login"}
 				if tc.idTokenClaim != nil {
 					idTokenClaims["auth_time"] = tc.idTokenClaim
+				}
+				if tc.acr != "" {
+					idTokenClaims["acr"] = tc.acr
 				}
 				// Shape of Hydra v26's TokenHookRequest (oauth2.Session JSON).
 				webhookReq := map[string]any{

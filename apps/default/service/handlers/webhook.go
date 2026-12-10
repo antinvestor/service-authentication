@@ -344,12 +344,26 @@ func selectFinalClaims(accessTokenClaims, deepNestedClaims, extClaims, extraClai
 // github.com/antinvestor/common/freshlogin to gate risky actions.
 const claimAuthTime = "auth_time"
 
+// nonInteractiveLoginACRs are the acr values this service accepts logins
+// with when no credential was presented: the remember-me cookie
+// ("remembered"), a Hydra session skip ("session_refresh"), our own FedCM IdP
+// session ("fedcm") and a workspace resume without a verified credential
+// ("workspace_select"). Hydra still records such a login's authenticated_at as
+// the accept time, so it must never count as a fresh login.
+var nonInteractiveLoginACRs = map[string]bool{
+	"remembered":       true,
+	"session_refresh":  true,
+	"fedcm":            true,
+	"workspace_select": true,
+}
+
 // withLoginAuthTime returns a copy of claims whose auth_time is the login
 // session's authenticated_at, which Hydra sends as the ID token claim
 // session.id_token.id_token_claims.auth_time (RFC 3339). Hydra restores the
 // same value on refresh, so a refreshed token keeps the original login time.
 // A value carried in the session extras alone is never trusted: without a
-// login time from Hydra the claim is left out and fresh-login checks fail
+// login time from Hydra, or for a login made without credentials (see
+// nonInteractiveLoginACRs), the claim is left out and fresh-login checks fail
 // closed.
 func withLoginAuthTime(claims, idTokenClaims map[string]any) map[string]any {
 	out := make(map[string]any, len(claims)+1)
@@ -357,6 +371,9 @@ func withLoginAuthTime(claims, idTokenClaims map[string]any) map[string]any {
 		out[k] = v
 	}
 	delete(out, claimAuthTime)
+	if acr, _ := idTokenClaims["acr"].(string); nonInteractiveLoginACRs[acr] {
+		return out
+	}
 	if authTime, ok := loginAuthTime(idTokenClaims); ok {
 		out[claimAuthTime] = authTime
 	}

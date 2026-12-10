@@ -139,6 +139,10 @@ func initResources(_ context.Context, loginUrl string, authPort int) []definitio
 	dockerLoginUrl := strings.Replace(loginUrl, "127.0.0.1", testcontainers.HostInternal, 1)
 	localHydraConfig := strings.Replace(internaltests.HydraConfiguration, "http://127.0.0.1:3000/", dockerLoginUrl+"/s/", 3)
 	localHydraConfig = strings.Replace(localHydraConfig, "http://127.0.0.1:3000/", dockerLoginUrl+"/", 2)
+	// As in production: the access token's extras are mirrored under "ext"
+	// (auth_time is read from there).
+	localHydraConfig = strings.Replace(localHydraConfig,
+		"mirror_top_level_claims: false", "mirror_top_level_claims: true", 1)
 
 	hydra := internaltests.NewHydra(
 		localHydraConfig, []int{authPort}, definition.WithDependancies(pg),
