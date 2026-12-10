@@ -339,6 +339,59 @@ func selectFinalClaims(accessTokenClaims, deepNestedClaims, extClaims, extraClai
 	return nil
 }
 
+// claimAuthTime is the access-token claim carrying the unix time (seconds) of
+// the user's last interactive login. Services read it through
+// github.com/antinvestor/common/freshlogin to gate risky actions.
+const claimAuthTime = "auth_time"
+
+// withLoginAuthTime returns a copy of claims whose auth_time is the login
+// session's authenticated_at, which Hydra sends as the ID token claim
+// session.id_token.id_token_claims.auth_time (RFC 3339). Hydra restores the
+// same value on refresh, so a refreshed token keeps the original login time.
+// A value carried in the session extras alone is never trusted: without a
+// login time from Hydra the claim is left out and fresh-login checks fail
+// closed.
+func withLoginAuthTime(claims, idTokenClaims map[string]any) map[string]any {
+	out := make(map[string]any, len(claims)+1)
+	for k, v := range claims {
+		out[k] = v
+	}
+	delete(out, claimAuthTime)
+	if authTime, ok := loginAuthTime(idTokenClaims); ok {
+		out[claimAuthTime] = authTime
+	}
+	return out
+}
+
+// loginAuthTime reads auth_time from Hydra's ID token claims. Hydra marshals
+// it as a time (RFC 3339); unix seconds are accepted too. The zero time
+// (client_credentials, no login) yields false.
+func loginAuthTime(idTokenClaims map[string]any) (int64, bool) {
+	var at time.Time
+	switch v := idTokenClaims[claimAuthTime].(type) {
+	case string:
+		parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(v))
+		if err != nil {
+			return 0, false
+		}
+		at = parsed
+	case float64:
+		at = time.Unix(int64(v), 0)
+	case json.Number:
+		n, err := v.Int64()
+		if err != nil {
+			return 0, false
+		}
+		at = time.Unix(n, 0)
+	default:
+		return 0, false
+	}
+	if at.IsZero() || at.Unix() <= 0 {
+		return 0, false
+	}
+	return at.Unix(), true
+}
+
 // writeTokenHookResponse writes a token enrichment response with the given claims.
 func writeTokenHookResponse(rw http.ResponseWriter, claims map[string]any) error {
 	hookResponse := map[string]any{
@@ -1003,7 +1056,7 @@ func (h *AuthServer) handleUserTokenEnrichment(parent context.Context, rw http.R
 			return h.writeWebhookError(rw, "incomplete tenancy claims")
 		}
 		log.Debug("non-user role detected in session claims - passing through without login event lookup")
-		return writeTokenHookResponse(rw, finalClaims)
+		return writeTokenHookResponse(rw, withLoginAuthTime(finalClaims, nestedIdTokenClaims))
 	}
 
 	// Fast path: if all required claims are present from consent, pass through directly.
@@ -1016,7 +1069,7 @@ func (h *AuthServer) handleUserTokenEnrichment(parent context.Context, rw http.R
 			"token_type":     tokenType,
 			"grant_type":     grantType,
 		}).Debug("complete consent claims - passing through without DB reconstruction")
-		return writeTokenHookResponse(rw, finalClaims)
+		return writeTokenHookResponse(rw, withLoginAuthTime(finalClaims, nestedIdTokenClaims))
 	}
 
 	// Slow path: claims incomplete — reconstruct from login event DB, preserving consent-set roles.
@@ -1033,7 +1086,7 @@ func (h *AuthServer) handleUserTokenEnrichment(parent context.Context, rw http.R
 
 	h.traceUserTokenWebhook(parent, tokenObject, canonicalClaims, tokenType, grantType, grantedScopes)
 	log.WithField("claims_keys", getMapKeys(canonicalClaims)).Debug("enriching token with reconstructed user claims")
-	return writeTokenHookResponse(rw, canonicalClaims)
+	return writeTokenHookResponse(rw, withLoginAuthTime(canonicalClaims, nestedIdTokenClaims))
 }
 
 func (h *AuthServer) getOrCreateLoginRecord(parent context.Context, profileID, clientID, source string) (*models.Login, error) {
