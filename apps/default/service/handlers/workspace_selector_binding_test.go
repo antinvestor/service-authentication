@@ -329,3 +329,71 @@ func (suite *HandlersTestSuite) TestWorkspaceSelectorSubmit_BindsLoginChallengeA
 		}
 	})
 }
+
+// TestWorkspaceSelectorSubmit_ResumeFreshness: a resume keeps the original
+// code login's freshness (auth_time on the token) only when the credential
+// answered this login request and the selection comes within 300 s of it;
+// otherwise the resumed login's token carries no auth_time.
+func (suite *HandlersTestSuite) TestWorkspaceSelectorSubmit_ResumeFreshness() {
+	suite.WithTestDependancies(suite.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		testCtx, testCancel := context.WithTimeout(context.Background(), 2*HandlerTestTimeout)
+		defer testCancel()
+
+		ctx, authServer, _ := suite.CreateService(t, dep)
+		server := httptest.NewServer(handlers2.RecoveryHandler(
+			handlers2.PrintRecoveryStack(true))(authServer.SetupRouterV1(ctx)))
+		defer server.Close()
+
+		f := newWorkspaceSelectionFixture(testCtx, t, authServer, server.URL)
+
+		cases := []struct {
+			name          string
+			requestedAgo  time.Duration
+			credentialAgo time.Duration
+			wantFresh     bool
+		}{
+			{"credential answered this request moments ago", 20 * time.Second, 10 * time.Second, true},
+			{"credential more than 300 s before the selection", 320 * time.Second, 310 * time.Second, false},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				sessionID := util.IDString()
+				challenge := f.startLogin(testCtx, t)
+				event := f.loginEvent(testCtx, t, sessionID, challenge, time.Now())
+				event.Properties["requested_at"] = time.Now().Add(-tc.requestedAgo).Unix()
+				event.Properties["credential_at"] = time.Now().Add(-tc.credentialAgo).Unix()
+				_, err := authServer.LoginEventRepo().Update(testCtx, event, "properties")
+				require.NoError(t, err)
+
+				resp := f.do(testCtx, t, http.MethodPost, url.Values{
+					"login_event_id":  {event.GetID()},
+					"login_challenge": {challenge},
+					"partition_id":    {f.childID},
+				}, f.sessionCookie(t, sessionID))
+				require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+
+				// Follow the resumed login through Hydra and consent to a token.
+				hydraReq, err := http.NewRequestWithContext(testCtx, http.MethodGet,
+					normalizeHydraRedirectURL(resp.Header.Get("Location"), f.oauth.HydraPublicURL), nil)
+				require.NoError(t, err)
+				hydraResp, err := f.oauth.Client.Do(hydraReq)
+				require.NoError(t, err)
+				_ = hydraResp.Body.Close()
+				next, err := url.Parse(hydraResp.Header.Get("Location"))
+				require.NoError(t, err)
+				code := next.Query().Get("code")
+				if consentChallenge := next.Query().Get("consent_challenge"); consentChallenge != "" {
+					consent, consentErr := f.oauth.PerformConsent(testCtx, consentChallenge)
+					require.NoError(t, consentErr)
+					code = consent.AuthorizationCode
+				}
+				require.NotEmpty(t, code, "the resumed login completes: %s", next.String())
+				token, err := f.oauth.ExchangeCodeForToken(testCtx, f.client, code)
+				require.NoError(t, err)
+
+				_, fresh := extAuthTime(t, token.AccessToken)
+				require.Equal(t, tc.wantFresh, fresh)
+			})
+		}
+	})
+}

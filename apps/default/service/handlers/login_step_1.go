@@ -120,6 +120,11 @@ const loginEventPropertyReauthMaxAge = "reauth_max_age"
 // auth_time is no older than this, less clock skew.
 const loginEventPropertyRequestedAt = "requested_at"
 
+// loginEventPropertyCredentialAt is when the person presented a credential
+// for this login (unix seconds): a code verified, or a provider's verified
+// id_token auth_time for a provider_verified login. Absent otherwise.
+const loginEventPropertyCredentialAt = "credential_at"
+
 // loginEventPropertyACR is the acr a provider login was accepted with
 // (provider_verified or provider_unverified), kept for a workspace resume.
 const loginEventPropertyACR = "login_acr"

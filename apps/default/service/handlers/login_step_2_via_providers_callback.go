@@ -306,6 +306,9 @@ func (h *AuthServer) completeProviderLogin(
 	attemptProps := make(map[string]any, len(loggedInUser.Raw)+1)
 	maps.Copy(attemptProps, loggedInUser.Raw)
 	attemptProps[loginEventPropertyACR] = acr
+	if acr == acrProviderVerified {
+		attemptProps[loginEventPropertyCredentialAt] = loggedInUser.AuthTime.Unix()
+	}
 
 	loginEvent, err := h.storeLoginAttempt(
 		ctx,

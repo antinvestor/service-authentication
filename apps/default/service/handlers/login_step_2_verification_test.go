@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -580,6 +581,20 @@ func (suite *LoginVerificationTestSuite) TestAccessTokenAuthTime_IsTheLoginTimeA
 
 		loginTime, ok := extAuthTime(t, tokenResult.AccessToken)
 		require.True(t, ok, "a credential login carries auth_time")
+
+		// The login event records the request and the verified code's time,
+		// which a workspace resume is judged against.
+		event, err := suite.Handler().LoginEventRepo().GetByID(opCtx, tokenResult.LoginEventID)
+		require.NoError(t, err)
+		unixProp := func(key string) int64 {
+			raw, present := event.Properties[key]
+			require.True(t, present, "%s must be recorded: %v", key, event.Properties)
+			n, parseErr := strconv.ParseInt(fmt.Sprint(raw), 10, 64)
+			require.NoError(t, parseErr, "%s must be unix seconds, got %T %v", key, raw, raw)
+			return n
+		}
+		require.GreaterOrEqual(t, unixProp("credential_at"), unixProp("requested_at"),
+			"the code was verified after the login request")
 		require.GreaterOrEqual(t, int64(loginTime), before)
 		require.LessOrEqual(t, int64(loginTime), time.Now().Add(5*time.Second).Unix())
 
