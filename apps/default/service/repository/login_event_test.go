@@ -256,6 +256,49 @@ func (s *LoginEventRepositoryTestSuite) TestClaimWorkspaceSelection_OnlyFirstCla
 	})
 }
 
+func (s *LoginEventRepositoryTestSuite) TestClaimFedCMCompletion_OnlyFirstClaimWins() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, _, deps := s.CreateService(t, dep)
+		repo := deps.LoginEventRepo
+
+		// The /s/login page only caches its login event; the first claim
+		// persists it.
+		cachedOnly := &models.LoginEvent{
+			BaseModel: data.BaseModel{ID: util.IDString()},
+			ClientID:  "client-fedcm",
+			SessionID: "session-fedcm",
+		}
+		first, err := repo.ClaimFedCMCompletion(ctx, cachedOnly, time.Now())
+		s.Require().NoError(err)
+		s.True(first, "the first claim persists and consumes a cache-only event")
+
+		second, err := repo.ClaimFedCMCompletion(ctx, &models.LoginEvent{
+			BaseModel: data.BaseModel{ID: cachedOnly.ID},
+			ClientID:  "client-fedcm",
+		}, time.Now())
+		s.Require().NoError(err)
+		s.False(second, "a consumed event cannot be claimed again")
+
+		stored, err := repo.GetByID(ctx, cachedOnly.ID)
+		s.Require().NoError(err)
+		s.Require().NotNil(stored)
+		s.Require().NotNil(stored.FedCMCompletedAt)
+		s.Equal("session-fedcm", stored.SessionID)
+
+		persisted := &models.LoginEvent{
+			BaseModel: data.BaseModel{ID: util.IDString()},
+			ClientID:  "client-fedcm",
+		}
+		s.Require().NoError(repo.Create(ctx, persisted))
+		won, err := repo.ClaimFedCMCompletion(ctx, persisted, time.Now())
+		s.Require().NoError(err)
+		s.True(won, "an unclaimed persisted event can be claimed")
+		again, err := repo.ClaimFedCMCompletion(ctx, persisted, time.Now())
+		s.Require().NoError(err)
+		s.False(again)
+	})
+}
+
 func TestLoginEventRepository(t *testing.T) {
 	suite.Run(t, new(LoginEventRepositoryTestSuite))
 }

@@ -239,7 +239,7 @@ func (h *AuthServer) storeLoginAttempt(parent context.Context, loginEvt *models.
 	loginEvt.DeviceID = utils.DeviceIDFromContext(parent)
 	loginEvt.VerificationID = verificationID
 	loginEvt.ContactID = contactID
-	loginEvt.Properties = mergeLoginEventProperties(nil, extra)
+	loginEvt.Properties = carryLoginRequestProperties(loginEvt.Properties, extra)
 	if loginEvt.Properties == nil {
 		loginEvt.Properties = data.JSONMap{}
 	}
@@ -251,4 +251,18 @@ func (h *AuthServer) storeLoginAttempt(parent context.Context, loginEvt *models.
 	}
 
 	return loginEvt, nil
+}
+
+// carryLoginRequestProperties builds a login attempt's properties from extra,
+// keeping the login request time from the event's earlier properties so a
+// later workspace resume can be judged against it.
+func carryLoginRequestProperties(previous data.JSONMap, extra map[string]any) data.JSONMap {
+	props := mergeLoginEventProperties(nil, extra)
+	if requestedAt, ok := previous[loginEventPropertyRequestedAt]; ok {
+		if props == nil {
+			props = data.JSONMap{}
+		}
+		props[loginEventPropertyRequestedAt] = requestedAt
+	}
+	return props
 }

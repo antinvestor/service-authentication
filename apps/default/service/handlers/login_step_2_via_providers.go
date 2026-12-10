@@ -100,7 +100,13 @@ func (h *AuthServer) ProviderLoginEndpointV2(rw http.ResponseWriter, req *http.R
 
 	providers.SetAuthStateCookie(rw, encoded)
 
-	authURL := provider.AuthCodeURL(authState.State, pkce.Challenge, authState.Nonce)
+	// A re-authentication request is forwarded to providers that can honour
+	// it; the login event carries the request's flags from the login page.
+	var loginProps map[string]any
+	if loginEvt, cacheErr := h.getLoginEventFromCache(ctx, loginEventID); cacheErr == nil && loginEvt != nil {
+		loginProps = loginEvt.Properties
+	}
+	authURL := providerAuthURL(provider, authState.State, pkce.Challenge, authState.Nonce, loginProps)
 
 	log.WithFields(map[string]any{
 		"duration_ms": time.Since(start).Milliseconds(),
@@ -139,4 +145,57 @@ func loginAuthProviderNames(providerMap map[string]providers.AuthProvider) []str
 		names = append(names, name)
 	}
 	return names
+}
+
+// providerAuthURL builds the provider redirect. When the login asks for
+// re-authentication and the provider can honour it, the request's max_age
+// (0 for prompt=login alone) is forwarded; providers that cannot are sent
+// the plain URL and their login simply does not count as fresh.
+func providerAuthURL(
+	provider providers.AuthProvider, state, challenge, nonce string, loginProps map[string]any,
+) string {
+	reauth, _ := loginProps[loginEventPropertyReauthRequested].(bool)
+	reauthenticator, ok := provider.(providers.Reauthenticator)
+	if !reauth || !ok {
+		return provider.AuthCodeURL(state, challenge, nonce)
+	}
+	maxAge, _ := propertyUnixSeconds(loginProps[loginEventPropertyReauthMaxAge])
+	return reauthenticator.ReauthAuthCodeURL(state, challenge, nonce, time.Duration(maxAge)*time.Second)
+}
+
+// providerLoginACR decides how a provider login is accepted: provider_verified
+// when the provider's verified id_token auth_time is no older than the login
+// request (less 30 s clock skew), provider_unverified otherwise — including
+// providers that give no auth_time and an unknown request time.
+func providerLoginACR(authTime time.Time, loginProps map[string]any) string {
+	requestedAt, ok := propertyUnixSeconds(loginProps[loginEventPropertyRequestedAt])
+	if !ok || authTime.IsZero() {
+		return acrProviderUnverified
+	}
+	if authTime.Before(time.Unix(requestedAt, 0).Add(-providerAuthTimeSkew)) {
+		return acrProviderUnverified
+	}
+	return acrProviderVerified
+}
+
+// providerAuthTimeSkew is the clock skew tolerated between a provider's
+// auth_time and our login request time.
+const providerAuthTimeSkew = 30 * time.Second
+
+// propertyUnixSeconds reads a whole number of seconds from a login event
+// property, which a cache round-trip may turn into float64 or json.Number.
+func propertyUnixSeconds(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case float64:
+		return int64(n), true
+	case json.Number:
+		i, err := n.Int64()
+		return i, err == nil
+	default:
+		return 0, false
+	}
 }

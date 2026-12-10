@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -99,7 +100,21 @@ func (g *GoogleOIDCProvider) ensureOIDCProvider(ctx context.Context) (*oidc.Prov
 	return p, nil
 }
 
+// ReauthAuthCodeURL asks Google to re-authenticate the person. Google has no
+// prompt=login; max_age is its signal, and with it Google returns auth_time
+// in the id_token. The request's max_age is not forwarded: it is always 0,
+// because Google would otherwise reuse a session up to that age, which our
+// "auth_time no older than the login request" check rejects, so the person
+// could never step up.
+func (g *GoogleOIDCProvider) ReauthAuthCodeURL(state, challenge, nonce string, _ time.Duration) string {
+	return g.authCodeURL(state, challenge, nonce, oauth2.SetAuthURLParam("max_age", "0"))
+}
+
 func (g *GoogleOIDCProvider) AuthCodeURL(state, challenge, nonce string) string {
+	return g.authCodeURL(state, challenge, nonce)
+}
+
+func (g *GoogleOIDCProvider) authCodeURL(state, challenge, nonce string, extra ...oauth2.AuthCodeOption) string {
 	// oauth2.Config.AuthCodeURL already sets response_type=code. We also pin
 	// it explicitly so a future Endpoint/options change cannot produce the
 	// Google "Required parameter is missing: response_type" 400 page.
@@ -117,6 +132,7 @@ func (g *GoogleOIDCProvider) AuthCodeURL(state, challenge, nonce string) string 
 	if nonce != "" {
 		opts = append(opts, oauth2.SetAuthURLParam("nonce", nonce))
 	}
+	opts = append(opts, extra...)
 	return g.oauth2.AuthCodeURL(state, opts...)
 }
 
@@ -206,6 +222,7 @@ func ValidateGoogleClaims(claims map[string]any, expectedNonce string) (*Authent
 	picture, _ := claims["picture"].(string)
 
 	return &AuthenticatedUser{
+		AuthTime:  IDTokenAuthTime(claims),
 		Contact:   email,
 		Name:      name,
 		AvatarURL: picture,

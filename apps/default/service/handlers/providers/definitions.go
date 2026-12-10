@@ -19,6 +19,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
+	"time"
 )
 
 type AuthProvider interface {
@@ -36,7 +38,18 @@ type AuthProvider interface {
 	) (*AuthenticatedUser, error)
 }
 
+// Reauthenticator is implemented by providers that can be asked to make the
+// person authenticate again (OIDC max_age, and prompt=login where the
+// provider supports it). maxAge is the oldest acceptable authentication.
+type Reauthenticator interface {
+	ReauthAuthCodeURL(state, codeChallenge, nonce string, maxAge time.Duration) string
+}
+
 type AuthenticatedUser struct {
+	// AuthTime is the provider's verified id_token auth_time: when the person
+	// last authenticated at the provider. Zero when the provider gave none
+	// (or is not OIDC), so the login cannot count as fresh.
+	AuthTime  time.Time
 	Contact   string
 	Name      string
 	FirstName string
@@ -67,4 +80,28 @@ func NewPKCE() (*PKCE, error) {
 		Verifier:  verifier,
 		Challenge: challenge,
 	}, nil
+}
+
+// IDTokenAuthTime reads auth_time (unix seconds) from verified id_token
+// claims; anything missing, malformed or non-positive yields the zero time.
+func IDTokenAuthTime(claims map[string]any) time.Time {
+	var secs int64
+	switch v := claims["auth_time"].(type) {
+	case float64:
+		secs = int64(v)
+	case int64:
+		secs = v
+	case json.Number:
+		n, err := v.Int64()
+		if err != nil {
+			return time.Time{}
+		}
+		secs = n
+	default:
+		return time.Time{}
+	}
+	if secs <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(secs, 0)
 }

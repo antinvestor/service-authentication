@@ -41,6 +41,10 @@ type LoginEventRepository interface {
 	// ClaimWorkspaceSelection marks the login event consumed by a workspace
 	// selection. It reports false when the event was already consumed.
 	ClaimWorkspaceSelection(ctx context.Context, id string, at time.Time) (bool, error)
+	// ClaimFedCMCompletion marks the login event consumed by a FedCM
+	// completion, persisting it first if it only lived in the cache. It
+	// reports false when the event was already consumed.
+	ClaimFedCMCompletion(ctx context.Context, loginEvent *models.LoginEvent, at time.Time) (bool, error)
 }
 
 // ExternalIdentityRepository handles database operations for provider-scoped
