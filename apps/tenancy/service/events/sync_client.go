@@ -132,7 +132,7 @@ func (e *ClientSyncEvent) Execute(ictx context.Context, payload any) error {
 	}
 
 	var adminAudiencePaths []string
-	if cl.Type == "public" && adminConsoleClient(cl) && e.adminManifestRepo != nil {
+	if cl.Type == "public" && IsAdminConsoleClient(cl) && e.adminManifestRepo != nil {
 		adminAudiencePaths, err = AdminAudiencePaths(ctx, e.adminManifestRepo)
 		if err != nil {
 			return fmt.Errorf("load admin audiences for client %s: %w", cl.GetID(), err)
@@ -392,11 +392,11 @@ func ensurePublicPlatformAudiences(audiences []string, audienceBaseURL string) [
 // (business.AdminConsoleProperty; events cannot import business).
 const adminConsoleProperty = "admin_console"
 
-// adminConsoleClient reports whether cl is an admin console. Only platform
+// IsAdminConsoleClient reports whether cl is an admin console. Only platform
 // (root partition) clients qualify, so a tenant admin who manages to store the
 // flag on its own client gains nothing; tenancy also lets only platform
 // operators set it (business.guardAdminConsoleProperty).
-func adminConsoleClient(cl *models.Client) bool {
+func IsAdminConsoleClient(cl *models.Client) bool {
 	if cl == nil || cl.Properties == nil || cl.PartitionID != authz.RootPartitionID {
 		return false
 	}
@@ -414,7 +414,7 @@ func adminConsoleClient(cl *models.Client) bool {
 func ensureAdminConsoleAudiences(
 	audiences []string, cl *models.Client, audienceBaseURL string, adminAudiencePaths []string,
 ) []string {
-	if !adminConsoleClient(cl) {
+	if !IsAdminConsoleClient(cl) {
 		return audiences
 	}
 	return ensureAudiencePaths(audiences, audienceBaseURL, append([]string{"/tenancy"}, adminAudiencePaths...)...)

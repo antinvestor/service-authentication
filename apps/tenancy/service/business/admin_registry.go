@@ -15,20 +15,25 @@
 package business
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/data"
+	fevents "github.com/pitabwire/frame/v3/events"
+	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/util"
 	"gorm.io/gorm"
 )
 
@@ -39,8 +44,9 @@ var (
 	// permission namespace yet (Frame runs the permissions step first).
 	ErrAdminManifestNamespaceUnregistered = errors.New("admin manifest service has no registered permission namespace")
 
-	adminProcedureRegexp = regexp.MustCompile(`^/[A-Za-z_][A-Za-z0-9_.]*/[A-Za-z_][A-Za-z0-9_]*$`) //nolint:gochecknoglobals
-	adminIDRegexp        = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)                           //nolint:gochecknoglobals
+	adminProcedureRegexp    = regexp.MustCompile(`^/[A-Za-z_][A-Za-z0-9_.]*/[A-Za-z_][A-Za-z0-9_]*$`) //nolint:gochecknoglobals
+	adminAudiencePathRegexp = regexp.MustCompile(`^/[a-z0-9_/-]+$`)                                   //nolint:gochecknoglobals
+	adminIDRegexp           = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)                           //nolint:gochecknoglobals
 )
 
 // Admin manifest scopes as protojson writes them (enum names).
@@ -62,6 +68,11 @@ type AdminManifestRegistryDeps struct {
 	ServiceNamespaceRepo repository.ServiceNamespaceRepository
 	ServiceAccountRepo   repository.ServiceAccountRepository
 	AdminManifestRepo    repository.ServiceAdminManifestRepository
+	// ClientRepo and EventsManager re-sync the admin console clients when a
+	// manifest changes; either nil skips it (the setup Job, whose queue is
+	// not running, relies on the periodic client sync).
+	ClientRepo    repository.ClientRepository
+	EventsManager fevents.Manager
 }
 
 // adminRPC, adminStep, adminWizard and adminManifest are the parts of
@@ -69,27 +80,78 @@ type AdminManifestRegistryDeps struct {
 // stored and served manifest is the generic JSON, so fields added to the
 // schema later pass through untouched.
 type adminRPC struct {
-	Procedure string `json:"procedure"`
+	Procedure string
 }
 
 type adminStep struct {
-	ID      string     `json:"id"`
-	Load    *adminRPC  `json:"load"`
-	Save    *adminRPC  `json:"save"`
-	Actions []adminRPC `json:"actions"`
+	ID      string
+	Load    *adminRPC
+	Save    *adminRPC
+	Actions []adminRPC
 }
 
 type adminWizard struct {
-	ID    string      `json:"id"`
-	Scope any         `json:"scope"`
-	Check *adminRPC   `json:"check"`
-	Steps []adminStep `json:"steps"`
+	ID    string
+	Scope any
+	Check *adminRPC
+	Steps []adminStep
 }
 
 type adminManifest struct {
-	SchemaVersion uint32        `json:"schemaVersion"`
-	Service       string        `json:"service"`
-	Wizards       []adminWizard `json:"wizards"`
+	SchemaVersion uint32
+	Service       string
+	AudiencePath  string
+	Wizards       []adminWizard
+}
+
+// adminManifestView reads the parts the registry checks from the decoded
+// manifest, by exact key.
+func adminManifestView(m map[string]any) adminManifest {
+	view := adminManifest{Service: jsonString(m, "service"), AudiencePath: jsonString(m, "audiencePath")}
+	if version, ok := m["schemaVersion"].(float64); ok && version >= 1 && version <= math.MaxUint32 &&
+		version == math.Trunc(version) {
+		view.SchemaVersion = uint32(version)
+	}
+	for _, rawWizard := range jsonObjects(m["wizards"]) {
+		wizard := adminWizard{
+			ID: jsonString(rawWizard, "id"), Scope: rawWizard["scope"], Check: adminRPCView(rawWizard["check"]),
+		}
+		for _, rawStep := range jsonObjects(rawWizard["steps"]) {
+			step := adminStep{
+				ID: jsonString(rawStep, "id"), Load: adminRPCView(rawStep["load"]), Save: adminRPCView(rawStep["save"]),
+			}
+			for _, rawAction := range jsonObjects(rawStep["actions"]) {
+				step.Actions = append(step.Actions, adminRPC{Procedure: jsonString(rawAction, "procedure")})
+			}
+			wizard.Steps = append(wizard.Steps, step)
+		}
+		view.Wizards = append(view.Wizards, wizard)
+	}
+	return view
+}
+
+func adminRPCView(raw any) *adminRPC {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	return &adminRPC{Procedure: jsonString(m, "procedure")}
+}
+
+func jsonString(m map[string]any, key string) string {
+	value, _ := m[key].(string)
+	return value
+}
+
+func jsonObjects(raw any) []map[string]any {
+	list, _ := raw.([]any)
+	out := make([]map[string]any, 0, len(list))
+	for _, item := range list {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // parsedAdminManifest is a validated registration ready to store.
@@ -158,7 +220,35 @@ func RegisterAdminManifest(
 	if err != nil {
 		return nil, err
 	}
+	if changed {
+		resyncAdminConsoleClients(ctx, deps)
+	}
 	return &AdminManifestRegistrationResult{Created: created, Changed: changed}, nil
+}
+
+// resyncAdminConsoleClients queues a Hydra sync of every admin console
+// client so it picks up the audiences of the registered manifests. The
+// manifest is already stored, so failures are logged, not returned.
+func resyncAdminConsoleClients(ctx context.Context, deps AdminManifestRegistryDeps) {
+	if deps.ClientRepo == nil || deps.EventsManager == nil {
+		return
+	}
+	log := util.Log(ctx)
+	clients, err := deps.ClientRepo.ListByPartition(security.SkipTenancyChecksOnClaims(ctx), authz.RootPartitionID)
+	if err != nil {
+		log.WithError(err).Error("admin manifest: list admin console clients for re-sync")
+		return
+	}
+	for _, client := range clients {
+		if client.Type != "public" || !events.IsAdminConsoleClient(client) {
+			continue
+		}
+		if err = deps.EventsManager.Emit(ctx, events.EventKeyClientSynchronization,
+			data.JSONMap{"id": client.GetID()}); err != nil {
+			log.WithError(err).WithField("client_id", client.GetID()).
+				Error("admin manifest: queue admin console client re-sync")
+		}
+	}
 }
 
 // parseAdminManifest validates a registration against the permissions
@@ -172,21 +262,23 @@ func parseAdminManifest(
 		return nil, fmt.Errorf("%w: invalid service %q", ErrInvalidAdminManifest, registration.Service)
 	}
 
-	var typed adminManifest
-	if err := json.Unmarshal(registration.Manifest, &typed); err != nil {
-		return nil, fmt.Errorf("%w: manifest is not valid JSON: %w", ErrInvalidAdminManifest, err)
-	}
-	var generic map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(registration.Manifest))
-	decoder.UseNumber()
-	if err := decoder.Decode(&generic); err != nil || generic == nil {
+	// One decode, used both to validate and to store, so keys are matched
+	// exactly as the manifest will be served (encoding/json's struct decoding
+	// would accept "Wizards" for "wizards").
+	var stored map[string]any
+	if err := json.Unmarshal(registration.Manifest, &stored); err != nil || stored == nil {
 		return nil, fmt.Errorf("%w: manifest must be a JSON object", ErrInvalidAdminManifest)
 	}
+	typed := adminManifestView(stored)
 	if typed.Service != "" && typed.Service != service {
 		return nil, fmt.Errorf("%w: manifest service %q does not match %q", ErrInvalidAdminManifest, typed.Service, service)
 	}
 	if typed.SchemaVersion == 0 {
 		return nil, fmt.Errorf("%w: schemaVersion must be at least 1", ErrInvalidAdminManifest)
+	}
+	if !adminAudiencePathRegexp.MatchString(typed.AudiencePath) {
+		return nil, fmt.Errorf("%w: audiencePath %q must match %s",
+			ErrInvalidAdminManifest, typed.AudiencePath, adminAudiencePathRegexp.String())
 	}
 
 	procedures, err := validateAdminProcedures(registration.Procedures, namespacePermissions)
@@ -207,17 +299,12 @@ func parseAdminManifest(
 	}
 	// encoding/json writes map keys sorted, so this is canonical whatever
 	// order and whitespace the publisher used.
-	canonical, err := json.Marshal(map[string]any{"manifest": generic, "procedures": proceduresJSON})
+	canonical, err := json.Marshal(map[string]any{"manifest": stored, "procedures": proceduresJSON})
 	if err != nil {
 		return nil, fmt.Errorf("encode admin manifest: %w", err)
 	}
 	sum := sha256.Sum256(canonical)
 
-	// Store numbers as float64 like every other JSONMap read back from jsonb.
-	var stored map[string]any
-	if err = json.Unmarshal(registration.Manifest, &stored); err != nil {
-		return nil, fmt.Errorf("%w: manifest must be a JSON object", ErrInvalidAdminManifest)
-	}
 	return &parsedAdminManifest{
 		Service:       service,
 		SchemaVersion: typed.SchemaVersion,

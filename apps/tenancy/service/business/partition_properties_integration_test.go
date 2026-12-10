@@ -50,6 +50,12 @@ func (r *recordedEvents) Emit(_ context.Context, name string, payload any) error
 	return nil
 }
 
+func (r *recordedEvents) all() []recordedEvent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]recordedEvent(nil), r.emitted...)
+}
+
 // partitionUpdated returns the recorded tenancy.partition.updated events.
 func (r *recordedEvents) partitionUpdated() []recordedEvent {
 	r.mu.Lock()
