@@ -263,7 +263,12 @@ func (mb *memberBusiness) RemoveAccess(
 		if err = mb.retireOwnerRoles(ctx, access, ownerRoleIDs, authority); err != nil {
 			return err
 		}
-		mb.emitAccessSync(ctx, access)
+		// The access is about to go, so a queued sync would find nothing and
+		// skip, and RemoveAccess no longer sees the retired owner rows: delete
+		// the owner tuples here.
+		if err = mb.deleteRoleTuples(ctx, access, authz.RoleOwner); err != nil {
+			return err
+		}
 	}
 	return mb.deps.Access.RemoveAccess(ctx, req)
 }
@@ -327,9 +332,31 @@ func (mb *memberBusiness) emitAccessSync(ctx context.Context, access *models.Acc
 	}
 }
 
+// deleteRoleTuples emits the deletion of role's tuples on access, never the
+// tenancy_access#member data-access tuple.
+func (mb *memberBusiness) deleteRoleTuples(ctx context.Context, access *models.Access, role string) error {
+	if mb.deps.EventsManager == nil {
+		return nil
+	}
+	namespaces, err := mb.deps.ServiceNamespaceRepo.ListAll(ctx)
+	if err != nil {
+		return fmt.Errorf("list service namespaces: %w", err)
+	}
+	// kept holds owner's peers so the root service tuple is left to
+	// RemoveAccess, which deletes it with the access.
+	tuples := RemovedRoleTuples(access, []string{role}, []string{authz.RoleAdmin}, namespaces)
+	if err = mb.deps.EventsManager.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); err != nil {
+		return fmt.Errorf("emit %s tuple delete: %w", role, err)
+	}
+	return nil
+}
+
 // dropRootServiceTuple deletes the root service tuple of an access left with
 // neither owner nor admin on the root partition. The access sync never
-// deletes it (service accounts hold it without access roles).
+// deletes it (service accounts hold it without access roles). A sync running
+// at the same moment could write it back; that costs little, since Frame's
+// tenancy checker self-heals the service tuple for internal callers anyway and
+// a demoted root user loses the internal role at the next sign-in.
 func (mb *memberBusiness) dropRootServiceTuple(ctx context.Context, access *models.Access, kept []string) {
 	if mb.deps.EventsManager == nil || !authz.IsRootPartition(access.PartitionID) ||
 		slices.Contains(kept, authz.RoleOwner) || slices.Contains(kept, authz.RoleAdmin) {

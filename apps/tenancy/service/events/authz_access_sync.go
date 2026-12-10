@@ -26,7 +26,10 @@ import (
 	"github.com/pitabwire/frame/v3/data"
 	fevents "github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/frame/v3/security/authorizer"
 	"github.com/pitabwire/util"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const EventKeyAuthzAccessSync = "authorization.access.sync"
@@ -222,7 +225,7 @@ func (e *AuthzAccessSyncEvent) deleteStale(
 		if err == nil {
 			continue
 		}
-		if !isPermanentError(err) {
+		if !isUndefinedRelation(err) {
 			return err
 		}
 		for _, tuple := range chunk {
@@ -231,7 +234,7 @@ func (e *AuthzAccessSyncEvent) deleteStale(
 			if tupleErr == nil {
 				continue
 			}
-			if !isPermanentError(tupleErr) {
+			if !isUndefinedRelation(tupleErr) {
 				return tupleErr
 			}
 			logger.WithError(tupleErr).WithFields(map[string]any{
@@ -241,6 +244,19 @@ func (e *AuthzAccessSyncEvent) deleteStale(
 		}
 	}
 	return nil
+}
+
+// isUndefinedRelation reports a Keto refusal of the tuple itself (NotFound or
+// InvalidArgument: a relation or namespace its schema lacks). Any other error,
+// a credential or availability failure included, is returned so the event is
+// retried.
+func isUndefinedRelation(err error) bool {
+	var authzErr *authorizer.AuthzServiceError
+	if errors.As(err, &authzErr) {
+		err = authzErr.Unwrap()
+	}
+	st, ok := status.FromError(err)
+	return ok && (st.Code() == codes.NotFound || st.Code() == codes.InvalidArgument)
 }
 
 // staleRoleTuples lists the tuples of the assignable roles not in held, never

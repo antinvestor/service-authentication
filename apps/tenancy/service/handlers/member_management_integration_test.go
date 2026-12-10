@@ -34,6 +34,7 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/tests"
 	"github.com/antinvestor/service-authentication/pkg/tenantenv"
 	"github.com/pitabwire/frame/v3/data"
+	fevents "github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 	"github.com/stretchr/testify/suite"
@@ -407,6 +408,67 @@ func (s *MemberManagementTestSuite) TestLastOwner_ConcurrentRemovalsKeepOne() {
 			s.Equal(int64(1), owners)
 		})
 	}
+}
+
+// syncDelayedPastDelete drops access-sync events, standing in for a queue
+// that delivers them after the access is deleted (the sync then finds no
+// access and skips). Every other event is delivered.
+type syncDelayedPastDelete struct {
+	fevents.Manager
+}
+
+func (m syncDelayedPastDelete) Emit(ctx context.Context, name string, payload any) error {
+	if name == events.EventKeyAuthzAccessSync {
+		return nil
+	}
+	return m.Manager.Emit(ctx, name, payload)
+}
+
+// Removing an owner's access deletes the owner tuples itself: the queued
+// access sync may run after the access is gone and skip, so it cannot be
+// relied on.
+func (s *MemberManagementTestSuite) TestRemoveAccess_OwnerLeavesNoOwnerTuples() {
+	partition := s.newPartition()
+	_, leaving := s.member(partition, authz.RoleOwner)
+	_, _ = s.member(partition, authz.RoleOwner)
+	path := partition.TenantID + "/" + partition.GetID()
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
+	holds := func(namespace string) bool {
+		result, err := auth.Check(s.SuiteCtx, security.CheckRequest{
+			Object:     security.ObjectRef{Namespace: namespace, ID: path},
+			Permission: authz.RoleOwner,
+			Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: leaving.GetProfileId()},
+		})
+		s.Require().NoError(err)
+		return result.Allowed
+	}
+	s.Require().True(holds(authz.NamespaceTenancyAccess))
+	s.Require().True(holds("service_profile"), "service_profile binds owner")
+
+	srv := s.srv()
+	eventsMan := syncDelayedPastDelete{Manager: s.SuiteSvc.EventsManager()}
+	members := business.NewMemberBusiness(business.MemberDeps{
+		EventsManager: eventsMan,
+		Access: business.NewAccessBusiness(s.SuiteSvc, eventsMan, srv.AccessRepo, srv.AccessRoleRepo,
+			srv.PartitionRepo, srv.PartitionRoleRepo, srv.ServiceNamespaceRepo),
+		AccessRepo:           srv.AccessRepo,
+		AccessRoleRepo:       srv.AccessRoleRepo,
+		PartitionRepo:        srv.PartitionRepo,
+		PartitionRoleRepo:    srv.PartitionRoleRepo,
+		ServiceNamespaceRepo: srv.ServiceNamespaceRepo,
+		Profiles:             s.SuiteDeps.Profiles,
+	})
+	s.Require().NoError(members.RemoveAccess(s.platformOperator(),
+		&tenancyv1.RemoveAccessRequest{Id: leaving.GetId()}, business.MemberAuthority{ManagesOwners: true}))
+
+	// The late sync of the removed access is a no-op.
+	sync := events.NewAuthzAccessSync(srv.AccessRepo, srv.AccessRoleRepo, srv.PartitionRoleRepo,
+		srv.ServiceNamespaceRepo, auth)
+	s.Require().NoError(sync.SyncAccess(s.SuiteCtx, leaving.GetId()))
+
+	s.Require().Eventually(func() bool {
+		return !holds(authz.NamespaceTenancyAccess) && !holds("service_profile")
+	}, 20*time.Second, 200*time.Millisecond, "no owner tuple survives the removal")
 }
 
 // failingAddRoles makes every access-role insert fail, to break
