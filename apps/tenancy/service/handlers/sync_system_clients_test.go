@@ -114,21 +114,18 @@ func (suite *SyncPartitionsTestSuite) TestSynchronizePartitions() {
 		suite.T().Run(tc.name, func(t *testing.T) {
 			suite.WithTestDependancies(t, func(t *testing.T, depOpts *definition.DependencyOption) {
 
-				ctx, svc, dep := suite.CreateService(t, depOpts)
-
-				// Seed the sync-bot with service role so CanPartitionManage passes.
-				suite.SeedTenantRole(ctx, svc, "tenant", "partition", "sync-bot", "service")
+				ctx, _, dep := suite.CreateService(t, depOpts)
 
 				// Create test request
 				url := "/_system/sync/clients" + tc.queryParams
 				req := httptest.NewRequest(tc.httpMethod, url, nil)
 				claims := &security.AuthenticationClaims{
-					TenantID:    "tenant",
-					PartitionID: "partition",
+					TenantID:    authz.RootTenantID,
+					PartitionID: authz.RootPartitionID,
 					Roles:       []string{"internal"},
 				}
 				claims.Subject = "sync-bot"
-				req = req.WithContext(claims.ClaimsToContext(ctx))
+				req = req.WithContext(security.VerifiedTokenClaimsToContext(claims.ClaimsToContext(ctx), claims))
 				rw := httptest.NewRecorder()
 				// Call handler
 				dep.Server.SynchronizeSystemClients(rw, req)
@@ -180,9 +177,6 @@ func (suite *SyncPartitionsTestSuite) TestNewSecureRouterV1() {
 	})
 }
 
-// Authorization is now handled by TenancyAccessMiddleware (Keto ReBAC)
-// instead of manual system_internal role checking in the handler.
-
 // stalledProfiles is a profile service that never answers before the
 // caller's deadline.
 type stalledProfiles struct {
@@ -206,14 +200,15 @@ func (p *stalledProfiles) GetById(ctx context.Context, _ *profilev1.GetByIdReque
 // ("_error\"").
 func (suite *SyncPartitionsTestSuite) TestSynchronizeClients_SlowProfileServiceDoesNotBlockSync() {
 	suite.WithTestDependancies(suite.T(), func(t *testing.T, depOpts *definition.DependencyOption) {
-		ctx, svc, dep := suite.CreateService(t, depOpts)
-		suite.SeedTenantRole(ctx, svc, "tenant", "partition", "sync-bot", "service")
+		ctx, _, dep := suite.CreateService(t, depOpts)
 		dep.Server.ProfileCli = &stalledProfiles{}
 
-		claims := &security.AuthenticationClaims{TenantID: "tenant", PartitionID: "partition", Roles: []string{"internal"}}
+		claims := &security.AuthenticationClaims{
+			TenantID: authz.RootTenantID, PartitionID: authz.RootPartitionID, Roles: []string{"internal"},
+		}
 		claims.Subject = "sync-bot"
 		req := httptest.NewRequest(http.MethodPost, handlers.SyncClientsHTTPPath, nil)
-		req = req.WithContext(claims.ClaimsToContext(ctx))
+		req = req.WithContext(security.VerifiedTokenClaimsToContext(claims.ClaimsToContext(ctx), claims))
 		rw := httptest.NewRecorder()
 
 		started := time.Now()
@@ -259,12 +254,13 @@ func (suite *SyncPartitionsTestSuite) TestServiceAccountProfileAudit_RequiresPla
 			{"tenant owner", &security.AuthenticationClaims{TenantID: "tenant", PartitionID: "partition", Roles: []string{"owner"}}, http.StatusForbidden},
 			{"tenant internal", &security.AuthenticationClaims{TenantID: "tenant", PartitionID: "partition", Roles: []string{"internal"}}, http.StatusForbidden},
 			{"root member", &security.AuthenticationClaims{TenantID: authz.RootTenantID, PartitionID: authz.RootPartitionID, Roles: []string{"user"}}, http.StatusForbidden},
+			{"root tenant, other partition, internal", &security.AuthenticationClaims{TenantID: authz.RootTenantID, PartitionID: "partition", Roles: []string{"internal"}}, http.StatusForbidden},
 			{"root internal", &security.AuthenticationClaims{TenantID: authz.RootTenantID, PartitionID: authz.RootPartitionID, Roles: []string{"internal"}}, http.StatusOK},
 		}
 		for _, tc := range cases {
 			tc.claims.Subject = "caller"
 			req := httptest.NewRequest(http.MethodGet, handlers.ServiceAccountProfileAuditPath, nil)
-			reqCtx, cancel := context.WithTimeout(tc.claims.ClaimsToContext(ctx), time.Second)
+			reqCtx, cancel := context.WithTimeout(security.VerifiedTokenClaimsToContext(tc.claims.ClaimsToContext(ctx), tc.claims), time.Second)
 			rw := httptest.NewRecorder()
 			dep.Server.ServeServiceAccountProfileAudit(rw, req.WithContext(reqCtx))
 			cancel()
