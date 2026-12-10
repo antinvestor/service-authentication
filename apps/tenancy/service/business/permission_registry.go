@@ -40,12 +40,14 @@ var (
 	permissionNamespaceRegexp    = regexp.MustCompile(permissionNamespacePattern) //nolint:gochecknoglobals
 	permissionNameRegexp         = regexp.MustCompile(permissionNamePattern)      //nolint:gochecknoglobals
 	permissionDomainRegexp       = regexp.MustCompile(permissionDomainPattern)    //nolint:gochecknoglobals
+	permissionRoleRegexp         = regexp.MustCompile(permissionRolePattern)      //nolint:gochecknoglobals
 )
 
 const (
 	permissionNamespacePattern = "^[a-z][a-z0-9_]{2,99}$"
 	permissionNamePattern      = "^[a-z][a-z0-9_]{1,99}$"
 	permissionDomainPattern    = "^[a-z][a-z0-9_-]{1,49}$"
+	permissionRolePattern      = "^[a-z][a-z0-9_]{1,62}$"
 )
 
 type PermissionManifest struct {
@@ -257,13 +259,17 @@ func normalizePermissionManifest(manifest PermissionManifest) (PermissionManifes
 	return manifest, nil
 }
 
+// isPermissionManifestRole accepts any well-formed role a service declares,
+// so onboarding a service and its roles needs no tenancy release. The
+// reserved platform names (authz.IsReservedRoleName: internal, external,
+// system, system_*) are refused in any case, except service: a manifest's
+// service binding is what its service accounts' grants resolve from. Only
+// user role writes refuse service.
 func isPermissionManifestRole(role string) bool {
-	switch role {
-	case "owner", "admin", "operator", "viewer", "member", "service":
-		return true
-	default:
+	if !permissionRoleRegexp.MatchString(role) {
 		return false
 	}
+	return role == authz.RoleService || !authz.IsReservedRoleName(role)
 }
 
 func normalizeStrings(values []string) []string {

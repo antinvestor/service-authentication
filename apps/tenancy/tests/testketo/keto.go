@@ -56,6 +56,7 @@ class tenancy_access implements Namespace {
   related: {
     owner: (profile_user | SubjectSet<tenancy_access, "owner">)[]
     admin: (profile_user | SubjectSet<tenancy_access, "admin">)[]
+    moderator: (profile_user | SubjectSet<tenancy_access, "moderator">)[]
     member: (profile_user | SubjectSet<tenancy_access, "member">)[]
     service: (profile_user | SubjectSet<tenancy_access, "service">)[]
   }
@@ -81,6 +82,27 @@ class service_opportunities implements Namespace {
       this.related.admin.includes(ctx.subject) ||
       this.related.owner.includes(ctx.subject) ||
       this.related.granted_crawl_operate.includes(ctx.subject),
+  }
+}
+
+// service_reviewtest backs the service-declared role tests: reviewer is a
+// role only this namespace defines (tenancy_access does not), and
+// review_manage is held by owners and reviewers; moderator_view by moderators.
+class service_reviewtest implements Namespace {
+  related: {
+    owner: profile_user[]
+    admin: profile_user[]
+    moderator: profile_user[]
+    reviewer: profile_user[]
+    member: profile_user[]
+  }
+
+  permits = {
+    review_manage: (ctx: Context): boolean =>
+      this.related.owner.includes(ctx.subject) ||
+      this.related.reviewer.includes(ctx.subject),
+    moderator_view: (ctx: Context): boolean =>
+      this.related.moderator.includes(ctx.subject),
   }
 }
 

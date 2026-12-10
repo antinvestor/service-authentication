@@ -131,6 +131,7 @@ func (s *BusinessTestSuite) TestCleanupReservedRoles_RetiresRolesTuplesAndSessio
 		planted = append(planted, authz.BuildAccessTuple(path, holder.access.ProfileID))
 		for _, role := range holder.roles {
 			planted = append(planted, authz.BuildRoleTuples(path, holder.access.ProfileID, role, namespaces)...)
+			planted = append(planted, legacyAccessTuple(path, holder.access.ProfileID, role))
 		}
 	}
 	s.Require().NoError(auth.WriteTuples(s.SuiteCtx, planted))
@@ -191,8 +192,8 @@ func (s *BusinessTestSuite) seedReservedHolder(prefix string) (string, *models.P
 	path := partition.TenantID + "/" + partition.GetID()
 	role := s.seedPartitionRole(partition, "internal")
 	access := s.seedRoleHolder(partition, role)
-	s.Require().NoError(s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx).WriteTuples(s.SuiteCtx,
-		authz.BuildRoleTuples(path, access.ProfileID, role.Name, nil)))
+	s.Require().NoError(s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx).WriteTuple(s.SuiteCtx,
+		legacyAccessTuple(path, access.ProfileID, role.Name)))
 	return path, role, access
 }
 
@@ -245,4 +246,14 @@ func (s *BusinessTestSuite) TestCleanupReservedRoles_InterruptedRunIsFinishedByT
 	third, err := business.CleanupReservedRoles(s.SuiteCtx, s.cleanupDeps(revoker, business.ReservedRoleCleanupEnforce))
 	s.Require().NoError(err)
 	s.Zero(third.Roles)
+}
+
+// legacyAccessTuple is the tenancy_access#<role> tuple the access sync wrote
+// for every held role before it wrote only the roles that class defines.
+func legacyAccessTuple(path, profileID, role string) security.RelationTuple {
+	return security.RelationTuple{
+		Object:   security.ObjectRef{Namespace: authz.NamespaceTenancyAccess, ID: path},
+		Relation: role,
+		Subject:  security.SubjectRef{Namespace: authz.NamespaceProfile, ID: profileID},
+	}
 }

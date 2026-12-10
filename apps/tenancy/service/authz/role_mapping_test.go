@@ -311,3 +311,47 @@ func (suite *RoleMappingTestSuite) TestSortRelationTuples() {
 	require.Equal(t, "service_audit", tuples[0].Object.Namespace)
 	require.Equal(t, "service_profile", tuples[1].Object.Namespace)
 }
+
+// A role the tenancy_access OPL class does not define (one a service
+// declares, such as reviewer) is written only to the namespaces that bind it:
+// Keto refuses a tenancy_access tuple for it, and that refusal is redelivered.
+func (suite *RoleMappingTestSuite) TestBuildRoleTuples_ServiceDeclaredRoleSkipsTenancyAccess() {
+	t := suite.T()
+	nsRecords := []*models.ServiceNamespace{
+		{Namespace: "service_reviews", RoleBindings: data.JSONMap{"reviewer": []string{"review_manage"}}},
+		{Namespace: "service_profile", RoleBindings: data.JSONMap{authz.RoleMember: []string{"profile_view"}}},
+	}
+	tuples := authz.BuildRoleTuples("t1/p1", "profile1", "reviewer", nsRecords)
+
+	require.Len(t, tuples, 1)
+	assert.Equal(t, "service_reviews", tuples[0].Object.Namespace)
+	assert.Equal(t, "reviewer", tuples[0].Relation)
+}
+
+// Every role the tenancy_access OPL class defines keeps its tenancy_access tuple.
+func (suite *RoleMappingTestSuite) TestBuildRoleTuples_TenancyAccessRolesWriteTenancyAccess() {
+	t := suite.T()
+	for _, role := range []string{authz.RoleOwner, authz.RoleAdmin, authz.RoleModerator, authz.RoleMember, authz.RoleService} {
+		tuples := authz.BuildRoleTuples("t1/p1", "profile1", role, nil)
+		require.Len(t, tuples, 1, role)
+		assert.Equal(t, authz.NamespaceTenancyAccess, tuples[0].Object.Namespace, role)
+		assert.Equal(t, role, tuples[0].Relation, role)
+	}
+	for _, role := range []string{"operator", "viewer", "reviewer"} {
+		assert.Empty(t, authz.BuildRoleTuples("t1/p1", "profile1", role, nil), role)
+	}
+}
+
+// Role inheritance bridges ns#role <- tenancy_access#role, so it covers the
+// human roles tenancy_access defines and never the service relation.
+func (suite *RoleMappingTestSuite) TestInheritedRoles_AreTheHumanTenancyAccessRoles() {
+	t := suite.T()
+	assert.Equal(t,
+		[]string{authz.RoleOwner, authz.RoleAdmin, authz.RoleModerator, authz.RoleMember},
+		authz.InheritedRoles)
+	for _, role := range authz.InheritedRoles {
+		assert.True(t, authz.TenancyAccessDefinesRole(role), role)
+	}
+	assert.True(t, authz.TenancyAccessDefinesRole(authz.RoleService))
+	assert.False(t, authz.TenancyAccessDefinesRole("reviewer"))
+}
