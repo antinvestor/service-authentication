@@ -103,10 +103,18 @@ func main() {
 		})
 	})
 
-	// Setup Job only: retire partition roles named after platform roles
-	// (internal, service, system_*, …) made before such names were refused,
-	// with their tuples and their holders' Hydra sessions. Idempotent.
+	// Setup Job only: find partition roles named after platform roles
+	// (internal, service, system_*, …) made before such names were refused.
+	// RESERVED_ROLES_CLEANUP=report (default) logs the evidence; enforce also
+	// retires them with their tuples and their holders' Hydra sessions. It
+	// never fails the setup Job: failures are logged at ERROR and retried by
+	// the next run.
 	svc.Setup().RegisterFunc(setupStepReservedRoles, func(ctx context.Context) error {
+		mode := cfg.ReservedRolesCleanup
+		if mode != business.ReservedRoleCleanupEnforce && mode != business.ReservedRoleCleanupReport {
+			util.Log(ctx).WithField("mode", mode).Warn("unknown RESERVED_ROLES_CLEANUP; reporting only")
+			mode = business.ReservedRoleCleanupReport
+		}
 		adminURI := cfg.GetOauth2ServiceAdminURI()
 		result, cleanupErr := business.CleanupReservedRoles(ctx, business.ReservedRoleCleanupDeps{
 			PartitionRoleRepo:    setupPartSrv.PartitionRoleRepo,
@@ -117,14 +125,18 @@ func main() {
 			Authorizer:           auth,
 			Sessions: business.NewHydraSessionRevoker(
 				hydraadmin.NewManager(ctx, adminURI, client.WithHTTPTimeout(hydraAdminSetupTimeout)), adminURI),
+			Mode: mode,
 		})
-		if cleanupErr != nil {
-			return cleanupErr
-		}
-		if result.Roles > 0 {
-			util.Log(ctx).WithFields(map[string]any{
-				"roles": result.Roles, "accesses": result.Accesses,
-			}).Warn("retired reserved-name partition roles")
+		log := util.Log(ctx).WithFields(map[string]any{
+			"mode": mode, "roles": result.Roles, "accesses": result.Accesses, "failures": result.Failures,
+		})
+		switch {
+		case cleanupErr != nil:
+			log.WithError(cleanupErr).Error("reserved role cleanup could not list roles; the next setup run retries")
+		case result.Failures > 0:
+			log.Error("reserved role cleanup left holders unfinished; the next setup run retries")
+		case result.Roles > 0:
+			log.Warn("reserved role cleanup found reserved-name partition roles")
 		}
 		return nil
 	})

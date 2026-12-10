@@ -16,6 +16,7 @@ package business_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/config"
@@ -83,7 +84,7 @@ func (s *BusinessTestSuite) relationsOf(namespace, path, profileID string) []str
 	return relations
 }
 
-func (s *BusinessTestSuite) cleanupDeps(revoker business.SessionRevoker) business.ReservedRoleCleanupDeps {
+func (s *BusinessTestSuite) cleanupDeps(revoker business.SessionRevoker, mode string) business.ReservedRoleCleanupDeps {
 	deps := s.SuiteDeps
 	return business.ReservedRoleCleanupDeps{
 		PartitionRoleRepo:    deps.PartitionRoleRepo,
@@ -93,6 +94,7 @@ func (s *BusinessTestSuite) cleanupDeps(revoker business.SessionRevoker) busines
 		ServiceAccountRepo:   deps.ServiceAccountRepo,
 		Authorizer:           s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx),
 		Sessions:             revoker,
+		Mode:                 mode,
 	}
 }
 
@@ -134,15 +136,13 @@ func (s *BusinessTestSuite) TestCleanupReservedRoles_RetiresRolesTuplesAndSessio
 	s.Require().NoError(auth.WriteTuples(s.SuiteCtx, planted))
 	s.Contains(s.relationsOf(authz.NamespaceTenancyAccess, path, bridged.ProfileID), authz.RoleService)
 
-	cfg, ok := s.SuiteSvc.Config().(*config.TenancyConfig)
-	s.Require().True(ok)
-	revoker := &recordingRevoker{inner: business.NewHydraSessionRevoker(
-		hydraadmin.NewManager(s.SuiteCtx, cfg.GetOauth2ServiceAdminURI()), cfg.GetOauth2ServiceAdminURI())}
+	revoker := s.hydraRevoker()
 
-	result, err := business.CleanupReservedRoles(s.SuiteCtx, s.cleanupDeps(revoker))
+	result, err := business.CleanupReservedRoles(s.SuiteCtx, s.cleanupDeps(revoker, business.ReservedRoleCleanupEnforce))
 	s.Require().NoError(err)
 	s.Equal(2, result.Roles)
 	s.Equal(2, result.Accesses)
+	s.Zero(result.Failures)
 	s.ElementsMatch([]string{impersonator.ProfileID, bridged.ProfileID}, revoker.subjects)
 
 	for _, role := range []*models.PartitionRole{internal, service} {
@@ -163,9 +163,86 @@ func (s *BusinessTestSuite) TestCleanupReservedRoles_RetiresRolesTuplesAndSessio
 	s.NotContains(s.relationsOf(authz.NamespaceTenancy, path, bridged.ProfileID), authz.RoleService)
 	s.Contains(s.relationsOf(authz.NamespaceTenancyAccess, path, bystander.ProfileID), authz.RoleMember)
 
-	again, err := business.CleanupReservedRoles(s.SuiteCtx, s.cleanupDeps(revoker))
+	again, err := business.CleanupReservedRoles(s.SuiteCtx, s.cleanupDeps(revoker, business.ReservedRoleCleanupEnforce))
 	s.Require().NoError(err)
 	s.Zero(again.Roles)
 	s.Zero(again.Accesses)
 	s.Len(revoker.subjects, 2, "no session is revoked twice")
+}
+
+func (s *BusinessTestSuite) hydraRevoker() *recordingRevoker {
+	cfg, ok := s.SuiteSvc.Config().(*config.TenancyConfig)
+	s.Require().True(ok)
+	return &recordingRevoker{inner: business.NewHydraSessionRevoker(
+		hydraadmin.NewManager(s.SuiteCtx, cfg.GetOauth2ServiceAdminURI()), cfg.GetOauth2ServiceAdminURI())}
+}
+
+// failingRevoker stands in for an unreachable Hydra admin API.
+type failingRevoker struct{}
+
+func (failingRevoker) RevokeSubjectSessions(context.Context, string) error {
+	return errors.New("hydra admin unreachable")
+}
+
+// seedReservedHolder plants a partition with a role named internal held by
+// one access, and the tenancy_access#internal tuple the access sync wrote.
+func (s *BusinessTestSuite) seedReservedHolder(prefix string) (string, *models.PartitionRole, *models.Access) {
+	partition := s.createTestPartition(s.createTestTenant(prefix).GetID())
+	path := partition.TenantID + "/" + partition.GetID()
+	role := s.seedPartitionRole(partition, "internal")
+	access := s.seedRoleHolder(partition, role)
+	s.Require().NoError(s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx).WriteTuples(s.SuiteCtx,
+		authz.BuildRoleTuples(path, access.ProfileID, role.Name, nil)))
+	return path, role, access
+}
+
+// Report mode, the default, logs the evidence and changes nothing.
+func (s *BusinessTestSuite) TestCleanupReservedRoles_ReportModeChangesNothing() {
+	path, role, access := s.seedReservedHolder("RRR")
+	revoker := s.hydraRevoker()
+
+	for _, mode := range []string{business.ReservedRoleCleanupReport, ""} {
+		result, err := business.CleanupReservedRoles(s.SuiteCtx, s.cleanupDeps(revoker, mode))
+		s.Require().NoError(err)
+		s.GreaterOrEqual(result.Roles, 1, "mode %q reports the role", mode)
+		s.GreaterOrEqual(result.Accesses, 1)
+	}
+
+	s.Empty(revoker.subjects, "no session revoked")
+	_, err := s.SuiteDeps.PartitionRoleRepo.GetByID(s.SuiteCtx, role.GetID())
+	s.Require().NoError(err, "the role stays")
+	names, err := s.SuiteDeps.AccessRoleRepo.RoleNamesByAccessIDs(s.SuiteCtx, []string{access.GetID()})
+	s.Require().NoError(err)
+	s.Equal([]string{"internal"}, names[access.GetID()], "the access role stays")
+	s.Contains(s.relationsOf(authz.NamespaceTenancyAccess, path, access.ProfileID), "internal", "the tuple stays")
+
+	// Leave nothing for the other tests' enforce runs.
+	_, err = business.CleanupReservedRoles(s.SuiteCtx, s.cleanupDeps(revoker, business.ReservedRoleCleanupEnforce))
+	s.Require().NoError(err)
+}
+
+// A run whose revocation fails does not fail (setup must not), counts the
+// failure and keeps the role live; the next run finishes the work.
+func (s *BusinessTestSuite) TestCleanupReservedRoles_InterruptedRunIsFinishedByTheNext() {
+	path, role, access := s.seedReservedHolder("RRI")
+
+	first, err := business.CleanupReservedRoles(s.SuiteCtx, s.cleanupDeps(failingRevoker{}, business.ReservedRoleCleanupEnforce))
+	s.Require().NoError(err, "a failed revocation never fails the run")
+	s.Equal(1, first.Failures)
+	_, err = s.SuiteDeps.PartitionRoleRepo.GetByID(s.SuiteCtx, role.GetID())
+	s.Require().NoError(err, "the role stays live until its holders are revoked")
+	s.NotContains(s.relationsOf(authz.NamespaceTenancyAccess, path, access.ProfileID), "internal")
+
+	revoker := s.hydraRevoker()
+	second, err := business.CleanupReservedRoles(s.SuiteCtx, s.cleanupDeps(revoker, business.ReservedRoleCleanupEnforce))
+	s.Require().NoError(err)
+	s.Equal(1, second.Roles)
+	s.Zero(second.Failures)
+	s.Equal([]string{access.ProfileID}, revoker.subjects)
+	_, err = s.SuiteDeps.PartitionRoleRepo.GetByID(s.SuiteCtx, role.GetID())
+	s.Require().Error(err, "retired once its holder is revoked")
+
+	third, err := business.CleanupReservedRoles(s.SuiteCtx, s.cleanupDeps(revoker, business.ReservedRoleCleanupEnforce))
+	s.Require().NoError(err)
+	s.Zero(third.Roles)
 }

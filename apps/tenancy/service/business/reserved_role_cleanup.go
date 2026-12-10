@@ -68,6 +68,16 @@ func (r *hydraSessionRevoker) RevokeSubjectSessions(ctx context.Context, subject
 	return nil
 }
 
+// Reserved-role cleanup modes (RESERVED_ROLES_CLEANUP).
+const (
+	// ReservedRoleCleanupReport logs the evidence and changes nothing. Any
+	// mode other than enforce reports.
+	ReservedRoleCleanupReport = "report"
+	// ReservedRoleCleanupEnforce retires the roles, deletes their tuples and
+	// revokes their holders' Hydra sessions.
+	ReservedRoleCleanupEnforce = "enforce"
+)
+
 // ReservedRoleCleanupDeps are the stores the reserved-role cleanup reads and changes.
 type ReservedRoleCleanupDeps struct {
 	PartitionRoleRepo    repository.PartitionRoleRepository
@@ -77,22 +87,29 @@ type ReservedRoleCleanupDeps struct {
 	ServiceAccountRepo   repository.ServiceAccountRepository
 	Authorizer           security.Authorizer
 	Sessions             SessionRevoker
+	// Mode is ReservedRoleCleanupReport (the default) or ReservedRoleCleanupEnforce.
+	Mode string
 }
 
-// ReservedRoleCleanupResult counts what one cleanup run retired.
+// ReservedRoleCleanupResult counts what one cleanup run found (report) or
+// retired (enforce), and the holders it could not finish.
 type ReservedRoleCleanupResult struct {
 	Roles    int
 	Accesses int
+	Failures int
 }
 
-// CleanupReservedRoles retires partition roles named after a platform role
-// (authz.IsReservedRoleName), made before such names were refused. For each
-// it logs the evidence at WARN, soft-deletes the access roles granting it,
-// deletes the Keto tuples the name produced for each holder, rewrites the
-// holder's remaining tuples, revokes the holder's Hydra sessions and tokens,
-// and soft-deletes the role last. A run that stops part way is finished by
-// the next one (the role stays live until the end); with no such role it
-// changes nothing. Setup path only.
+// CleanupReservedRoles finds partition roles named after a platform role
+// (authz.IsReservedRoleName), made before such names were refused, and logs
+// the evidence for each at WARN. In enforce mode it then soft-deletes the
+// access roles granting it, deletes the Keto tuples the name produced for
+// each holder, rewrites the holder's remaining tuples, revokes the holder's
+// Hydra login and consent sessions (their refresh tokens with them; access
+// JWTs already issued stay valid until they expire, 1h in production), and
+// retires the role once every holder is done. A holder that fails is logged
+// at ERROR and counted, and its role stays live, so the next run finishes
+// the work; it never fails the run. Only listing the roles can return an
+// error. Setup path only.
 func CleanupReservedRoles(ictx context.Context, deps ReservedRoleCleanupDeps) (ReservedRoleCleanupResult, error) {
 	ctx := repository.PlatformScope(ictx)
 	var result ReservedRoleCleanupResult
@@ -117,27 +134,33 @@ func CleanupReservedRoles(ictx context.Context, deps ReservedRoleCleanupDeps) (R
 	sync := events.NewAuthzAccessSync(deps.AccessRepo, deps.AccessRoleRepo, deps.PartitionRoleRepo,
 		deps.ServiceNamespaceRepo, deps.Authorizer)
 
+	enforce := deps.Mode == ReservedRoleCleanupEnforce
 	for _, role := range roles {
-		accesses, retireErr := retireReservedRole(ctx, deps, sync, namespaces, role)
+		accesses, failures, retireErr := retireReservedRole(ctx, deps, sync, namespaces, role, enforce)
 		if retireErr != nil {
 			return result, retireErr
 		}
 		result.Roles++
 		result.Accesses += accesses
+		result.Failures += failures
 	}
 	return result, nil
 }
 
+// retireReservedRole logs the role's evidence and, when enforcing, retires
+// it. It returns the holders found and the holders it could not finish; an
+// error only when the holders cannot be listed.
 func retireReservedRole(
 	ctx context.Context,
 	deps ReservedRoleCleanupDeps,
 	sync *events.AuthzAccessSyncEvent,
 	namespaces []*models.ServiceNamespace,
 	role *models.PartitionRole,
-) (int, error) {
+	enforce bool,
+) (int, int, error) {
 	grants, err := deps.AccessRoleRepo.ListByPartitionRoleIncludingDeleted(ctx, role.GetID())
 	if err != nil {
-		return 0, fmt.Errorf("list access roles of partition role %s: %w", role.GetID(), err)
+		return 0, 0, fmt.Errorf("list access roles of partition role %s: %w", role.GetID(), err)
 	}
 	accessIDs := make([]string, 0, len(grants))
 	for _, grant := range grants {
@@ -145,7 +168,7 @@ func retireReservedRole(
 			accessIDs = append(accessIDs, grant.AccessID)
 		}
 	}
-	util.Log(ctx).WithFields(map[string]any{
+	log := util.Log(ctx).WithFields(map[string]any{
 		"partition_role_id": role.GetID(),
 		"role_name":         role.Name,
 		"partition_id":      role.PartitionID,
@@ -154,24 +177,37 @@ func retireReservedRole(
 		"role_created_by":   role.CreatedBy,
 		"access_ids":        accessIDs,
 		"access_count":      len(accessIDs),
-	}).Warn("retiring partition role with a reserved name")
+		"enforce":           enforce,
+	})
+	log.Warn("partition role with a reserved name")
+	if !enforce {
+		return len(accessIDs), 0, nil
+	}
 
 	if _, err = deps.AccessRoleRepo.SoftDeleteByPartitionRole(ctx, role.GetID()); err != nil {
-		return 0, fmt.Errorf("retire access roles of partition role %s: %w", role.GetID(), err)
+		log.WithError(err).Error("reserved role cleanup: could not retire the access roles; the next run retries")
+		return len(accessIDs), len(accessIDs), nil
 	}
+	failures := 0
 	for _, accessID := range accessIDs {
-		if err = retireHolder(ctx, deps, sync, namespaces, role, accessID); err != nil {
-			return 0, err
+		if !retireHolder(ctx, deps, sync, namespaces, role, accessID) {
+			failures++
 		}
 	}
-	if err = deps.PartitionRoleRepo.Delete(ctx, role.GetID()); err != nil {
-		return 0, fmt.Errorf("retire partition role %s: %w", role.GetID(), err)
+	if failures > 0 {
+		log.WithField("failures", failures).Error("reserved role cleanup: role kept live until every holder is done; the next run retries")
+		return len(accessIDs), failures, nil
 	}
-	return len(accessIDs), nil
+	if err = deps.PartitionRoleRepo.Delete(ctx, role.GetID()); err != nil {
+		log.WithError(err).Error("reserved role cleanup: could not retire the role; the next run retries")
+		return len(accessIDs), 1, nil
+	}
+	return len(accessIDs), 0, nil
 }
 
 // retireHolder deletes the tuples the reserved role produced for one access,
 // rewrites the access's remaining tuples and revokes its subject's sessions.
+// A failure is logged at ERROR and reported as false.
 func retireHolder(
 	ctx context.Context,
 	deps ReservedRoleCleanupDeps,
@@ -179,14 +215,19 @@ func retireHolder(
 	namespaces []*models.ServiceNamespace,
 	role *models.PartitionRole,
 	accessID string,
-) error {
+) bool {
+	log := util.Log(ctx).WithFields(map[string]any{
+		"partition_role_id": role.GetID(),
+		"access_id":         accessID,
+	})
 	access, err := deps.AccessRepo.GetByID(ctx, accessID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			util.Log(ctx).WithField("access_id", accessID).Warn("reserved role holder's access is gone; nothing to revoke")
-			return nil
+			log.Warn("reserved role holder's access is gone; nothing to revoke")
+			return true
 		}
-		return fmt.Errorf("load access %s: %w", accessID, err)
+		log.WithError(err).Error("reserved role cleanup: could not load the access")
+		return false
 	}
 	path := access.TenantID + "/" + access.PartitionID
 	tuples := authz.BuildRoleTuples(path, access.ProfileID, role.Name, namespaces)
@@ -194,7 +235,8 @@ func retireHolder(
 	// A service account holds tenancy_access#service of its own; keep it.
 	serviceAccounts, err := deps.ServiceAccountRepo.ListByProfileID(ctx, access.ProfileID)
 	if err != nil {
-		return fmt.Errorf("list service accounts of access %s: %w", accessID, err)
+		log.WithError(err).Error("reserved role cleanup: could not list the holder's service accounts")
+		return false
 	}
 	if len(serviceAccounts) > 0 {
 		kept := tuples[:0]
@@ -207,15 +249,24 @@ func retireHolder(
 		tuples = kept
 	}
 	if err = events.DeleteTuplesSkippingUndefined(ctx, "reserved_role_cleanup", tuples, deps.Authorizer); err != nil {
-		return fmt.Errorf("delete reserved role tuples of access %s: %w", accessID, err)
+		log.WithError(err).Error("reserved role cleanup: could not delete the role's Keto tuples")
+		return false
 	}
 	// Rewrite what the access still holds, e.g. a root owner's own service
 	// relation, which shares the deleted tuple.
 	if err = sync.SyncAccess(ctx, accessID); err != nil {
-		return fmt.Errorf("resync access %s: %w", accessID, err)
+		log.WithError(err).Error("reserved role cleanup: could not resync the access")
+		return false
 	}
 	if err = deps.Sessions.RevokeSubjectSessions(ctx, access.ProfileID); err != nil {
-		return fmt.Errorf("revoke sessions of access %s: %w", accessID, err)
+		// The command names the access, never the profile: the operator
+		// resolves the subject in the tenancy database.
+		log.WithError(err).WithField("manual_revoke",
+			"SUBJECT=$(psql \"$TENANCY_DATABASE_URL\" -Atc \"SELECT profile_id FROM accesses WHERE id = '"+accessID+"'\") && "+
+				"curl -fsS -X DELETE \"$HYDRA_ADMIN_URI/admin/oauth2/auth/sessions/consent?all=true&subject=$SUBJECT\" && "+
+				"curl -fsS -X DELETE \"$HYDRA_ADMIN_URI/admin/oauth2/auth/sessions/login?subject=$SUBJECT\"",
+		).Error("reserved role cleanup: could not revoke the holder's Hydra sessions; run manual_revoke or the next setup run")
+		return false
 	}
-	return nil
+	return true
 }
