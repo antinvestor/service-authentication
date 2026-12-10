@@ -1855,6 +1855,9 @@ components:
           maxLength: 40
           minLength: 3
           pattern: '[0-9a-z_-]{3,40}'
+          description: |-
+            Partition to check. Empty means the caller's own partition. Only
+             platform operators may name another partition.
       title: CheckPartitionSetupRequest
       additionalProperties: false
     tenancy.v1.CheckPartitionSetupResponse:

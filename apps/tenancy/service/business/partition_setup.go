@@ -22,7 +22,6 @@ import (
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
-	"github.com/pitabwire/frame/v3/security"
 )
 
 // PartitionSetupDeps are what CheckPartitionSetup reads.
@@ -39,7 +38,7 @@ func CheckPartitionSetup(
 ) (*commonv1.ProbeResult, error) {
 	// Authorisation is on the target partition (handler); a platform
 	// operator may check a partition outside its own tenancy scope.
-	readCtx := security.SkipTenancyChecksOnClaims(ctx)
+	readCtx := repository.PlatformScope(ctx)
 	partition, err := deps.PartitionRepo.GetByID(readCtx, partitionID)
 	if err != nil {
 		return nil, err

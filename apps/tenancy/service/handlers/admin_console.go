@@ -63,15 +63,18 @@ func (prtSrv *TenancyServer) CheckPartitionSetup(
 	if err := requireOwnPartitionUnlessOperator(ctx, req.GetPartitionId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
-	if err := prtSrv.partitionAuthz.authorizePartition(
-		ctx, authz.PermissionPartitionView, req.GetPartitionId(),
-	); err != nil {
+	// Empty means the caller's own partition, as in ListAdminManifests.
+	partitionID := req.GetPartitionId()
+	if partitionID == "" {
+		partitionID = security.ClaimsFromContext(ctx).GetPartitionID()
+	}
+	if err := prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionPartitionView, partitionID); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
 	result, err := business.CheckPartitionSetup(ctx, business.PartitionSetupDeps{
 		PartitionRepo:  prtSrv.PartitionRepo,
 		AccessRoleRepo: prtSrv.AccessRoleRepo,
-	}, req.GetPartitionId())
+	}, partitionID)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
