@@ -810,6 +810,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/tenancy.v1.GrantPermissionResponse'
+  /tenancy.v1.TenancyService/InviteMember:
+    post:
+      tags:
+        - Access
+        - tenancy.v1.TenancyService
+      summary: Invite member
+      description: Gives the person with this email or phone access to the partition with the given roles. Creates their profile if none exists; replaces their roles if they already have access.
+      operationId: inviteMember
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/tenancy.v1.InviteMemberRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.InviteMemberResponse'
   /tenancy.v1.TenancyService/ListAccess: {}
   /tenancy.v1.TenancyService/ListAccessRole: {}
   /tenancy.v1.TenancyService/ListAdminManifests:
@@ -1255,6 +1292,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/tenancy.v1.RevokePermissionResponse'
+  /tenancy.v1.TenancyService/SetAccessRoles:
+    post:
+      tags:
+        - Access
+        - tenancy.v1.TenancyService
+      summary: Set access roles
+      description: Replaces the roles held through an access grant. A partition always keeps at least one owner.
+      operationId: setAccessRoles
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/tenancy.v1.SetAccessRolesRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.SetAccessRolesResponse'
   /tenancy.v1.TenancyService/UpdatePage:
     post:
       tags:
@@ -1716,6 +1790,14 @@ components:
           title: created_at
           description: Access grant timestamp
           $ref: '#/components/schemas/google.protobuf.Timestamp'
+        roles:
+          type: array
+          items:
+            type: string
+          title: roles
+          description: |-
+            Role names held through this access. Filled by GetAccess, ListAccess,
+             InviteMember and SetAccessRoles.
       title: AccessObject
       additionalProperties: false
       description: AccessObject represents a profile's access to a partition.
@@ -2099,6 +2181,56 @@ components:
           type: boolean
           title: succeeded
       title: GrantPermissionResponse
+      additionalProperties: false
+    tenancy.v1.InviteMemberRequest:
+      type: object
+      properties:
+        partitionId:
+          type: string
+          title: partition_id
+          maxLength: 40
+          minLength: 3
+          pattern: '[0-9a-z_-]{3,40}'
+        contact:
+          type: string
+          title: contact
+          maxLength: 255
+          description: |
+            Email address or E.164 phone number of the person to invite.
+            contact_email_or_e164 // contact must be an email address or an E.164 phone number
+        roles:
+          type: array
+          items:
+            type: string
+            maxLength: 100
+            minLength: 1
+          title: roles
+          minItems: 1
+          uniqueItems: true
+          description: |-
+            Role names to hold in the partition. They replace any roles the person
+             already holds there.
+      title: InviteMemberRequest
+      required:
+        - partitionId
+        - contact
+      additionalProperties: false
+    tenancy.v1.InviteMemberResponse:
+      type: object
+      properties:
+        access:
+          title: access
+          description: The member's access, with roles
+          $ref: '#/components/schemas/tenancy.v1.AccessObject'
+        profileCreated:
+          type: boolean
+          title: profile_created
+          description: No profile existed for the contact; one was created
+        accessCreated:
+          type: boolean
+          title: access_created
+          description: False when the person already had access (roles were then replaced)
+      title: InviteMemberResponse
       additionalProperties: false
     tenancy.v1.ListAccessRequest:
       type: object
@@ -2687,6 +2819,38 @@ components:
           title: value
           $ref: '#/components/schemas/tenancy.v1.RolePermissionList'
       title: RoleBindingsEntry
+      additionalProperties: false
+    tenancy.v1.SetAccessRolesRequest:
+      type: object
+      properties:
+        accessId:
+          type: string
+          title: access_id
+          maxLength: 40
+          minLength: 3
+          pattern: '[0-9a-z_-]{3,40}'
+        roles:
+          type: array
+          items:
+            type: string
+            maxLength: 100
+            minLength: 1
+          title: roles
+          minItems: 1
+          uniqueItems: true
+          description: The complete role set the access must hold afterwards.
+      title: SetAccessRolesRequest
+      required:
+        - accessId
+      additionalProperties: false
+    tenancy.v1.SetAccessRolesResponse:
+      type: object
+      properties:
+        access:
+          title: access
+          description: The access, with its new roles
+          $ref: '#/components/schemas/tenancy.v1.AccessObject'
+      title: SetAccessRolesResponse
       additionalProperties: false
     tenancy.v1.TenantEnvironment:
       type: string

@@ -1,7 +1,12 @@
-## 3.1.0
+## 3.2.0
 
 - Add `ListAdminManifests` (admin console manifests filtered to what the caller may use) and `CheckPartitionSetup` (`PartitionSetupStatus`).
 - Add `PartitionObject.version` and `UpdatePartitionRequest.version` (compare-and-set). `UpdatePartition` properties now merge: a null value removes a key.
+
+## 3.1.0
+
+- Add `InviteMember` and `SetAccessRoles` to `TenancyService`.
+- `AccessObject.roles` lists the role names held through an access.
 
 ## 3.0.0
 

@@ -194,6 +194,9 @@ message AccessObject {
   PartitionObject partition = 3; // Partition being accessed
   common.v1.STATE state = 4; // Access state
   google.protobuf.Timestamp created_at = 5; // Access grant timestamp
+  // Role names held through this access. Filled by GetAccess, ListAccess,
+  // InviteMember and SetAccessRoles.
+  repeated string roles = 6;
 }
 
 // AccessRoleObject links an access grant to a partition role.
@@ -704,6 +707,63 @@ message RemoveAccessRoleRequest {
 
 message RemoveAccessRoleResponse {
   bool succeeded = 1;
+}
+
+// -----------------------------------------------------
+// Member Management Request/Response Messages
+// -----------------------------------------------------
+
+message InviteMemberRequest {
+  string partition_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.min_len = 3,
+    (buf.validate.field).string.max_len = 40,
+    (buf.validate.field).string.pattern = "[0-9a-z_-]{3,40}"
+  ];
+  // Email address or E.164 phone number of the person to invite.
+  string contact = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.max_len = 255,
+    (buf.validate.field).cel = {
+      id: "contact_email_or_e164"
+      message: "contact must be an email address or an E.164 phone number"
+      expression: "this.isEmail() || this.matches('^\\\\+[1-9][0-9]{6,14}$')"
+    }
+  ];
+  // Role names to hold in the partition. They replace any roles the person
+  // already holds there.
+  repeated string roles = 3 [
+    (buf.validate.field).repeated.min_items = 1,
+    (buf.validate.field).repeated.unique = true,
+    (buf.validate.field).repeated.items.string.min_len = 1,
+    (buf.validate.field).repeated.items.string.max_len = 100
+  ];
+}
+
+message InviteMemberResponse {
+  AccessObject access = 1; // The member's access, with roles
+  bool profile_created = 2; // No profile existed for the contact; one was created
+  bool access_created = 3; // False when the person already had access (roles were then replaced)
+}
+
+message SetAccessRolesRequest {
+  string access_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.min_len = 3,
+    (buf.validate.field).string.max_len = 40,
+    (buf.validate.field).string.pattern = "[0-9a-z_-]{3,40}"
+  ];
+  // The complete role set the access must hold afterwards.
+  repeated string roles = 2 [
+    (buf.validate.field).repeated.min_items = 1,
+    (buf.validate.field).repeated.unique = true,
+    (buf.validate.field).repeated.items.string.min_len = 1,
+    (buf.validate.field).repeated.items.string.max_len = 100
+  ];
+}
+
+message SetAccessRolesResponse {
+  AccessObject access = 1; // The access, with its new roles
 }
 
 message ListAccessRoleRequest {
@@ -1300,6 +1360,36 @@ service TenancyService {
       operation_id: "removeAccessRole"
       summary: "Remove access role"
       description: "Removes a specific role from an access grant. The profile retains access but loses the permissions of this role."
+      tags: "Access"
+    };
+  }
+
+  // InviteMember gives a person, by email or phone, access to a partition
+  // with the given roles. A profile is created for an unknown contact.
+  rpc InviteMember(InviteMemberRequest) returns (InviteMemberResponse) {
+    option (common.v1.method_permissions) = {
+      permissions: [
+        "access_manage",
+        "permission_grant"
+      ]
+    };
+    option (gnostic.openapi.v3.operation) = {
+      operation_id: "inviteMember"
+      summary: "Invite member"
+      description: "Gives the person with this email or phone access to the partition with the given roles. Creates their profile if none exists; replaces their roles if they already have access."
+      tags: "Access"
+    };
+  }
+
+  // SetAccessRoles replaces the role set of an access grant.
+  rpc SetAccessRoles(SetAccessRolesRequest) returns (SetAccessRolesResponse) {
+    option (common.v1.method_permissions) = {
+      permissions: ["permission_grant"]
+    };
+    option (gnostic.openapi.v3.operation) = {
+      operation_id: "setAccessRoles"
+      summary: "Set access roles"
+      description: "Replaces the roles held through an access grant. A partition always keeps at least one owner."
       tags: "Access"
     };
   }
