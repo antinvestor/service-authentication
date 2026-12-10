@@ -210,6 +210,7 @@ func (suite *HandlersTestSuite) TestWorkspaceSelectorEndpoint() {
 			ClientID:         oauthClientResponse.GetData().GetClientId(),
 			ProfileID:        profile.GetId(),
 			LoginChallengeID: "workspace-challenge",
+			SessionID:        "workspace-browser-session",
 		}
 		loginEvent.ID = util.IDString()
 		err = authServer.LoginEventRepo().Create(opCtx, loginEvent)
@@ -223,6 +224,7 @@ func (suite *HandlersTestSuite) TestWorkspaceSelectorEndpoint() {
 			nil,
 		)
 		require.NoError(t, err)
+		req.AddCookie(loginSessionCookie(t, authServer, loginEvent.SessionID))
 
 		resp, err := client.Do(req)
 		require.NoError(t, err)

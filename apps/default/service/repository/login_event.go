@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/antinvestor/service-authentication/apps/default/service/models"
 	"github.com/pitabwire/frame/v3/data"
@@ -115,6 +116,22 @@ func (r *loginEventRepository) GetByOauth2SessionID(ctx context.Context, oauth2S
 		return nil, err
 	}
 	return &loginEvent, nil
+}
+
+// ClaimWorkspaceSelection consumes the login event for a workspace selection
+// with a conditional update: only the first claim affects a row.
+func (r *loginEventRepository) ClaimWorkspaceSelection(ctx context.Context, id string, at time.Time) (bool, error) {
+	if id == "" {
+		return false, errors.New("login event id is required")
+	}
+	result := scopeLoginEventQuery(ctx, r.Pool().DB(ctx, false)).
+		Table("login_events").
+		Where("id = ? AND workspace_selected_at IS NULL", id).
+		UpdateColumn("workspace_selected_at", at)
+	if result.Error != nil {
+		return false, fmt.Errorf("claim workspace selection: %w", result.Error)
+	}
+	return result.RowsAffected == 1, nil
 }
 
 func (r *loginEventRepository) Create(ctx context.Context, loginEvent *models.LoginEvent) error {
