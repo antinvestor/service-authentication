@@ -105,8 +105,20 @@ type AuthenticationConfig struct {
 	// FedCMHydraPublicURL is the Hydra public endpoint (port 4444) used by the
 	// headless driver for server-to-server /oauth2/auth and /oauth2/token calls.
 	// When empty, the driver falls back to Oauth2ServiceURI.
-	FedCMHydraPublicURL    string `envDefault:"" env:"FEDCM_HYDRA_PUBLIC_URL"`
-	FedCMPublicOrigin      string `envDefault:"https://accounts.stawi.org" env:"FEDCM_PUBLIC_ORIGIN"`
+	FedCMHydraPublicURL string `envDefault:"" env:"FEDCM_HYDRA_PUBLIC_URL"`
+	FedCMPublicOrigin   string `envDefault:"https://accounts.stawi.org" env:"FEDCM_PUBLIC_ORIGIN"`
+	// Sign-in page branding when the login's partition sets none (the
+	// partition's branding_* properties in tenancy come first, then the
+	// OAuth client's name, logo and policy links). Terms and privacy fall
+	// back to FEDCM_DEFAULT_TOS_URL / FEDCM_DEFAULT_PRIVACY_URL and the logo
+	// to FEDCM_DEFAULT_ICON_URL.
+	AuthBrandName         string `envDefault:"" env:"AUTH_BRAND_NAME"`
+	AuthBrandWebsiteURL   string `envDefault:"" env:"AUTH_BRAND_WEBSITE_URL"`
+	AuthBrandPrimary      string `envDefault:"" env:"AUTH_BRAND_PRIMARY_COLOUR"`
+	AuthBrandSupportEmail string `envDefault:"" env:"AUTH_BRAND_SUPPORT_EMAIL"`
+	// AuthBrandCacheSeconds is how long a partition's branding is cached.
+	AuthBrandCacheSeconds int `envDefault:"300" env:"AUTH_BRAND_CACHE_SECONDS"`
+
 	FedCMDefaultPrivacyURL string `envDefault:"" env:"FEDCM_DEFAULT_PRIVACY_URL"`
 	FedCMDefaultToSURL     string `envDefault:"" env:"FEDCM_DEFAULT_TOS_URL"`
 	FedCMDefaultIconURL    string `envDefault:"" env:"FEDCM_DEFAULT_ICON_URL"`

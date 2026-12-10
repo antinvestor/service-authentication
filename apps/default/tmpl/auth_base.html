@@ -5,10 +5,35 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Secure authentication portal">
     <meta name="robots" content="noindex, nofollow">
-    <title>{{ template "title" .}} | {{ if .t.page_title_suffix }}{{ .t.page_title_suffix }}{{ else }}Authentication{{ end }}</title>
+    <title>{{ template "title" .}} | {{ if .brand.Name }}{{ .brand.Name }}{{ else if .t.page_title_suffix }}{{ .t.page_title_suffix }}{{ else }}Authentication{{ end }}</title>
 
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/static/css/auth.css?v=2.0.0">
+    {{- with .brandTheme }}{{ if .Primary }}
+    <style>
+        /* The product's own colour (partition branding_primary_colour). */
+        :root {
+            --auth-primary: {{ .Primary }};
+            --auth-primary-hover: {{ .Hover }};
+            --auth-primary-active: {{ .Active }};
+            --auth-info: {{ .Primary }};
+            --auth-focus-ring: 0 0 0 3px {{ .Ring }};
+            --auth-brand-bg: {{ .Ring }};
+            --auth-on-primary: {{ .OnPrimary }};
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --auth-primary: {{ .DarkPrimary }};
+                --auth-primary-hover: {{ .DarkHover }};
+                --auth-primary-active: {{ .DarkActive }};
+                --auth-info: {{ .DarkPrimary }};
+                --auth-focus-ring: 0 0 0 3px {{ .DarkRing }};
+                --auth-on-primary: {{ .DarkOnPrimary }};
+            }
+        }
+        .btn-primary, .btn-primary:hover, .skip-link { color: var(--auth-on-primary); }
+    </style>
+    {{- end }}{{ end }}
 
     <!-- Progressive enhancement: Base styles for no-JS fallback -->
     <noscript>
@@ -94,6 +119,57 @@
             margin: 0;
         }
 
+        .auth-back {
+            display: flex;
+            margin-bottom: 1rem;
+        }
+
+        .auth-back a {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.375rem;
+            min-height: var(--auth-min-touch-target);
+            color: var(--auth-text-secondary);
+            font-size: 0.875rem;
+            text-decoration: none;
+        }
+
+        .auth-back a:hover,
+        .auth-back a:focus-visible {
+            color: var(--auth-text);
+            text-decoration: underline;
+        }
+
+        .auth-brand-logo {
+            display: block;
+            max-height: 48px;
+            max-width: 200px;
+            margin: 0 auto;
+        }
+
+        .auth-brand-name {
+            margin: 0.5rem 0 0;
+            font-size: 1rem;
+            font-weight: 600;
+            color: var(--auth-text);
+            letter-spacing: -0.01em;
+        }
+
+        .auth-brand-context {
+            margin-top: 0.25rem !important;
+            font-size: 0.875rem !important;
+        }
+
+        .auth-legal {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 0.25rem 1rem;
+            margin: 0.5rem 0 0;
+            padding: 0;
+            list-style: none;
+        }
+
         .auth-footer {
             text-align: center;
             padding: 1rem;
@@ -148,17 +224,35 @@
 
     <main id="main-content" role="main">
         <div class="auth-container">
+            {{- if .brand.WebsiteURL }}
+            <nav class="auth-back" aria-label="{{ if .t.aria_back_to_site }}{{ .t.aria_back_to_site }}{{ else }}Back to site{{ end }}">
+                <a href="{{ .brand.WebsiteURL }}" rel="noopener" data-brand-back>
+                    <span aria-hidden="true">&larr;</span>
+                    <span>{{ if .t.link_back_to }}{{ .t.link_back_to }}{{ else }}Back to{{ end }} {{ if .brand.Name }}{{ .brand.Name }}{{ else }}{{ .brand.WebsiteURL }}{{ end }}</span>
+                </a>
+            </nav>
+            {{- end }}
             <div class="auth-brand">
+                {{- if .brand.LogoURL }}
+                <img class="auth-brand-logo" src="{{ .brand.LogoURL }}" alt="{{ if not .brand.Name }}Logo{{ end }}" height="48" referrerpolicy="no-referrer" data-brand-logo>
+                {{- else }}
                 <div class="auth-brand-icon" aria-hidden="true">
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
                         <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="var(--auth-primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                     </svg>
                 </div>
+                {{- end }}
+                {{- if .brand.Name }}
+                <p class="auth-brand-name" data-brand-name>{{ .brand.Name }}</p>
+                {{- end }}
             </div>
             <div class="auth-card">
                 <div class="auth-header">
                     <h1>{{ template "title" .}}</h1>
                     {{ template "subtitle" . }}
+                    {{- if .brand.Name }}
+                    <p class="auth-brand-context">{{ if .t.brand_signing_in_to }}{{ .t.brand_signing_in_to }}{{ else }}You are signing in to{{ end }} <strong>{{ .brand.Name }}</strong></p>
+                    {{- end }}
                 </div>
                 {{template "content" .}}
             </div>
@@ -166,7 +260,17 @@
     </main>
 
     <footer class="auth-footer">
-        <p>{{ if .t.help_contact_support }}{{ .t.help_contact_support }}{{ else }}Need help?{{ end }} <a href="mailto:support@antinvestor.com">{{ if .t.footer_contact_support }}{{ .t.footer_contact_support }}{{ else }}Contact Support{{ end }}</a></p>
+        <p>{{ if .t.help_contact_support }}{{ .t.help_contact_support }}{{ else }}Need help?{{ end }} <a href="mailto:{{ if .brand.SupportEmail }}{{ .brand.SupportEmail }}{{ else }}support@antinvestor.com{{ end }}">{{ if .t.footer_contact_support }}{{ .t.footer_contact_support }}{{ else }}Contact Support{{ end }}</a></p>
+        {{- if or .brand.TermsURL .brand.PrivacyURL }}
+        <ul class="auth-legal">
+            {{- if .brand.TermsURL }}
+            <li><a href="{{ .brand.TermsURL }}" rel="noopener" target="_blank" data-brand-terms>{{ if .t.link_terms }}{{ .t.link_terms }}{{ else }}Terms{{ end }}<span class="sr-only"> ({{ if .t.link_new_tab }}{{ .t.link_new_tab }}{{ else }}opens in a new tab{{ end }})</span></a></li>
+            {{- end }}
+            {{- if .brand.PrivacyURL }}
+            <li><a href="{{ .brand.PrivacyURL }}" rel="noopener" target="_blank" data-brand-privacy>{{ if .t.link_privacy }}{{ .t.link_privacy }}{{ else }}Privacy{{ end }}<span class="sr-only"> ({{ if .t.link_new_tab }}{{ .t.link_new_tab }}{{ else }}opens in a new tab{{ end }})</span></a></li>
+            {{- end }}
+        </ul>
+        {{- end }}
     </footer>
 
     <!-- Pass translations to JavaScript -->

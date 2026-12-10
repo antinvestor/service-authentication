@@ -26,6 +26,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antinvestor/service-authentication/apps/default/service/branding"
+
 	"buf.build/gen/go/antinvestor/device/connectrpc/go/v2/device/v1/devicev1connect"
 	devicev1 "buf.build/gen/go/antinvestor/device/protocolbuffers/go/device/v1"
 	"buf.build/gen/go/antinvestor/notification/connectrpc/go/v2/notification/v1/notificationv1connect"
@@ -72,9 +74,12 @@ type AuthServer struct {
 
 	cacheMan cache.Manager
 
-	profileCli      profilev1connect.ProfileServiceClient
-	deviceCli       devicev1connect.DeviceServiceClient
-	partitionCli    tenancyv1connect.TenancyServiceClient
+	profileCli   profilev1connect.ProfileServiceClient
+	deviceCli    devicev1connect.DeviceServiceClient
+	partitionCli tenancyv1connect.TenancyServiceClient
+	// brandResolver reads partition branding for the sign-in pages.
+	brandResolver   *branding.Resolver
+	brandCacheTTL   time.Duration
 	authContractCli tenancyv2connect.AuthContractServiceClient
 	notificationCli notificationv1connect.NotificationServiceClient
 
@@ -244,6 +249,7 @@ func NewAuthServer(ctx context.Context,
 	h.analytics = telemetry.New(ctx, authConfig.PostHogAPIKey, authConfig.PostHogHost)
 
 	h.setupLoginOptions(authConfig)
+	h.setupBranding(authConfig)
 
 	if terr := h.setupTurnstile(ctx, authConfig); terr != nil {
 		log.WithError(terr).Fatal("Failed to setup Cloudflare Turnstile")
@@ -478,6 +484,7 @@ func (h *AuthServer) buildTranslationMap(ctx context.Context, req *http.Request)
 		"error_max_resends", "error_resend_wait", "error_resend_failed", "error_unable_resend", "error_network",
 		"aria_resend_wait", "aria_seconds_remaining", "aria_can_resend", "aria_sending_code",
 		"footer_contact_support", "code_404",
+		"aria_back_to_site", "link_back_to", "brand_signing_in_to", "link_terms", "link_privacy", "link_new_tab",
 	}
 
 	for _, key := range keys {

@@ -233,6 +233,25 @@ one = "No pudimos confirmar que eres humano. Completa la verificación de seguri
 [error_turnstile_unavailable]
 one = "La verificación de seguridad no está disponible temporalmente. Inténtalo de nuevo en un momento."
 
+# Partition branding
+[aria_back_to_site]
+one = "Volver al sitio"
+
+[link_back_to]
+one = "Volver a"
+
+[brand_signing_in_to]
+one = "Estás iniciando sesión en"
+
+[link_terms]
+one = "Términos"
+
+[link_privacy]
+one = "Privacidad"
+
+[link_new_tab]
+one = "se abre en una pestaña nueva"
+
 # Phone sign-in availability
 [label_email]
 one = "Correo electrónico"

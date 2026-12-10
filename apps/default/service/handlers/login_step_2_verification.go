@@ -52,6 +52,7 @@ func (h *AuthServer) VerificationEndpointShow(rw http.ResponseWriter, req *http.
 	initialCooldown := 30 // seconds
 	resendsLeft := 3
 
+	partitionID := ""
 	// Validate login event exists and get resend info
 	if loginEventID != "" {
 		loginEvent, err := h.getLoginEventFromCache(ctx, loginEventID)
@@ -64,6 +65,9 @@ func (h *AuthServer) VerificationEndpointShow(rw http.ResponseWriter, req *http.
 			}
 		}
 
+		if loginEvent != nil {
+			partitionID = loginEvent.PartitionID
+		}
 		// Calculate resends left from login event properties
 		if loginEvent != nil && loginEvent.Properties != nil {
 			resendCount := getResendCount(loginEvent.Properties)
@@ -91,6 +95,7 @@ func (h *AuthServer) VerificationEndpointShow(rw http.ResponseWriter, req *http.
 	payload["contact_type"] = contactType
 	payload["initial_cooldown"] = initialCooldown
 	payload["resends_left"] = resendsLeft
+	addBrandPayload(payload, h.signInBranding(ctx, partitionID, nil))
 
 	if errorMsg != "" {
 		payload["error"] = errorMsg

@@ -233,6 +233,25 @@ one = "Hatukuweza kuthibitisha kuwa wewe ni binadamu. Tafadhali kamilisha ukaguz
 [error_turnstile_unavailable]
 one = "Ukaguzi wa usalama haupatikani kwa sasa. Tafadhali jaribu tena baada ya muda mfupi."
 
+# Partition branding
+[aria_back_to_site]
+one = "Rudi kwenye tovuti"
+
+[link_back_to]
+one = "Rudi"
+
+[brand_signing_in_to]
+one = "Unaingia kwenye"
+
+[link_terms]
+one = "Masharti"
+
+[link_privacy]
+one = "Faragha"
+
+[link_new_tab]
+one = "inafunguka kwenye kichupo kipya"
+
 # Phone sign-in availability
 [label_email]
 one = "Barua pepe"

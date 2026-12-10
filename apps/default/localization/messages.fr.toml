@@ -233,6 +233,25 @@ one = "Nous n'avons pas pu confirmer que vous êtes humain. Veuillez effectuer l
 [error_turnstile_unavailable]
 one = "La vérification de sécurité est temporairement indisponible. Veuillez réessayer dans un instant."
 
+# Partition branding
+[aria_back_to_site]
+one = "Retour au site"
+
+[link_back_to]
+one = "Retour à"
+
+[brand_signing_in_to]
+one = "Vous vous connectez à"
+
+[link_terms]
+one = "Conditions"
+
+[link_privacy]
+one = "Confidentialité"
+
+[link_new_tab]
+one = "s'ouvre dans un nouvel onglet"
+
 # Phone sign-in availability
 [label_email]
 one = "E-mail"

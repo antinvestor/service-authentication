@@ -357,6 +357,8 @@ func (h *AuthServer) LoginEndpointShow(rw http.ResponseWriter, req *http.Request
 	payload["error"] = h.loginErrorMessage(ctx, req, req.URL.Query().Get("error"))
 
 	maps.Copy(payload, h.loginOptions)
+	loginClient := getLogReq.GetClient()
+	addBrandPayload(payload, h.signInBranding(ctx, loginEvent.PartitionID, &loginClient))
 	phoneComingSoon := !phoneLoginAvailableForLogin(h.config, loginEvent.PartitionID)
 	payload[loginPayloadPhoneLoginComingSoon] = phoneComingSoon
 	if phoneComingSoon && req.URL.Query().Get("error") == loginErrorPhoneUnavailable {
