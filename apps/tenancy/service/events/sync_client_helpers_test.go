@@ -96,6 +96,31 @@ func (s *SyncClientHelpersTestSuite) TestEnsurePublicPlatformAudiences_EmptyBase
 	s.Equal(in, ensurePublicPlatformAudiences(in, ""))
 }
 
+func (s *SyncClientHelpersTestSuite) TestEnsureAdminConsoleAudiences() {
+	base := "https://api.example.test"
+	paths := []string{"/checkout", "notification", "/checkout"}
+	cases := []struct {
+		name       string
+		properties data.JSONMap
+		want       []string
+	}{
+		{name: "flag true", properties: data.JSONMap{"admin_console": true}, want: []string{
+			base + "/matching", base + "/tenancy", base + "/checkout", base + "/notification",
+		}},
+		{name: "flag string true", properties: data.JSONMap{"admin_console": "true"}, want: []string{
+			base + "/matching", base + "/tenancy", base + "/checkout", base + "/notification",
+		}},
+		{name: "flag false", properties: data.JSONMap{"admin_console": false}, want: []string{base + "/matching"}},
+		{name: "no flag", properties: data.JSONMap{}, want: []string{base + "/matching"}},
+		{name: "no properties", want: []string{base + "/matching"}},
+	}
+	for _, tc := range cases {
+		cl := &models.Client{Properties: tc.properties}
+		got := ensureAdminConsoleAudiences([]string{base + "/matching"}, cl, base, paths)
+		s.Equal(tc.want, got, tc.name)
+	}
+}
+
 func (s *SyncClientHelpersTestSuite) TestGetStringSlice_EmptyString() {
 	m := data.JSONMap{"types": ""}
 	s.Nil(getStringSlice(m, "types"))

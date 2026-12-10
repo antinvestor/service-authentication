@@ -76,7 +76,7 @@ func (suite *HydraClientServiceNameTestSuite) TestClientSyncRecordsServiceNameIn
 	require.NoError(t, deps.ClientRepo.Create(saCtx, cl))
 
 	handler := events.NewClientSynchronizationEventHandler(
-		ctx, cfg, hydraCli, deps.ClientRepo, deps.OAuthRecipientRepo, deps.ServiceAccountRepo,
+		ctx, cfg, hydraCli, deps.ClientRepo, deps.OAuthRecipientRepo, deps.ServiceAccountRepo, deps.Server.AdminManifestRepo,
 	)
 	// The sync event may carry profile_id already; the service name must
 	// still be resolved from the service account record.
@@ -96,4 +96,71 @@ func (suite *HydraClientServiceNameTestSuite) TestClientSyncRecordsServiceNameIn
 	require.NoError(t, json.Unmarshal(body, &hydraClient))
 	require.Equal(t, "service_identity", hydraClient.Metadata["service_name"])
 	require.Equal(t, profileID, hydraClient.Metadata["profile_id"])
+}
+
+// TestAdminConsoleClientGetsRegisteredAdminAudiences checks that a public
+// client flagged admin_console is synced to Hydra with the tenancy audience
+// and the audience of every service with a registered admin manifest, and
+// that an unflagged client gets neither.
+func (suite *HydraClientServiceNameTestSuite) TestAdminConsoleClientGetsRegisteredAdminAudiences() {
+	t := suite.T()
+	ctx, svc, deps := suite.CreateService(t, definition.NewDependancyOption("hydra_admin_console", util.RandomAlphaNumericString(8), nil))
+	ctx = security.SkipTenancyChecksOnClaims(ctx)
+	cfg, ok := svc.Config().(*aconfig.TenancyConfig)
+	require.True(t, ok)
+	base := cfg.GetOauth2AudienceBaseURL()
+	require.NotEmpty(t, base)
+
+	_, _, err := deps.Server.AdminManifestRepo.Upsert(ctx, &models.ServiceAdminManifest{
+		Service:       "service_admintest",
+		Manifest:      data.JSONMap{"schemaVersion": 1.0, "service": "service_admintest", "audiencePath": "/admintest"},
+		Procedures:    data.JSONMap{},
+		SchemaVersion: 1,
+		ContentHash:   util.RandomAlphaNumericString(64),
+	})
+	require.NoError(t, err)
+
+	hydraCli := client.NewManager(t.Context())
+	defer hydraCli.Close()
+	handler := events.NewClientSynchronizationEventHandler(
+		ctx, cfg, hydraCli, deps.ClientRepo, deps.OAuthRecipientRepo, deps.ServiceAccountRepo, deps.Server.AdminManifestRepo,
+	)
+	appCtx := suite.WithAuthClaims(ctx, "tenant-ac", "partition-ac", "profile-ac")
+
+	audiencesAfterSync := func(properties data.JSONMap) []string {
+		clientID := "admin-console-" + util.RandomAlphaNumericString(8)
+		cl := &models.Client{
+			Name:                    clientID,
+			ClientID:                clientID,
+			Type:                    "public",
+			GrantTypes:              data.JSONMap{"types": []any{"authorization_code", "refresh_token"}},
+			RedirectURIs:            data.JSONMap{"uris": []any{"https://admin.example.test/callback"}},
+			Scopes:                  "openid offline_access",
+			TokenEndpointAuthMethod: "none",
+			Properties:              properties,
+		}
+		cl.GenID(appCtx)
+		require.NoError(t, deps.ClientRepo.Create(appCtx, cl))
+		payload := map[string]any{"id": cl.GetID()}
+		require.NoError(t, handler.Execute(ctx, &payload))
+
+		url := fmt.Sprintf("%s/admin/clients/%s", cfg.GetOauth2ServiceAdminURI(), clientID)
+		resp, invokeErr := hydraCli.Invoke(ctx, http.MethodGet, url, nil, nil)
+		require.NoError(t, invokeErr)
+		body, readErr := resp.ToContent(ctx)
+		require.NoError(t, readErr)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "hydra client: %s", body)
+		var hydraClient struct {
+			Audience []string `json:"audience"`
+		}
+		require.NoError(t, json.Unmarshal(body, &hydraClient))
+		return hydraClient.Audience
+	}
+
+	adminAudiences := audiencesAfterSync(data.JSONMap{"admin_console": true})
+	require.Contains(t, adminAudiences, base+"/admintest")
+	require.Contains(t, adminAudiences, base+"/tenancy")
+
+	plainAudiences := audiencesAfterSync(data.JSONMap{})
+	require.NotContains(t, plainAudiences, base+"/admintest")
 }

@@ -104,7 +104,7 @@ func (s *SetupOnlyBootstrapTestSuite) TestRunSetupBootstrap_RemovesRetiredAccoun
 		// Client sync, as /_internal/sync/clients re-queues it, deletes the
 		// Hydra clients and records it, so they are not re-queued again.
 		handler := events.NewClientSynchronizationEventHandler(
-			ctx, cfg, hydraCli, deps.ClientRepo, deps.OAuthRecipientRepo, deps.ServiceAccountRepo,
+			ctx, cfg, hydraCli, deps.ClientRepo, deps.OAuthRecipientRepo, deps.ServiceAccountRepo, deps.Server.AdminManifestRepo,
 		)
 		for _, cl := range pending {
 			payload := map[string]any{"id": cl.GetID()}

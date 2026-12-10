@@ -42,6 +42,7 @@ type ClientSyncEvent struct {
 	clientRepository    repository.ClientRepository
 	recipientRepository repository.OAuthClientRecipientRepository
 	serviceAccountRepo  repository.ServiceAccountRepository
+	adminManifestRepo   repository.ServiceAdminManifestRepository
 }
 
 func NewClientSynchronizationEventHandler(
@@ -51,6 +52,7 @@ func NewClientSynchronizationEventHandler(
 	clientRepo repository.ClientRepository,
 	recipientRepo repository.OAuthClientRecipientRepository,
 	saRepo repository.ServiceAccountRepository,
+	adminManifestRepo repository.ServiceAdminManifestRepository,
 ) fevents.EventI {
 	return &ClientSyncEvent{
 		cfg:                 cfg,
@@ -58,6 +60,7 @@ func NewClientSynchronizationEventHandler(
 		clientRepository:    clientRepo,
 		recipientRepository: recipientRepo,
 		serviceAccountRepo:  saRepo,
+		adminManifestRepo:   adminManifestRepo,
 	}
 }
 
@@ -127,7 +130,16 @@ func (e *ClientSyncEvent) Execute(ictx context.Context, payload any) error {
 		}
 	}
 
-	err = SyncClientOnHydra(ctx, e.cfg, e.cli, e.clientRepository, e.recipientRepository, cl, profileID, serviceName)
+	var adminAudiencePaths []string
+	if cl.Type == "public" && adminConsoleClient(cl) && e.adminManifestRepo != nil {
+		adminAudiencePaths, err = AdminAudiencePaths(ctx, e.adminManifestRepo)
+		if err != nil {
+			return fmt.Errorf("load admin audiences for client %s: %w", cl.GetID(), err)
+		}
+	}
+
+	err = SyncClientOnHydra(ctx, e.cfg, e.cli, e.clientRepository, e.recipientRepository, cl, profileID, serviceName,
+		adminAudiencePaths)
 	if err != nil {
 		if isPermanentError(err) {
 			logger.WithError(err).Warn("permanent error syncing client to Hydra — skipping")
@@ -150,6 +162,7 @@ func SyncClientOnHydra(
 	cl *models.Client,
 	profileID string,
 	serviceName string,
+	adminAudiencePaths []string,
 ) error {
 	hydraBaseURL := cfg.GetOauth2ServiceAdminURI()
 	hydraURL := fmt.Sprintf("%s/admin/clients", hydraBaseURL)
@@ -209,6 +222,12 @@ func SyncClientOnHydra(
 	// See docs/adr/0002-product-peer-mesh-not-per-tenant-grants.md § user baseline.
 	if cl.Type == "public" {
 		audiences = ensurePublicPlatformAudiences(audiences, baseURL)
+	}
+	// An admin console client (properties.admin_console=true) also gets the
+	// audience of every service with a registered admin manifest. Keto still
+	// decides every call, so the audiences grant nothing on their own.
+	if cl.Type == "public" {
+		audiences = ensureAdminConsoleAudiences(audiences, cl, baseURL, adminAudiencePaths)
 	}
 
 	// Build payload
@@ -366,6 +385,49 @@ var publicPlatformAudiencePaths = []string{ //nolint:gochecknoglobals // stable 
 // hand-maintaining oauth_client_recipients for every SPA.
 func ensurePublicPlatformAudiences(audiences []string, audienceBaseURL string) []string {
 	return ensureAudiencePaths(audiences, audienceBaseURL, publicPlatformAudiencePaths...)
+}
+
+// adminConsoleProperty flags a public OAuth client as an admin console.
+const adminConsoleProperty = "admin_console"
+
+func adminConsoleClient(cl *models.Client) bool {
+	if cl == nil || cl.Properties == nil {
+		return false
+	}
+	switch v := cl.Properties[adminConsoleProperty].(type) {
+	case bool:
+		return v
+	case string:
+		return strings.EqualFold(strings.TrimSpace(v), "true")
+	}
+	return false
+}
+
+// ensureAdminConsoleAudiences adds, for an admin console client, the tenancy
+// audience (ListAdminManifests) and the given admin audience paths.
+func ensureAdminConsoleAudiences(
+	audiences []string, cl *models.Client, audienceBaseURL string, adminAudiencePaths []string,
+) []string {
+	if !adminConsoleClient(cl) {
+		return audiences
+	}
+	return ensureAudiencePaths(audiences, audienceBaseURL, append([]string{"/tenancy"}, adminAudiencePaths...)...)
+}
+
+// AdminAudiencePaths lists the audience paths of every service with a
+// registered admin manifest.
+func AdminAudiencePaths(ctx context.Context, repo repository.ServiceAdminManifestRepository) ([]string, error) {
+	manifests, err := repo.ListAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(manifests))
+	for _, manifest := range manifests {
+		if path, ok := manifest.Manifest["audiencePath"].(string); ok && strings.TrimSpace(path) != "" {
+			paths = append(paths, path)
+		}
+	}
+	return paths, nil
 }
 
 // ensureAudiencePaths appends each {base}{path} that is not already present.
