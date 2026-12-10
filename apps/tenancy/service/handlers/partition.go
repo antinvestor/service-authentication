@@ -28,7 +28,6 @@ import (
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/events"
-	"github.com/pitabwire/frame/v3/security"
 )
 
 type TenancyServer struct {
@@ -157,6 +156,7 @@ func (prtSrv *TenancyServer) CreatePartition(
 	); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	partition, err := prtSrv.PartitionBusiness.CreatePartition(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -170,6 +170,7 @@ func (prtSrv *TenancyServer) GetPartition(
 	if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionPartitionView, req.GetId(), "id"); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	partition, err := prtSrv.PartitionBusiness.GetPartition(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -183,6 +184,7 @@ func (prtSrv *TenancyServer) GetPartitionParents(
 	if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionPartitionView, req.GetId(), "id"); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	parents, err := prtSrv.PartitionBusiness.GetPartitionParents(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -202,8 +204,9 @@ func (prtSrv *TenancyServer) UpdatePartition(
 	if err := prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionPartitionManage, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	if req.GetProperties() != nil {
-		current, err := prtSrv.PartitionRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), req.GetId())
+		current, err := prtSrv.PartitionRepo.GetByID(ctx, req.GetId())
 		if err != nil {
 			return nil, prtSrv.toAPIError(err)
 		}
@@ -226,6 +229,7 @@ func (prtSrv *TenancyServer) CreatePartitionRole(
 	if err := prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionRolesManage, req.GetPartitionId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	partition, err := prtSrv.PartitionBusiness.CreatePartitionRole(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -240,6 +244,7 @@ func (prtSrv *TenancyServer) ListPartitionRole(
 	if err := prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionRolesManage, req.GetPartitionId()); err != nil {
 		return prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	resp, err := prtSrv.PartitionBusiness.ListPartitionRoles(ctx, req)
 	if err != nil {
 		return prtSrv.toAPIError(err)
@@ -253,6 +258,7 @@ func (prtSrv *TenancyServer) UpdatePartitionRole(
 	if err := prtSrv.authorizePartitionRole(ctx, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	role, err := prtSrv.PartitionBusiness.UpdatePartitionRole(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -266,6 +272,7 @@ func (prtSrv *TenancyServer) RemovePartition(
 	if err := prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionPartitionManage, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	err := prtSrv.PartitionBusiness.RemovePartition(ctx, req.GetId())
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -279,6 +286,7 @@ func (prtSrv *TenancyServer) RemovePartitionRole(
 	if err := prtSrv.authorizePartitionRole(ctx, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	err := prtSrv.PartitionBusiness.RemovePartitionRole(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -291,9 +299,9 @@ func (prtSrv *TenancyServer) RemovePartitionRole(
 // authorizePartitionRole authorises role_manage over the partition that owns
 // roleID.
 func (prtSrv *TenancyServer) authorizePartitionRole(ctx context.Context, roleID string) error {
-	role, err := prtSrv.PartitionRoleRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), roleID)
+	role, err := prtSrv.PartitionRoleRepo.GetByID(authorityLookup(ctx), roleID)
 	if err != nil {
-		return err
+		return prtSrv.partitionAuthz.missing(ctx, authz.PermissionRolesManage, roleID, err)
 	}
 	return prtSrv.partitionAuthz.authorizePartition(ctx, authz.PermissionRolesManage, role.PartitionID)
 }

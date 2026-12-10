@@ -57,6 +57,7 @@ func (s *AuthContractServer) CreateOAuthClient(
 	if err := s.parent.authorizeOnPartition(ctx, authz.PermissionClientManage, request.GetPartitionId(), "partition_id"); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	response, err := s.business.CreateOAuthClient(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -71,6 +72,7 @@ func (s *AuthContractServer) GetOAuthClient(
 	if err := s.parent.authorizeOnClient(ctx, authz.PermissionClientView, request.GetId(), request.GetClientId()); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	client, err := s.business.GetOAuthClient(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -91,6 +93,7 @@ func (s *AuthContractServer) ListOAuthClients(
 	if authzErr != nil {
 		return nil, s.parent.toAPIError(authzErr)
 	}
+	ctx = authorizedScope(ctx)
 	clients, err := s.business.ListOAuthClients(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -105,6 +108,7 @@ func (s *AuthContractServer) UpdateOAuthClient(
 	if err := s.parent.authorizeOnClient(ctx, authz.PermissionClientManage, request.GetId(), ""); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	client, err := s.business.UpdateOAuthClient(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -119,6 +123,7 @@ func (s *AuthContractServer) RemoveOAuthClient(
 	if err := s.parent.authorizeOnClient(ctx, authz.PermissionClientManage, request.GetId(), ""); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	if err := s.business.RemoveOAuthClient(ctx, request.GetId()); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
@@ -132,6 +137,7 @@ func (s *AuthContractServer) CreateServiceAccount(
 	if err := s.parent.authorizeOnPartition(ctx, authz.PermissionServiceAccountManage, request.GetPartitionId(), "partition_id"); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	response, err := s.business.CreateServiceAccount(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -146,6 +152,7 @@ func (s *AuthContractServer) GetServiceAccount(
 	if err := s.parent.authorizeOnServiceAccount(ctx, authz.PermissionServiceAccountView, request.GetId(), request.GetClientId()); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	serviceAccount, err := s.business.GetServiceAccount(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -160,6 +167,7 @@ func (s *AuthContractServer) ListServiceAccounts(
 	if err := s.parent.authorizeOnPartition(ctx, authz.PermissionServiceAccountView, request.GetPartitionId(), "partition_id"); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	serviceAccounts, err := s.business.ListServiceAccounts(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -174,6 +182,7 @@ func (s *AuthContractServer) UpdateServiceAccount(
 	if err := s.parent.authorizeOnServiceAccount(ctx, authz.PermissionServiceAccountManage, request.GetId(), ""); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	serviceAccount, err := s.business.UpdateServiceAccount(ctx, request)
 	if err != nil {
 		return nil, s.parent.toAPIError(err)
@@ -188,6 +197,7 @@ func (s *AuthContractServer) RemoveServiceAccount(
 	if err := s.parent.authorizeOnServiceAccount(ctx, authz.PermissionServiceAccountManage, request.GetId(), ""); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	if err := s.business.RemoveServiceAccount(ctx, request.GetId()); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
@@ -201,6 +211,7 @@ func (s *AuthContractServer) ReconcileServiceAccountAuthorization(
 	if err := s.parent.authorizeOnServiceAccount(ctx, authz.PermissionServiceAccountManage, request.GetId(), ""); err != nil {
 		return nil, s.parent.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	generation, err := s.business.ReconcileServiceAccountAuthorization(ctx, request.GetId())
 	if err != nil {
 		return nil, s.parent.toAPIError(err)

@@ -30,6 +30,7 @@ func (prtSrv *TenancyServer) CreatePage(
 	if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionPagesManage, req.GetPartitionId(), "partition_id"); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	page, err := prtSrv.PageBusiness.CreatePage(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -57,6 +58,7 @@ func (prtSrv *TenancyServer) listPage(
 	if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionPagesView, req.GetPartitionId(), "partition_id"); err != nil {
 		return nil, err
 	}
+	ctx = authorizedScope(ctx)
 	pages, err := prtSrv.PageBusiness.ListPages(ctx, req.GetPartitionId())
 	if err != nil {
 		return nil, err
@@ -71,6 +73,7 @@ func (prtSrv *TenancyServer) UpdatePage(
 	if err := prtSrv.authorizeOnPage(ctx, authz.PermissionPagesManage, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	page, err := prtSrv.PageBusiness.UpdatePage(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -82,9 +85,18 @@ func (prtSrv *TenancyServer) GetPage(
 	ctx context.Context,
 	req *tenancyv1.GetPageRequest,
 ) (*tenancyv1.GetPageResponse, error) {
-	if err := prtSrv.authorizeOnPartition(ctx, authz.PermissionPagesView, req.GetPartitionId(), "partition_id"); err != nil {
-		return nil, prtSrv.toAPIError(err)
+	// The page is read by page_id when one is sent, else by partition_id and
+	// name: whichever identifier the read uses is the one authorised.
+	var authzErr error
+	if req.GetPageId() != "" {
+		authzErr = prtSrv.authorizeOnPage(ctx, authz.PermissionPagesView, req.GetPageId())
+	} else {
+		authzErr = prtSrv.authorizeOnPartition(ctx, authz.PermissionPagesView, req.GetPartitionId(), "page_id or partition_id")
 	}
+	if authzErr != nil {
+		return nil, prtSrv.toAPIError(authzErr)
+	}
+	ctx = authorizedScope(ctx)
 	page, err := prtSrv.PageBusiness.GetPage(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
@@ -99,6 +111,7 @@ func (prtSrv *TenancyServer) RemovePage(
 	if err := prtSrv.authorizeOnPage(ctx, authz.PermissionPagesManage, req.GetId()); err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
+	ctx = authorizedScope(ctx)
 	err := prtSrv.PageBusiness.RemovePage(ctx, req)
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)

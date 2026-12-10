@@ -343,11 +343,19 @@ func (s *HandlerTestSuite) TestGetPartition_NotFound() {
 			tenantID := util.IDString()
 			ctx = s.seedOwner(ctx, svc, tenantID, tenantID, profileID)
 
+			// A tenant owner is refused as it would be for another tenant's
+			// partition: lookups outside its tenancy reveal nothing.
 			req := &tenancyv1.GetPartitionRequest{Id: "nonexistent"}
 			resp, err := deps.Server.GetPartition(ctx, req)
 
 			s.Require().Nil(resp)
 			s.Require().Error(err)
+			s.Require().Equal(connect.CodePermissionDenied, connect.CodeOf(err))
+
+			// Platform authority learns that the partition does not exist.
+			platformCtx := s.seedPlatformAdmin(ctx, svc, util.IDString())
+			resp, err = deps.Server.GetPartition(platformCtx, req)
+			s.Require().Nil(resp)
 			s.Require().Equal(connect.CodeNotFound, connect.CodeOf(err))
 		})
 	})

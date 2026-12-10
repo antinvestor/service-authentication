@@ -225,8 +225,9 @@ func (pb *partitionBusiness) CreatePartition(
 
 	parentID := strings.TrimSpace(request.GetParentId())
 	if parentID != "" {
-		// Parent lookup uses the caller's tenancy scope. Cross-tenant parents
-		// either 404 under RLS or fail the explicit tenant match below.
+		// The handler authorised the parent (its partitionAuthorizer refuses a
+		// parent outside tenantID) before widening the scope; the tenant
+		// match is checked again here for every caller of this method.
 		parent, parentErr := pb.partitionRepo.GetByID(ctx, parentID)
 		if parentErr != nil {
 			return nil, fmt.Errorf("parent partition not found: %w", parentErr)
@@ -259,8 +260,8 @@ func (pb *partitionBusiness) CreatePartition(
 	// Creating a partition is an administrative write into the target
 	// tenant's scope: the row is stamped with the tenant being extended,
 	// not the caller's own tenancy, so the insert must run on the system
-	// path. Authorisation is enforced upstream (Keto) and the scoped
-	// GetByID above proved the caller can see the target tenant.
+	// path. Authorisation is enforced upstream: the handler authorised the
+	// caller on the parent or the tenant (Keto) before this runs.
 	err = pb.partitionRepo.Create(security.SkipTenancyChecksOnClaims(ctx), partition)
 	if err != nil {
 		return nil, err
