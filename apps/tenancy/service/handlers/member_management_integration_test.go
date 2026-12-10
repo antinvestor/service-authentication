@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -312,6 +313,93 @@ func (s *MemberManagementTestSuite) TestLastOwner_IsKept() {
 		AccessId: sole.GetId(), Roles: []string{authz.RoleAdmin}})
 	s.Require().NoError(err)
 	s.Equal([]string{authz.RoleAdmin}, resp.GetAccess().GetRoles())
+}
+
+// Two owners demoting each other at once: one demotion wins, the other is
+// refused, and the partition keeps an owner.
+func (s *MemberManagementTestSuite) TestLastOwner_ConcurrentDemotionsKeepOne() {
+	for round := range 5 {
+		s.Run(fmt.Sprintf("round %d", round), func() {
+			partition := s.newPartition()
+			operator := s.platformOperator()
+			_, first := s.member(partition, authz.RoleOwner)
+			_, second := s.member(partition, authz.RoleOwner)
+
+			errs := make([]error, 2)
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			for i, access := range []*tenancyv1.AccessObject{first, second} {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					_, errs[i] = s.srv().SetAccessRoles(operator, &tenancyv1.SetAccessRolesRequest{
+						AccessId: access.GetId(), Roles: []string{authz.RoleAdmin}})
+				}()
+			}
+			close(start)
+			wg.Wait()
+
+			succeeded := 0
+			for _, err := range errs {
+				if err == nil {
+					succeeded++
+					continue
+				}
+				s.Equal(connect.CodeFailedPrecondition, connect.CodeOf(err), err.Error())
+				s.Contains(err.Error(), "at least one owner")
+			}
+			s.Equal(1, succeeded, "exactly one demotion succeeds")
+			owners, err := s.SuiteDeps.AccessRoleRepo.CountAccessesWithRole(s.skip(), partition.GetID(), authz.RoleOwner, "")
+			s.Require().NoError(err)
+			s.Equal(int64(1), owners)
+		})
+	}
+}
+
+// RemoveAccess and RemoveAccessRole race a demotion the same way.
+func (s *MemberManagementTestSuite) TestLastOwner_ConcurrentRemovalsKeepOne() {
+	partition := s.newPartition()
+	operator := s.platformOperator()
+	_, first := s.member(partition, authz.RoleOwner)
+	_, second := s.member(partition, authz.RoleOwner)
+	ownerRole := s.accessRoleID(second.GetId(), authz.RoleOwner)
+
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	calls := []func() error{
+		func() error {
+			_, err := s.srv().RemoveAccess(operator, &tenancyv1.RemoveAccessRequest{Id: first.GetId()})
+			return err
+		},
+		func() error {
+			_, err := s.srv().RemoveAccessRole(operator, &tenancyv1.RemoveAccessRoleRequest{Id: ownerRole})
+			return err
+		},
+	}
+	for i, call := range calls {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs[i] = call()
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	failed := 0
+	for _, err := range errs {
+		if err != nil {
+			failed++
+			s.Equal(connect.CodeFailedPrecondition, connect.CodeOf(err), err.Error())
+		}
+	}
+	s.Equal(1, failed, "exactly one removal is refused")
+	owners, err := s.SuiteDeps.AccessRoleRepo.CountAccessesWithRole(s.skip(), partition.GetID(), authz.RoleOwner, "")
+	s.Require().NoError(err)
+	s.Equal(int64(1), owners)
 }
 
 func (s *MemberManagementTestSuite) TestPartitionAdmin_CannotTouchAnotherPartition() {

@@ -20,6 +20,7 @@ import (
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/datastore"
+	"github.com/pitabwire/frame/v3/security"
 )
 
 func Migrate(
@@ -50,6 +51,13 @@ func Migrate(
 		&models.ServiceAccountAuthorizationPermission{},
 		&models.ServiceAccountAppliedTuple{},
 		&models.ServiceAccountProfileBinding{},
+	}
+
+	dedupeCtx := security.SkipTenancyChecksOnClaims(ctx)
+	// Duplicate partition role names would stop AutoMigrate from building
+	// the unique index; merge them first.
+	if _, err := DedupePartitionRoles(dedupeCtx, pool.DB(dedupeCtx, false)); err != nil {
+		return err
 	}
 
 	return dbManager.Migrate(ctx, pool, migrationPath, migrationModels...)

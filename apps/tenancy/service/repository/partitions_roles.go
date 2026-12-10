@@ -21,6 +21,7 @@ import (
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/frame/v3/workerpool"
+	"gorm.io/gorm/clause"
 )
 
 type partitionRoleRepository struct {
@@ -49,6 +50,25 @@ func (pr *partitionRoleRepository) GetByPartitionAndNames(ctx context.Context, p
 	partitionRoles := make([]*models.PartitionRole, 0)
 	err := pr.Pool().DB(ctx, true).Find(&partitionRoles, "partition_id = ? AND name IN ?", partitionID, names).Error
 	return partitionRoles, err
+}
+
+func (pr *partitionRoleRepository) CreateOrGet(
+	ctx context.Context, role *models.PartitionRole,
+) (*models.PartitionRole, error) {
+	result := pr.Pool().DB(ctx, false).Clauses(clause.OnConflict{DoNothing: true}).Create(role)
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected == 1 {
+		return role, nil
+	}
+	existing := &models.PartitionRole{}
+	err := pr.Pool().DB(ctx, false).
+		First(existing, "partition_id = ? AND name = ?", role.PartitionID, role.Name).Error
+	if err != nil {
+		return nil, err
+	}
+	return existing, nil
 }
 
 func NewPartitionRoleRepository(ctx context.Context, dbPool pool.Pool, workMan workerpool.Manager) PartitionRoleRepository {

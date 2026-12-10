@@ -230,12 +230,13 @@ func (mb *memberBusiness) RemoveAccessRole(
 	if err != nil {
 		return err
 	}
-	if len(roles) == 1 && roles[0].Name == authz.RoleOwner {
-		if err = mb.guardOwnerLoss(ctx, access, authority); err != nil {
-			return err
-		}
+	if len(roles) != 1 || roles[0].Name != authz.RoleOwner {
+		return mb.deps.Access.RemoveAccessRole(ctx, req)
 	}
-	return mb.deps.Access.RemoveAccessRole(ctx, req)
+	if err = mb.retireOwnerRoles(ctx, access, []string{accessRole.GetID()}, authority); err != nil {
+		return err
+	}
+	return mb.deleteOwnerTuples(ctx, access)
 }
 
 func (mb *memberBusiness) RemoveAccess(
@@ -246,32 +247,112 @@ func (mb *memberBusiness) RemoveAccess(
 		return err
 	}
 	audit.WithTarget(ctx, access.ProfileID)
-	held, err := mb.deps.AccessRoleRepo.RoleNamesByAccessIDs(ctx, []string{access.GetID()})
+	ownerRoleIDs, err := mb.ownerAccessRoleIDs(ctx, access)
 	if err != nil {
-		return fmt.Errorf("load access roles: %w", err)
+		return err
 	}
-	if slices.Contains(held[access.GetID()], authz.RoleOwner) {
-		if err = mb.guardOwnerLoss(ctx, access, authority); err != nil {
+	if len(ownerRoleIDs) > 0 {
+		// The owner role goes first, under the last-owner guard; the rest of
+		// the access is then removed as usual.
+		if err = mb.retireOwnerRoles(ctx, access, ownerRoleIDs, authority); err != nil {
+			return err
+		}
+		if err = mb.deleteOwnerTuples(ctx, access); err != nil {
 			return err
 		}
 	}
 	return mb.deps.Access.RemoveAccess(ctx, req)
 }
 
-// guardOwnerLoss refuses taking the owner role from access unless the caller
-// manages owners and another owner remains.
-func (mb *memberBusiness) guardOwnerLoss(ctx context.Context, access *models.Access, authority MemberAuthority) error {
+// maxOwnerRetireAttempts bounds the retries when concurrent owner changes
+// keep moving the partition's owners version.
+const maxOwnerRetireAttempts = 5
+
+// retireOwnerRoles takes the owner role (the given access-role rows) from
+// access. The caller must manage owners, and another owner must remain. The
+// check and the delete are made safe against concurrent owner changes by a
+// conditional bump of the partition's owners version: read the version, check
+// another owner remains, then delete only if the version is unchanged. A
+// concurrent change that won moves the version, so this one re-reads and
+// re-checks.
+func (mb *memberBusiness) retireOwnerRoles(
+	ctx context.Context, access *models.Access, accessRoleIDs []string, authority MemberAuthority,
+) error {
 	if !authority.ManagesOwners {
 		return ownerDenied()
 	}
-	others, err := mb.deps.AccessRoleRepo.CountAccessesWithRole(ctx, access.PartitionID, authz.RoleOwner, access.GetID())
-	if err != nil {
-		return fmt.Errorf("count partition owners: %w", err)
+	for range maxOwnerRetireAttempts {
+		partition, err := mb.deps.PartitionRepo.GetByID(ctx, access.PartitionID)
+		if err != nil {
+			return err
+		}
+		others, err := mb.deps.AccessRoleRepo.CountAccessesWithRole(ctx, access.PartitionID, authz.RoleOwner, access.GetID())
+		if err != nil {
+			return fmt.Errorf("count partition owners: %w", err)
+		}
+		if others == 0 {
+			return lastOwner()
+		}
+		retired, err := mb.deps.AccessRoleRepo.RetireOwnerRoles(ctx, access.PartitionID, partition.OwnersVersion, accessRoleIDs)
+		if err != nil {
+			return fmt.Errorf("retire owner role: %w", err)
+		}
+		if retired {
+			return nil
+		}
 	}
-	if others == 0 {
-		return connect.NewError(connect.CodeFailedPrecondition, "a partition must keep at least one owner")
+	return connect.NewError(connect.CodeAborted, "the partition's owners changed concurrently; retry")
+}
+
+func (mb *memberBusiness) ownerAccessRoleIDs(ctx context.Context, access *models.Access) ([]string, error) {
+	accessRoles, err := mb.deps.AccessRoleRepo.GetByAccessID(ctx, access.GetID())
+	if err != nil {
+		return nil, fmt.Errorf("load access roles: %w", err)
+	}
+	roleIDs := make([]string, 0, len(accessRoles))
+	for _, accessRole := range accessRoles {
+		roleIDs = append(roleIDs, accessRole.PartitionRoleID)
+	}
+	roles, err := mb.deps.PartitionRoleRepo.GetRolesByID(ctx, roleIDs...)
+	if err != nil {
+		return nil, fmt.Errorf("load partition roles: %w", err)
+	}
+	owner := map[string]bool{}
+	for _, role := range roles {
+		owner[role.GetID()] = role.Name == authz.RoleOwner
+	}
+	var ids []string
+	for _, accessRole := range accessRoles {
+		if owner[accessRole.PartitionRoleID] {
+			ids = append(ids, accessRole.GetID())
+		}
+	}
+	return ids, nil
+}
+
+// deleteOwnerTuples removes the owner role's Keto tuples from access, keeping
+// what its remaining roles need.
+func (mb *memberBusiness) deleteOwnerTuples(ctx context.Context, access *models.Access) error {
+	if mb.deps.EventsManager == nil {
+		return nil
+	}
+	kept, err := mb.deps.AccessRoleRepo.RoleNamesByAccessIDs(ctx, []string{access.GetID()})
+	if err != nil {
+		return fmt.Errorf("load remaining access roles: %w", err)
+	}
+	namespaces, err := mb.deps.ServiceNamespaceRepo.ListAll(ctx)
+	if err != nil {
+		return fmt.Errorf("list service namespaces: %w", err)
+	}
+	tuples := RemovedRoleTuples(access, []string{authz.RoleOwner}, kept[access.GetID()], namespaces)
+	if emitErr := mb.deps.EventsManager.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); emitErr != nil {
+		util.Log(ctx).WithError(emitErr).WithField("access_id", access.GetID()).Warn("failed to emit owner tuple delete")
 	}
 	return nil
+}
+
+func lastOwner() error {
+	return connect.NewError(connect.CodeFailedPrecondition, "a partition must keep at least one owner")
 }
 
 func ownerDenied() error {
@@ -398,8 +479,16 @@ func (mb *memberBusiness) replaceRoles(
 	if change.OwnerChanged() && !authority.ManagesOwners {
 		return nil, ownerDenied()
 	}
+	var ownerRoleIDs []string
 	if slices.Contains(change.Remove, authz.RoleOwner) {
-		if err = mb.guardOwnerLoss(ctx, access, authority); err != nil {
+		for _, accessRole := range accessRoles {
+			if nameByRoleID[accessRole.PartitionRoleID] == authz.RoleOwner {
+				ownerRoleIDs = append(ownerRoleIDs, accessRole.GetID())
+			}
+		}
+		// Owner goes first, under the last-owner guard, before anything else
+		// changes.
+		if err = mb.retireOwnerRoles(ctx, access, ownerRoleIDs, authority); err != nil {
 			return nil, err
 		}
 	}
@@ -416,7 +505,8 @@ func (mb *memberBusiness) replaceRoles(
 		}
 	}
 	for _, accessRole := range accessRoles {
-		if slices.Contains(change.Remove, nameByRoleID[accessRole.PartitionRoleID]) {
+		if slices.Contains(change.Remove, nameByRoleID[accessRole.PartitionRoleID]) &&
+			!slices.Contains(ownerRoleIDs, accessRole.GetID()) {
 			if err = mb.deps.AccessRoleRepo.Delete(ctx, accessRole.GetID()); err != nil {
 				return nil, fmt.Errorf("remove role %s: %w", nameByRoleID[accessRole.PartitionRoleID], err)
 			}
@@ -442,11 +532,11 @@ func (mb *memberBusiness) ensurePartitionRole(
 	if err != nil || role != nil {
 		return role, err
 	}
-	role = &models.PartitionRole{
+	role, err = mb.deps.PartitionRoleRepo.CreateOrGet(ctx, &models.PartitionRole{
 		Name:      name,
 		BaseModel: data.BaseModel{TenantID: partition.TenantID, PartitionID: partition.GetID()},
-	}
-	if err = mb.deps.PartitionRoleRepo.Create(ctx, role); err != nil {
+	})
+	if err != nil {
 		return nil, fmt.Errorf("create partition role %s: %w", name, err)
 	}
 	return role, nil

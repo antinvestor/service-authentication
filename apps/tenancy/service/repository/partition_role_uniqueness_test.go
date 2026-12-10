@@ -1,0 +1,130 @@
+// Copyright 2023-2026 Ant Investor Ltd
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package repository_test
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
+	"github.com/jackc/pgx/v5"
+	"github.com/pitabwire/frame/v3/data"
+	"github.com/pitabwire/frame/v3/frametests/definition"
+	"github.com/pitabwire/util"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+)
+
+// A partition role name is unique among a partition's live roles; creating
+// one that exists returns the existing row, also under concurrent creates.
+func (s *PartitionRoleRepositoryTestSuite) TestCreateOrGet_ReturnsTheLiveRole() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, _, deps := s.CreateService(t, dep)
+		repo := deps.PartitionRoleRepo
+		partitionID := util.IDString()
+		newRole := func() *models.PartitionRole {
+			return &models.PartitionRole{Name: "moderator", BaseModel: data.BaseModel{PartitionID: partitionID}}
+		}
+
+		const writers = 8
+		ids := make([]string, writers)
+		errs := make([]error, writers)
+		var wg sync.WaitGroup
+		for i := range writers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				role, err := repo.CreateOrGet(ctx, newRole())
+				errs[i] = err
+				if err == nil {
+					ids[i] = role.GetID()
+				}
+			}()
+		}
+		wg.Wait()
+		for i := range writers {
+			s.Require().NoError(errs[i])
+			s.Equal(ids[0], ids[i], "every writer gets the same role")
+		}
+
+		roles, err := repo.GetByPartitionAndNames(ctx, partitionID, []string{"moderator"})
+		s.Require().NoError(err)
+		s.Len(roles, 1)
+
+		s.Require().Error(repo.Create(ctx, newRole()), "a plain duplicate insert is refused by the index")
+
+		// A deleted role frees the name.
+		s.Require().NoError(repo.Delete(ctx, ids[0]))
+		again, err := repo.CreateOrGet(ctx, newRole())
+		s.Require().NoError(err)
+		s.NotEqual(ids[0], again.GetID())
+	})
+}
+
+// DedupePartitionRoles merges live duplicates onto one role per name,
+// repointing access roles, and is idempotent.
+func (s *PartitionRoleRepositoryTestSuite) TestDedupePartitionRoles() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, _, deps := s.CreateService(t, dep)
+		conn, err := pgx.Connect(ctx, deps.AdminDSN)
+		s.Require().NoError(err)
+		defer func() { _ = conn.Close(ctx) }()
+
+		// Production before the index: duplicates exist.
+		_, err = conn.Exec(ctx, `DROP INDEX `+repository.PartitionRoleNameIndex)
+		s.Require().NoError(err)
+		partitionID := util.IDString()
+		roleIDs := []string{util.IDString(), util.IDString(), util.IDString()}
+		accessRoleIDs := []string{util.IDString(), util.IDString(), util.IDString()}
+		accessID := util.IDString()
+		for i, roleID := range roleIDs {
+			_, err = conn.Exec(ctx, `INSERT INTO partition_roles (id, tenant_id, partition_id, name, version, created_at, modified_at)
+				VALUES ($1, 't', $2, 'admin', 1, now(), now())`, roleID, partitionID)
+			s.Require().NoError(err)
+			_, err = conn.Exec(ctx, `INSERT INTO access_roles (id, tenant_id, partition_id, access_id, partition_role_id, version, created_at, modified_at)
+				VALUES ($1, 't', $2, $3, $4, 1, now(), now())`, accessRoleIDs[i], partitionID, accessID, roleID)
+			s.Require().NoError(err)
+		}
+		other := util.IDString()
+		_, err = conn.Exec(ctx, `INSERT INTO partition_roles (id, tenant_id, partition_id, name, version, created_at, modified_at)
+			VALUES ($1, 't', $2, 'member', 1, now(), now())`, other, partitionID)
+		s.Require().NoError(err)
+
+		db, err := gorm.Open(postgres.Open(deps.AdminDSN), &gorm.Config{})
+		s.Require().NoError(err)
+		merged, err := repository.DedupePartitionRoles(context.Background(), db)
+		s.Require().NoError(err)
+		s.Equal(2, merged)
+
+		var live []string
+		s.Require().NoError(db.Table("partition_roles").Where("partition_id = ? AND deleted_at IS NULL", partitionID).
+			Order("id").Pluck("id", &live).Error)
+		s.ElementsMatch([]string{roleIDs[0], other}, live, "the oldest admin survives, member untouched")
+
+		var pointed []string
+		s.Require().NoError(db.Table("access_roles").Where("access_id = ? AND deleted_at IS NULL", accessID).
+			Pluck("partition_role_id", &pointed).Error)
+		s.Equal([]string{roleIDs[0]}, pointed, "access roles repointed to the survivor, duplicates retired")
+
+		merged, err = repository.DedupePartitionRoles(context.Background(), db)
+		s.Require().NoError(err)
+		s.Zero(merged, "a re-run changes nothing")
+
+		// The unique index can now be created.
+		s.Require().NoError(db.Migrator().CreateIndex(&models.PartitionRole{}, repository.PartitionRoleNameIndex))
+	})
+}

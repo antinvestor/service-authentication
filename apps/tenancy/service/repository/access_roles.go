@@ -16,11 +16,13 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/frame/v3/workerpool"
+	"gorm.io/gorm"
 )
 
 type accessRoleRepository struct {
@@ -77,6 +79,35 @@ func (ar *accessRoleRepository) CountAccessesWithRole(
 		Distinct("accesses.id").
 		Count(&count).Error
 	return count, err
+}
+
+func (ar *accessRoleRepository) RetireOwnerRoles(
+	ctx context.Context,
+	partitionID string,
+	expectedVersion int64,
+	accessRoleIDs []string,
+) (bool, error) {
+	retired := false
+	err := ar.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+		bump := tx.Table("partitions").
+			Where("id = ? AND owners_version = ? AND deleted_at IS NULL", partitionID, expectedVersion).
+			UpdateColumn("owners_version", gorm.Expr("owners_version + 1"))
+		if bump.Error != nil {
+			return bump.Error
+		}
+		if bump.RowsAffected != 1 {
+			return nil
+		}
+		now := time.Now().UTC()
+		if err := tx.Table("access_roles").
+			Where("id IN ? AND deleted_at IS NULL", accessRoleIDs).
+			UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now}).Error; err != nil {
+			return err
+		}
+		retired = true
+		return nil
+	})
+	return retired, err
 }
 
 func NewAccessRoleRepository(ctx context.Context, dbPool pool.Pool, workMan workerpool.Manager) AccessRoleRepository {

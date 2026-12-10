@@ -44,6 +44,9 @@ type PartitionRoleRepository interface {
 	GetDefaultByPartitionID(ctx context.Context, partitionID string) ([]*models.PartitionRole, error)
 	GetRolesByID(ctx context.Context, id ...string) ([]*models.PartitionRole, error)
 	GetByPartitionAndNames(ctx context.Context, partitionID string, names []string) ([]*models.PartitionRole, error)
+	// CreateOrGet inserts role, or returns the partition's live role with the
+	// same name when one exists (the unique index decides).
+	CreateOrGet(ctx context.Context, role *models.PartitionRole) (*models.PartitionRole, error)
 }
 
 type PageRepository interface {
@@ -68,6 +71,11 @@ type AccessRoleRepository interface {
 	// CountAccessesWithRole counts the partition's live accesses, other than
 	// excludeAccessID, that hold the named role.
 	CountAccessesWithRole(ctx context.Context, partitionID, roleName, excludeAccessID string) (int64, error)
+	// RetireOwnerRoles soft-deletes the access roles only if the partition's
+	// owners version is still expectedVersion, bumping it in the same short
+	// transaction. It reports false, changing nothing, when another owner
+	// change got there first.
+	RetireOwnerRoles(ctx context.Context, partitionID string, expectedVersion int64, accessRoleIDs []string) (bool, error)
 }
 
 type ClientRepository interface {
