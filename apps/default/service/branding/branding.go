@@ -21,6 +21,7 @@ package branding
 
 import (
 	"context"
+	"errors"
 	"net/mail"
 	"net/url"
 	"regexp"
@@ -31,6 +32,7 @@ import (
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"github.com/pitabwire/frame/v3/cache"
 	"github.com/pitabwire/util"
+	"golang.org/x/sync/singleflight"
 )
 
 // Partition property keys.
@@ -187,6 +189,7 @@ type PartitionGetter interface {
 // failed lookup is logged, cached briefly and answered with no branding:
 // the sign-in page never fails because branding could not be read.
 type Resolver struct {
+	flight singleflight.Group
 	getter PartitionGetter
 	cache  cache.Cache[string, cached]
 	ttl    time.Duration
@@ -219,8 +222,20 @@ func (r *Resolver) Partition(ctx context.Context, partitionID string) Branding {
 			return hit.Branding
 		}
 	}
+	// One tenancy read per partition at a time: concurrent misses share it.
+	v, _, _ := r.flight.Do(partitionID, func() (any, error) {
+		return r.lookup(ctx, partitionID), nil
+	})
+	b, _ := v.(Branding)
+	return b
+}
+
+func (r *Resolver) lookup(ctx context.Context, partitionID string) Branding {
 	p, err := r.getter.GetPartition(ctx, partitionID)
-	if err != nil || p == nil {
+	if err == nil && p == nil {
+		err = errors.New("partition not found")
+	}
+	if err != nil {
 		if ctx.Err() == nil {
 			util.Log(ctx).WithError(err).WithField("partition_id", partitionID).
 				Warn("branding: partition lookup failed; sign-in pages use the defaults")

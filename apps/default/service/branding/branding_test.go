@@ -18,6 +18,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,4 +128,54 @@ func TestResolverCachesAndNeverFails(t *testing.T) {
 		var nilResolver *branding.Resolver
 		require.Equal(t, branding.Branding{}, nilResolver.Partition(ctx, "p1"))
 	})
+}
+
+func TestThemeFor(t *testing.T) {
+	require.Equal(t, branding.Theme{}, branding.ThemeFor("green"))
+
+	stawi := branding.ThemeFor("#0F8534")
+	require.Equal(t, "#0f8534", stawi.Primary)
+	require.Equal(t, "#ffffff", stawi.OnPrimary, "white reads on the Stawi green")
+	require.Regexp(t, `^#[0-9a-f]{6}$`, stawi.Hover)
+	require.Regexp(t, `^#[0-9a-f]{6}$`, stawi.DarkPrimary)
+	require.NotEqual(t, stawi.Primary, stawi.Hover)
+	require.Equal(t, "#111827", stawi.DarkOnPrimary, "the lighter dark-mode green takes dark text")
+
+	yellow := branding.ThemeFor("#ffd400")
+	require.Equal(t, "#111827", yellow.OnPrimary, "a light brand colour gets dark text")
+	navy := branding.ThemeFor("#0b1f4d")
+	require.Equal(t, "#ffffff", navy.OnPrimary)
+}
+
+type slowGetter struct {
+	calls   atomic.Int32
+	release chan struct{}
+}
+
+func (g *slowGetter) GetPartition(context.Context, string) (*tenancyv1.PartitionObject, error) {
+	g.calls.Add(1)
+	<-g.release
+	return &tenancyv1.PartitionObject{Name: "Stawi CV"}, nil
+}
+
+func TestResolverSharesOneLookupPerPartition(t *testing.T) {
+	g := &slowGetter{release: make(chan struct{})}
+	r := branding.NewResolver(g, cache.NewInMemoryCache(), time.Minute)
+	var wg sync.WaitGroup
+	results := make(chan branding.Branding, 8)
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results <- r.Partition(t.Context(), "p1")
+		}()
+	}
+	require.Eventually(t, func() bool { return g.calls.Load() == 1 }, time.Second, 5*time.Millisecond)
+	close(g.release)
+	wg.Wait()
+	close(results)
+	for b := range results {
+		require.Equal(t, "Stawi CV", b.Name)
+	}
+	require.Equal(t, int32(1), g.calls.Load())
 }

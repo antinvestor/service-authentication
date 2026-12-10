@@ -38,11 +38,11 @@ func stawiBrand() branding.Branding {
 
 func TestLoginPageShowsPartitionBranding(t *testing.T) {
 	payload := baseLoginPayload()
-	payload[payloadBrand] = stawiBrand()
+	addBrandPayload(payload, stawiBrand())
 	html := renderLoginPage(t, payload)
 
 	require.Contains(t, html, `<title>Sign In | Stawi CV</title>`)
-	require.Contains(t, html, `src="https://stawicv.com/images/leaf-mark.svg" alt="Stawi CV"`)
+	require.Contains(t, html, `src="https://stawicv.com/images/leaf-mark.svg" alt=""`, "the name follows the logo; it is not read twice")
 	require.Contains(t, html, `data-brand-name>Stawi CV</p>`)
 	require.Contains(t, html, `href="https://stawicv.com/" rel="noopener" data-brand-back`)
 	require.Contains(t, html, "Back to Stawi CV")
@@ -51,6 +51,8 @@ func TestLoginPageShowsPartitionBranding(t *testing.T) {
 	require.Contains(t, html, `mailto:hello@stawicv.com`)
 	require.Contains(t, html, "You are signing in to <strong>Stawi CV</strong>")
 	require.Contains(t, html, "--auth-primary: #0f8534")
+	require.NotContains(t, html, "-mix(", "plain colours for older phone browsers")
+	require.Contains(t, html, "opens in a new tab")
 }
 
 func TestLoginPageWithoutBrandingKeepsTheGenericLook(t *testing.T) {
@@ -67,7 +69,7 @@ func TestLoginPageWithoutBrandingKeepsTheGenericLook(t *testing.T) {
 
 func TestLoginPageBrandingIsEscaped(t *testing.T) {
 	payload := baseLoginPayload()
-	payload[payloadBrand] = branding.Branding{Name: `<script>alert(1)</script>`, Primary: `red;}</style><script>x</script>`}
+	addBrandPayload(payload, branding.Branding{Name: `<script>alert(1)</script>`, Primary: `red;}</style><script>x</script>`})
 	html := renderLoginPage(t, payload)
 	require.NotContains(t, html, "<script>alert(1)</script>")
 	require.NotContains(t, html, "</style><script>x</script>")

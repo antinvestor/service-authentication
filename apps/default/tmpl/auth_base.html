@@ -9,27 +9,31 @@
 
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/static/css/auth.css?v=2.0.0">
-    {{- if .brand.Primary }}
+    {{- with .brandTheme }}{{ if .Primary }}
     <style>
         /* The product's own colour (partition branding_primary_colour). */
         :root {
-            --auth-primary: {{ .brand.Primary }};
-            --auth-primary-hover: color-mix(in srgb, {{ .brand.Primary }} 85%, black);
-            --auth-primary-active: color-mix(in srgb, {{ .brand.Primary }} 72%, black);
-            --auth-info: {{ .brand.Primary }};
-            --auth-focus-ring: 0 0 0 3px color-mix(in srgb, {{ .brand.Primary }} 35%, transparent);
-            --auth-brand-bg: color-mix(in srgb, {{ .brand.Primary }} 10%, transparent);
+            --auth-primary: {{ .Primary }};
+            --auth-primary-hover: {{ .Hover }};
+            --auth-primary-active: {{ .Active }};
+            --auth-info: {{ .Primary }};
+            --auth-focus-ring: 0 0 0 3px {{ .Ring }};
+            --auth-brand-bg: {{ .Ring }};
+            --auth-on-primary: {{ .OnPrimary }};
         }
         @media (prefers-color-scheme: dark) {
             :root {
-                --auth-primary: color-mix(in srgb, {{ .brand.Primary }} 70%, white);
-                --auth-primary-hover: color-mix(in srgb, {{ .brand.Primary }} 55%, white);
-                --auth-primary-active: {{ .brand.Primary }};
-                --auth-focus-ring: 0 0 0 3px color-mix(in srgb, {{ .brand.Primary }} 45%, transparent);
+                --auth-primary: {{ .DarkPrimary }};
+                --auth-primary-hover: {{ .DarkHover }};
+                --auth-primary-active: {{ .DarkActive }};
+                --auth-info: {{ .DarkPrimary }};
+                --auth-focus-ring: 0 0 0 3px {{ .DarkRing }};
+                --auth-on-primary: {{ .DarkOnPrimary }};
             }
         }
+        .btn-primary, .btn-primary:hover, .skip-link { color: var(--auth-on-primary); }
     </style>
-    {{- end }}
+    {{- end }}{{ end }}
 
     <!-- Progressive enhancement: Base styles for no-JS fallback -->
     <noscript>
@@ -230,7 +234,7 @@
             {{- end }}
             <div class="auth-brand">
                 {{- if .brand.LogoURL }}
-                <img class="auth-brand-logo" src="{{ .brand.LogoURL }}" alt="{{ .brand.Name }}" height="48" referrerpolicy="no-referrer" data-brand-logo>
+                <img class="auth-brand-logo" src="{{ .brand.LogoURL }}" alt="{{ if not .brand.Name }}Logo{{ end }}" height="48" referrerpolicy="no-referrer" data-brand-logo>
                 {{- else }}
                 <div class="auth-brand-icon" aria-hidden="true">
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
@@ -260,10 +264,10 @@
         {{- if or .brand.TermsURL .brand.PrivacyURL }}
         <ul class="auth-legal">
             {{- if .brand.TermsURL }}
-            <li><a href="{{ .brand.TermsURL }}" rel="noopener" target="_blank" data-brand-terms>{{ if .t.link_terms }}{{ .t.link_terms }}{{ else }}Terms{{ end }}</a></li>
+            <li><a href="{{ .brand.TermsURL }}" rel="noopener" target="_blank" data-brand-terms>{{ if .t.link_terms }}{{ .t.link_terms }}{{ else }}Terms{{ end }}<span class="sr-only"> ({{ if .t.link_new_tab }}{{ .t.link_new_tab }}{{ else }}opens in a new tab{{ end }})</span></a></li>
             {{- end }}
             {{- if .brand.PrivacyURL }}
-            <li><a href="{{ .brand.PrivacyURL }}" rel="noopener" target="_blank" data-brand-privacy>{{ if .t.link_privacy }}{{ .t.link_privacy }}{{ else }}Privacy{{ end }}</a></li>
+            <li><a href="{{ .brand.PrivacyURL }}" rel="noopener" target="_blank" data-brand-privacy>{{ if .t.link_privacy }}{{ .t.link_privacy }}{{ else }}Privacy{{ end }}<span class="sr-only"> ({{ if .t.link_new_tab }}{{ .t.link_new_tab }}{{ else }}opens in a new tab{{ end }})</span></a></li>
             {{- end }}
         </ul>
         {{- end }}

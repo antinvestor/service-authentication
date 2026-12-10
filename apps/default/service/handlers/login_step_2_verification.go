@@ -95,7 +95,7 @@ func (h *AuthServer) VerificationEndpointShow(rw http.ResponseWriter, req *http.
 	payload["contact_type"] = contactType
 	payload["initial_cooldown"] = initialCooldown
 	payload["resends_left"] = resendsLeft
-	payload[payloadBrand] = h.signInBranding(ctx, partitionID, nil)
+	addBrandPayload(payload, h.signInBranding(ctx, partitionID, nil))
 
 	if errorMsg != "" {
 		payload["error"] = errorMsg

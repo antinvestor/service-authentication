@@ -33,6 +33,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/antinvestor/common/v3"
 	"github.com/antinvestor/common/v3/connection"
+	"github.com/antinvestor/common/v3/connection/options"
 	"github.com/antinvestor/common/v3/permissions"
 	aconfig "github.com/antinvestor/service-authentication/apps/default/config"
 	"github.com/antinvestor/service-authentication/apps/default/service/events"
@@ -155,6 +156,15 @@ func main() {
 
 	srv := handlers.NewAuthServer(ctx, sm, &cfg, cacheManager, loginRepo, loginEventRepo, externalIdentityRepo, profileCli, deviceCli, partitionCli, authContractCli, notificationCli, localizationMan)
 	srv.SetEventsManager(svc.EventsManager())
+	// Sign-in page branding reads tenancy on a cache miss while the page
+	// renders: its own client, with a short timeout, so a slow tenancy
+	// costs a page at most that long (the page then renders unbranded).
+	if brandingCli, berr := setupBrandingPartitionClient(ctx, cfg); berr != nil {
+		log.WithError(berr).Warn("branding: tenancy client not set up; sign-in pages use the platform branding")
+		srv.UseBrandingTenancyClient(nil)
+	} else {
+		srv.UseBrandingTenancyClient(brandingCli)
+	}
 
 	// Setup Connect RPC handler for login history API
 	loginHistorySrv := loginhistory.NewLoginHistoryServer(loginEventRepo, loginRepo).WithGenesisProofs(srv)
@@ -305,6 +315,29 @@ func setupPartitionClient(
 		WorkloadAPITargetPath: cfg.TenancyServiceWorkloadAPITargetPath,
 		ServiceID:             servicecatalog.ServiceTenancy,
 	}, tenancyv1connect.NewTenancyServiceClient)
+}
+
+// brandingTenancyHTTPTimeout bounds the sign-in page's partition branding
+// read (a cache miss on the page render path).
+const brandingTenancyHTTPTimeout = 1500 * time.Millisecond
+
+// httpTimeoutOption sets the client-level HTTP timeout of a common client.
+type httpTimeoutOption time.Duration
+
+func (o httpTimeoutOption) Apply(s *common.DialSettings) {
+	s.HTTPDialOpts = append(s.HTTPDialOpts, options.WithHTTPTimeout(time.Duration(o)))
+}
+
+// setupBrandingPartitionClient is the tenancy client the sign-in pages read
+// partition branding with.
+func setupBrandingPartitionClient(
+	ctx context.Context,
+	cfg aconfig.AuthenticationConfig) (tenancyv1connect.TenancyServiceClient, error) {
+	return connection.NewServiceClient(ctx, &cfg, common.ServiceTarget{
+		Endpoint:              cfg.TenancyServiceURI,
+		WorkloadAPITargetPath: cfg.TenancyServiceWorkloadAPITargetPath,
+		ServiceID:             servicecatalog.ServiceTenancy,
+	}, tenancyv1connect.NewTenancyServiceClient, httpTimeoutOption(brandingTenancyHTTPTimeout))
 }
 
 func setupAuthContractClient(

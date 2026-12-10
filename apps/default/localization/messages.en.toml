@@ -259,3 +259,6 @@ one = "Terms"
 
 [link_privacy]
 one = "Privacy"
+
+[link_new_tab]
+one = "opens in a new tab"

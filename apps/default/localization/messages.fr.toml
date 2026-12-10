@@ -248,3 +248,6 @@ one = "Conditions"
 
 [link_privacy]
 one = "Confidentialité"
+
+[link_new_tab]
+one = "s'ouvre dans un nouvel onglet"

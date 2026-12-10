@@ -248,3 +248,6 @@ one = "Términos"
 
 [link_privacy]
 one = "Privacidad"
+
+[link_new_tab]
+one = "se abre en una pestaña nueva"

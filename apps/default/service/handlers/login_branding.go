@@ -16,8 +16,10 @@ package handlers
 
 import (
 	"context"
+	"fmt"
 	"time"
 
+	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	hydraclientgo "github.com/ory/hydra-client-go/v25"
 
@@ -25,8 +27,17 @@ import (
 	"github.com/antinvestor/service-authentication/apps/default/service/branding"
 )
 
-// payloadBrand is the template key of the sign-in page branding.
-const payloadBrand = "brand"
+// Template keys of the sign-in page branding and its derived colours.
+const (
+	payloadBrand      = "brand"
+	payloadBrandTheme = "brandTheme"
+)
+
+// addBrandPayload puts b and its colours on a page payload.
+func addBrandPayload(payload map[string]any, b branding.Branding) {
+	payload[payloadBrand] = b
+	payload[payloadBrandTheme] = branding.ThemeFor(b.Primary)
+}
 
 // partitionGetterFunc adapts AuthServer.getPartition to branding.PartitionGetter.
 type partitionGetterFunc func(ctx context.Context, partitionID string) (*tenancyv1.PartitionObject, error)
@@ -35,15 +46,28 @@ func (f partitionGetterFunc) GetPartition(ctx context.Context, partitionID strin
 	return f(ctx, partitionID)
 }
 
-// setupBranding wires the partition branding resolver (tenancy, cached in
-// the shared cache).
+// setupBranding wires the partition branding resolver over the general
+// tenancy client; main replaces it with UseBrandingTenancyClient (a client
+// with a short timeout, as the read sits on the page render path).
 func (h *AuthServer) setupBranding(cfg *aconfig.AuthenticationConfig) {
+	h.brandCacheTTL = time.Duration(cfg.AuthBrandCacheSeconds) * time.Second
+	h.UseBrandingTenancyClient(h.partitionCli)
+}
+
+// UseBrandingTenancyClient reads partition branding through cli (nil: no
+// partition branding, the client and platform branding still apply).
+func (h *AuthServer) UseBrandingTenancyClient(cli tenancyv1connect.TenancyServiceClient) {
 	var getter branding.PartitionGetter
-	if h.partitionCli != nil {
-		getter = partitionGetterFunc(h.getPartition)
+	if cli != nil {
+		getter = partitionGetterFunc(func(ctx context.Context, partitionID string) (*tenancyv1.PartitionObject, error) {
+			resp, err := cli.GetPartition(ctx, &tenancyv1.GetPartitionRequest{Id: partitionID})
+			if err != nil {
+				return nil, fmt.Errorf("get partition %q: %w", partitionID, err)
+			}
+			return resp.GetData(), nil
+		})
 	}
-	h.brandResolver = branding.NewResolver(getter, h.rawSharedCache(),
-		time.Duration(cfg.AuthBrandCacheSeconds)*time.Second)
+	h.brandResolver = branding.NewResolver(getter, h.rawSharedCache(), h.brandCacheTTL)
 }
 
 // defaultBranding is the platform's branding from configuration.

@@ -79,6 +79,7 @@ type AuthServer struct {
 	partitionCli tenancyv1connect.TenancyServiceClient
 	// brandResolver reads partition branding for the sign-in pages.
 	brandResolver   *branding.Resolver
+	brandCacheTTL   time.Duration
 	authContractCli tenancyv2connect.AuthContractServiceClient
 	notificationCli notificationv1connect.NotificationServiceClient
 
@@ -483,7 +484,7 @@ func (h *AuthServer) buildTranslationMap(ctx context.Context, req *http.Request)
 		"error_max_resends", "error_resend_wait", "error_resend_failed", "error_unable_resend", "error_network",
 		"aria_resend_wait", "aria_seconds_remaining", "aria_can_resend", "aria_sending_code",
 		"footer_contact_support", "code_404",
-		"aria_back_to_site", "link_back_to", "brand_signing_in_to", "link_terms", "link_privacy",
+		"aria_back_to_site", "link_back_to", "brand_signing_in_to", "link_terms", "link_privacy", "link_new_tab",
 	}
 
 	for _, key := range keys {
