@@ -243,3 +243,19 @@ one = "The security check is temporarily unavailable. Please try again in a mome
 
 [error_account_not_allowed]
 one = "This account cannot log in through the web interface."
+
+# Partition branding
+[aria_back_to_site]
+one = "Back to site"
+
+[link_back_to]
+one = "Back to"
+
+[brand_signing_in_to]
+one = "You are signing in to"
+
+[link_terms]
+one = "Terms"
+
+[link_privacy]
+one = "Privacy"

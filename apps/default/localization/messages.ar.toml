@@ -232,3 +232,19 @@ one = "تعذّر علينا التأكد من أنك إنسان. يرجى إك�
 
 [error_turnstile_unavailable]
 one = "التحقق الأمني غير متاح مؤقتًا. يرجى المحاولة مرة أخرى بعد قليل."
+
+# Partition branding
+[aria_back_to_site]
+one = "العودة إلى الموقع"
+
+[link_back_to]
+one = "العودة إلى"
+
+[brand_signing_in_to]
+one = "أنت تسجّل الدخول إلى"
+
+[link_terms]
+one = "الشروط"
+
+[link_privacy]
+one = "الخصوصية"

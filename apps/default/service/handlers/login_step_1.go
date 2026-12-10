@@ -357,6 +357,8 @@ func (h *AuthServer) LoginEndpointShow(rw http.ResponseWriter, req *http.Request
 	payload["error"] = h.loginErrorMessage(ctx, req, req.URL.Query().Get("error"))
 
 	maps.Copy(payload, h.loginOptions)
+	loginClient := getLogReq.GetClient()
+	payload[payloadBrand] = h.signInBranding(ctx, loginEvent.PartitionID, &loginClient)
 	h.addTurnstilePayload(payload, turnstile.ActionLogin)
 
 	log.WithFields(map[string]any{
