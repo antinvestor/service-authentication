@@ -18,6 +18,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -60,6 +62,21 @@ func NewMicrosoftProvider(
 
 func (m *MicrosoftProvider) Name() string {
 	return "microsoft"
+}
+
+// ReauthAuthCodeURL asks Microsoft to re-authenticate the person:
+// prompt=login and max_age.
+func (m *MicrosoftProvider) ReauthAuthCodeURL(state, challenge, nonce string, maxAge time.Duration) string {
+	opts := []oauth2.AuthCodeOption{
+		oauth2.SetAuthURLParam("code_challenge", challenge),
+		oauth2.SetAuthURLParam("code_challenge_method", "S256"),
+		oauth2.SetAuthURLParam("prompt", "login"),
+		oauth2.SetAuthURLParam("max_age", strconv.FormatInt(int64(maxAge/time.Second), 10)),
+	}
+	if nonce != "" {
+		opts = append(opts, oauth2.SetAuthURLParam("nonce", nonce))
+	}
+	return m.oauth2.AuthCodeURL(state, opts...)
 }
 
 func (m *MicrosoftProvider) AuthCodeURL(state, challenge, nonce string) string {
@@ -133,6 +150,7 @@ func (m *MicrosoftProvider) CompleteLogin(
 	picture, _ := claims["picture"].(string)
 
 	return &AuthenticatedUser{
+		AuthTime:  IDTokenAuthTime(claims),
 		Contact:   email,
 		Name:      name,
 		AvatarURL: picture,

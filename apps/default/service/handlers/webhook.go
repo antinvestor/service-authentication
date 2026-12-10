@@ -344,17 +344,24 @@ func selectFinalClaims(accessTokenClaims, deepNestedClaims, extClaims, extraClai
 // github.com/antinvestor/common/freshlogin to gate risky actions.
 const claimAuthTime = "auth_time"
 
-// nonInteractiveLoginACRs are the acr values this service accepts logins
-// with when no credential was presented: the remember-me cookie
-// ("remembered"), a Hydra session skip ("session_refresh"), our own FedCM IdP
-// session ("fedcm") and a workspace resume without a verified credential
-// ("workspace_select"). Hydra still records such a login's authenticated_at as
-// the accept time, so it must never count as a fresh login.
-var nonInteractiveLoginACRs = map[string]bool{
-	"remembered":       true,
-	"session_refresh":  true,
-	"fedcm":            true,
-	"workspace_select": true,
+// Login acrs. Only a login whose acr is in freshLoginACRs proves the person
+// authenticated at the time Hydra records, so only those tokens carry
+// auth_time. Every other acr — remember-me, session skips, our own FedCM, ID
+// token exchange ("native"), provider logins without a verified-fresh
+// auth_time, and any auth source a workspace resume forwards — gets none.
+const (
+	// acrCredential is a login with a verification code (email/phone OTP).
+	acrCredential = "2_factor"
+	// acrProviderVerified is a provider login whose verified id_token
+	// auth_time is no older than the login request (minus clock skew).
+	acrProviderVerified = "provider_verified"
+	// acrProviderUnverified is any other provider login.
+	acrProviderUnverified = "provider_unverified"
+)
+
+var freshLoginACRs = map[string]bool{
+	acrCredential:       true,
+	acrProviderVerified: true,
 }
 
 // withLoginAuthTime returns a copy of claims whose auth_time is the login
@@ -362,8 +369,8 @@ var nonInteractiveLoginACRs = map[string]bool{
 // session.id_token.id_token_claims.auth_time (RFC 3339). Hydra restores the
 // same value on refresh, so a refreshed token keeps the original login time.
 // A value carried in the session extras alone is never trusted: without a
-// login time from Hydra, or for a login made without credentials (see
-// nonInteractiveLoginACRs), the claim is left out and fresh-login checks fail
+// login time from Hydra, or for a login whose acr is not a credential acr
+// (see freshLoginACRs), the claim is left out and fresh-login checks fail
 // closed.
 func withLoginAuthTime(claims, idTokenClaims map[string]any) map[string]any {
 	out := make(map[string]any, len(claims)+1)
@@ -371,7 +378,7 @@ func withLoginAuthTime(claims, idTokenClaims map[string]any) map[string]any {
 		out[k] = v
 	}
 	delete(out, claimAuthTime)
-	if acr, _ := idTokenClaims["acr"].(string); nonInteractiveLoginACRs[acr] {
+	if acr, _ := idTokenClaims["acr"].(string); !freshLoginACRs[acr] {
 		return out
 	}
 	if authTime, ok := loginAuthTime(idTokenClaims); ok {

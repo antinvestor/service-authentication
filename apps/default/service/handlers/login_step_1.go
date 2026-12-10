@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -109,6 +110,36 @@ const loginEventPropertyFedCMNonce = "fedcm_nonce"
 // loginEventPropertyReauthRequested marks a login whose authorization request
 // asked for re-authentication; FedCM completion refuses such a login.
 const loginEventPropertyReauthRequested = "reauth_requested"
+
+// loginEventPropertyReauthMaxAge holds the request's max_age (seconds), when
+// it had one, so provider redirects can forward it.
+const loginEventPropertyReauthMaxAge = "reauth_max_age"
+
+// loginEventPropertyRequestedAt is when the login page was requested (unix
+// seconds). A provider login counts as fresh only if the provider's verified
+// auth_time is no older than this, less clock skew.
+const loginEventPropertyRequestedAt = "requested_at"
+
+// loginEventPropertyACR is the acr a provider login was accepted with
+// (provider_verified or provider_unverified), kept for a workspace resume.
+const loginEventPropertyACR = "login_acr"
+
+// requestedMaxAge returns the max_age (seconds) of the request behind a
+// login, if it has a valid one.
+func requestedMaxAge(loginReq *client.OAuth2LoginRequest) (int64, bool) {
+	if loginReq == nil {
+		return 0, false
+	}
+	requestURL, err := url.Parse(loginReq.GetRequestUrl())
+	if err != nil || !requestURL.Query().Has("max_age") {
+		return 0, false
+	}
+	maxAge, err := strconv.ParseInt(requestURL.Query().Get("max_age"), 10, 64)
+	if err != nil || maxAge < 0 {
+		return 0, true
+	}
+	return maxAge, true
+}
 
 // loginRequestWantsReauthentication reports whether the authorization
 // request behind a login asks for the person to authenticate again:
@@ -381,8 +412,12 @@ func (h *AuthServer) LoginEndpointShow(rw http.ResponseWriter, req *http.Request
 		loginEvent.Properties = map[string]any{}
 	}
 	loginEvent.Properties[loginEventPropertyFedCMNonce] = fedcmNonce
+	loginEvent.Properties[loginEventPropertyRequestedAt] = start.Unix()
 	if reauthRequested {
 		loginEvent.Properties[loginEventPropertyReauthRequested] = true
+		if maxAge, ok := requestedMaxAge(getLogReq); ok {
+			loginEvent.Properties[loginEventPropertyReauthMaxAge] = maxAge
+		}
 	}
 	// Best-effort cache write for FedCM nonce; failure still renders the form.
 	if cacheErr := h.setLoginEventToCache(ctx, loginEvent); cacheErr != nil {

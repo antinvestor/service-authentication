@@ -15,7 +15,13 @@
 package handlers
 
 import (
+	"context"
+	"fmt"
 	"testing"
+	"time"
+
+	"github.com/antinvestor/service-authentication/apps/default/service/handlers/providers"
+	"github.com/antinvestor/service-authentication/apps/default/service/models"
 
 	client "github.com/ory/hydra-client-go/v25"
 	"github.com/stretchr/testify/require"
@@ -44,4 +50,87 @@ func TestLoginRequestWantsReauthentication(t *testing.T) {
 		})
 	}
 	require.False(t, loginRequestWantsReauthentication(nil))
+}
+
+func TestProviderLoginACR(t *testing.T) {
+	requestedAt := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	props := map[string]any{loginEventPropertyRequestedAt: float64(requestedAt.Unix())}
+	tests := []struct {
+		name     string
+		authTime time.Time
+		props    map[string]any
+		want     string
+	}{
+		{"authenticated after the request", requestedAt.Add(20 * time.Second), props, acrProviderVerified},
+		{"authenticated within the 30 s skew before it", requestedAt.Add(-25 * time.Second), props, acrProviderVerified},
+		{"authenticated before the request", requestedAt.Add(-31 * time.Second), props, acrProviderUnverified},
+		{"provider session from yesterday", requestedAt.Add(-24 * time.Hour), props, acrProviderUnverified},
+		{"no verified auth_time (e.g. Meta)", time.Time{}, props, acrProviderUnverified},
+		{"unknown request time", requestedAt, nil, acrProviderUnverified},
+		{"request time as int64", requestedAt, map[string]any{loginEventPropertyRequestedAt: requestedAt.Unix()}, acrProviderVerified},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, providerLoginACR(tc.authTime, tc.props))
+		})
+	}
+}
+
+type stubProvider struct{}
+
+func (stubProvider) Name() string { return "stub" }
+func (stubProvider) AuthCodeURL(state, _, _ string) string {
+	return "https://idp.example/auth?state=" + state
+}
+func (stubProvider) CompleteLogin(context.Context, string, string, string) (*providers.AuthenticatedUser, error) {
+	return nil, nil
+}
+
+type stubReauthProvider struct{ stubProvider }
+
+func (stubReauthProvider) ReauthAuthCodeURL(state, _, _ string, maxAge time.Duration) string {
+	return fmt.Sprintf("https://idp.example/auth?state=%s&max_age=%d", state, int64(maxAge/time.Second))
+}
+
+func TestProviderAuthURL(t *testing.T) {
+	reauth300 := map[string]any{loginEventPropertyReauthRequested: true, loginEventPropertyReauthMaxAge: float64(300)}
+	tests := []struct {
+		name     string
+		provider providers.AuthProvider
+		props    map[string]any
+		want     string
+	}{
+		{"plain login", stubReauthProvider{}, nil, "https://idp.example/auth?state=s"},
+		{"re-auth with max_age", stubReauthProvider{}, reauth300, "https://idp.example/auth?state=s&max_age=300"},
+		{"re-auth with prompt=login only", stubReauthProvider{},
+			map[string]any{loginEventPropertyReauthRequested: true}, "https://idp.example/auth?state=s&max_age=0"},
+		{"provider that cannot re-authenticate", stubProvider{}, reauth300, "https://idp.example/auth?state=s"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, providerAuthURL(tc.provider, "s", "c", "n", tc.props))
+		})
+	}
+}
+
+func TestResumeLoginACR(t *testing.T) {
+	tests := []struct {
+		name  string
+		props map[string]any
+		want  string
+	}{
+		{"verified provider login keeps its acr", map[string]any{
+			loginEventPropertyLoginSource: "google", loginEventPropertyACR: acrProviderVerified}, acrProviderVerified},
+		{"unverified provider login keeps its acr", map[string]any{
+			loginEventPropertyLoginSource: "google", loginEventPropertyACR: acrProviderUnverified}, acrProviderUnverified},
+		{"a stored acr outside the provider pair is ignored", map[string]any{
+			loginEventPropertyLoginSource: "google", loginEventPropertyACR: acrCredential}, "google"},
+		{"provider login without a stored acr", map[string]any{loginEventPropertyLoginSource: "google"}, "google"},
+		{"direct login", map[string]any{loginEventPropertyLoginSource: "direct"}, acrCredential},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, resumeLoginACR(&models.LoginEvent{Properties: tc.props}))
+		})
+	}
 }

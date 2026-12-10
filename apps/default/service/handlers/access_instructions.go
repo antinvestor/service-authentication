@@ -285,19 +285,7 @@ func (h *AuthServer) WorkspaceSelectorSubmitEndpoint(rw http.ResponseWriter, req
 		return fmt.Errorf("login_challenge is required to resume login")
 	}
 
-	acr := "workspace_select"
-	switch loginEventAuthSource(loginEvent) {
-	case string(models.LoginSourceDirect):
-		acr = "2_factor"
-	case string(models.LoginSourceSessionRefresh):
-		acr = "session_refresh"
-	case "":
-		if loginEvent.VerificationID != "" {
-			acr = "2_factor"
-		}
-	default:
-		acr = loginEventAuthSource(loginEvent)
-	}
+	acr := resumeLoginACR(loginEvent)
 
 	params := &hydra.AcceptLoginRequestParams{
 		LoginChallenge:   loginChallenge,
@@ -431,5 +419,32 @@ func supportContactHref(key, value string) template.URL {
 		return template.URL("tel:" + replacer.Replace(value))
 	default:
 		return ""
+	}
+}
+
+// resumeLoginACR is the acr a login resumed after workspace selection is
+// accepted with: a provider login keeps the acr it was first given
+// (provider_verified or provider_unverified); otherwise it follows the login
+// source. Only credential acrs carry auth_time (see freshLoginACRs), so an
+// arbitrary source forwarded here never counts as a fresh login.
+func resumeLoginACR(loginEvent *models.LoginEvent) string {
+	if loginEvent != nil {
+		if stored, _ := loginEvent.Properties[loginEventPropertyACR].(string); stored == acrProviderVerified ||
+			stored == acrProviderUnverified {
+			return stored
+		}
+	}
+	switch source := loginEventAuthSource(loginEvent); source {
+	case string(models.LoginSourceDirect):
+		return acrCredential
+	case string(models.LoginSourceSessionRefresh):
+		return "session_refresh"
+	case "":
+		if loginEvent != nil && loginEvent.VerificationID != "" {
+			return acrCredential
+		}
+		return "workspace_select"
+	default:
+		return source
 	}
 }

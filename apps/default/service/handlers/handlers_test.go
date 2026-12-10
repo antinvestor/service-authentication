@@ -483,6 +483,7 @@ func (suite *HandlersTestSuite) TestTokenEnrichmentUserAuthTime() {
 			grantType:    "authorization_code",
 			extra:        userExtras(nil),
 			idTokenClaim: loginAt.Format(time.RFC3339Nano),
+			acr:          "2_factor",
 			wantAuthTime: float64(loginAt.Unix()),
 		},
 		{
@@ -490,6 +491,7 @@ func (suite *HandlersTestSuite) TestTokenEnrichmentUserAuthTime() {
 			grantType:    "refresh_token",
 			extra:        userExtras(map[string]any{"auth_time": float64(loginAt.Add(time.Hour).Unix())}),
 			idTokenClaim: loginAt.Format(time.RFC3339Nano),
+			acr:          "2_factor",
 			wantAuthTime: float64(loginAt.Unix()),
 		},
 		{
@@ -497,12 +499,49 @@ func (suite *HandlersTestSuite) TestTokenEnrichmentUserAuthTime() {
 			grantType:    "refresh_token",
 			extra:        userExtras(map[string]any{"auth_time": float64(loginAt.Unix())}),
 			idTokenClaim: "0001-01-01T00:00:00Z",
+			acr:          "2_factor",
 		},
 		{
 			name:      "missing login time leaves the claim absent",
 			grantType: "authorization_code",
 			extra:     userExtras(nil),
+			acr:       "2_factor",
 		},
+		{
+			name:         "a verified-fresh provider login carries the login time",
+			grantType:    "authorization_code",
+			extra:        userExtras(nil),
+			idTokenClaim: loginAt.Format(time.RFC3339Nano),
+			acr:          "provider_verified",
+			wantAuthTime: float64(loginAt.Unix()),
+		},
+		{
+			name:         "a missing acr is not a fresh login",
+			grantType:    "authorization_code",
+			extra:        userExtras(nil),
+			idTokenClaim: loginAt.Format(time.RFC3339Nano),
+		},
+	}
+	// Only credential acrs count (allowlist): every other acr, including
+	// arbitrary auth sources forwarded on a workspace resume, gets none.
+	for _, acr := range []string{
+		"provider_unverified", "native", "google", "facebook", "apple", "microsoft",
+		"direct", "2_FACTOR", "something-new",
+	} {
+		testCases = append(testCases, struct {
+			name         string
+			grantType    string
+			extra        map[string]any
+			idTokenClaim any
+			acr          string
+			wantAuthTime any
+		}{
+			name:         "acr " + acr + " is not a fresh login",
+			grantType:    "authorization_code",
+			extra:        userExtras(map[string]any{"auth_time": float64(loginAt.Unix())}),
+			idTokenClaim: loginAt.Format(time.RFC3339Nano),
+			acr:          acr,
+		})
 	}
 
 	suite.WithTestDependancies(suite.T(), func(t *testing.T, dep *definition.DependencyOption) {
