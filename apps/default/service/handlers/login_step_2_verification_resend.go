@@ -22,6 +22,7 @@ import (
 	"time"
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
+	"github.com/antinvestor/service-authentication/apps/default/utils"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/util"
 )
@@ -71,18 +72,23 @@ func (h *AuthServer) VerificationResendEndpoint(rw http.ResponseWriter, req *htt
 
 	log = log.WithField("login_event_id", loginEventID)
 
-	// Step 1: Retrieve login event from database
+	// Step 1: Retrieve login event from database. An unknown event and one
+	// that belongs to another browser get the same answer: a login event id
+	// is the session_id claim of every access token, so the id alone must
+	// neither send codes to the person's contact nor reveal that it exists.
 	loginEvent, err := h.loginEventRepo.GetByID(ctx, loginEventID)
-	if err != nil {
-		if data.ErrorIsNoRows(err) {
-			log.Warn("login event not found for resend request")
-			return h.writeResendResponse(rw, http.StatusNotFound, ResendVerificationResponse{
-				Success: false,
-				Message: "login session not found or expired",
-			})
-		}
+	if err != nil && !data.ErrorIsNoRows(err) {
 		log.WithError(err).Error("failed to retrieve login event")
 		return err
+	}
+	if loginEvent == nil {
+		log.Warn("login event not found for resend request")
+		return h.writeResendNotFound(rw)
+	}
+	browserSession := utils.SessionIDFromContext(ctx)
+	if loginEvent.SessionID == "" || browserSession == "" || !constantTimeEqual(loginEvent.SessionID, browserSession) {
+		log.Warn("resend refused: login event belongs to another browser")
+		return h.writeResendNotFound(rw)
 	}
 
 	// Step 2: Validate that this is a direct login with verification
@@ -189,6 +195,15 @@ func (h *AuthServer) VerificationResendEndpoint(rw http.ResponseWriter, req *htt
 		Message:     "verification code sent",
 		ResendsLeft: resendsLeft,
 		WaitSeconds: nextWaitSeconds,
+	})
+}
+
+// writeResendNotFound is the one answer for an unknown login event and for
+// one this browser does not own.
+func (h *AuthServer) writeResendNotFound(rw http.ResponseWriter) error {
+	return h.writeResendResponse(rw, http.StatusNotFound, ResendVerificationResponse{
+		Success: false,
+		Message: "login session not found or expired",
 	})
 }
 

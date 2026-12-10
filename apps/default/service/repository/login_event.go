@@ -134,26 +134,35 @@ func (r *loginEventRepository) ClaimWorkspaceSelection(ctx context.Context, id s
 	return result.RowsAffected == 1, nil
 }
 
-// ClaimFedCMCompletion consumes the login event for a FedCM completion. A
-// conditional update claims a persisted, unclaimed row; otherwise the event is
-// inserted already claimed, and the primary key lets only one insert win.
+// ClaimFedCMCompletion consumes the login event for a FedCM completion with
+// one id_token. A conditional update claims a persisted, unclaimed row;
+// otherwise the event is inserted already claimed. The primary key lets one
+// claim win per event and the unique fedcm_token_ref lets one win per token.
 func (r *loginEventRepository) ClaimFedCMCompletion(
 	ctx context.Context,
 	loginEvent *models.LoginEvent,
+	tokenRef string,
 	at time.Time,
 ) (bool, error) {
 	if loginEvent == nil || loginEvent.GetID() == "" {
 		return false, errors.New("login event id is required")
 	}
+	if tokenRef == "" {
+		return false, errors.New("token reference is required")
+	}
 	result := scopeLoginEventQuery(ctx, r.Pool().DB(ctx, false)).
 		Table("login_events").
 		Where("id = ? AND fedcm_completed_at IS NULL", loginEvent.GetID()).
-		UpdateColumn("fedcm_completed_at", at)
+		UpdateColumns(map[string]any{"fedcm_completed_at": at, "fedcm_token_ref": tokenRef})
 	if result.Error != nil {
+		if data.ErrorIsDuplicateKey(result.Error) {
+			return false, nil
+		}
 		return false, fmt.Errorf("claim fedcm completion: %w", result.Error)
 	}
 	if result.RowsAffected == 1 {
 		loginEvent.FedCMCompletedAt = &at
+		loginEvent.FedCMTokenRef = &tokenRef
 		return true, nil
 	}
 
@@ -162,6 +171,7 @@ func (r *loginEventRepository) ClaimFedCMCompletion(
 	}
 	claimed := *loginEvent
 	claimed.FedCMCompletedAt = &at
+	claimed.FedCMTokenRef = &tokenRef
 	inserted := r.Pool().DB(ctx, false).
 		Clauses(clause.OnConflict{DoNothing: true}).
 		Create(&claimed)
@@ -172,6 +182,7 @@ func (r *loginEventRepository) ClaimFedCMCompletion(
 		return false, nil
 	}
 	loginEvent.FedCMCompletedAt = &at
+	loginEvent.FedCMTokenRef = &tokenRef
 	return true, nil
 }
 
