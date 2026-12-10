@@ -235,3 +235,12 @@ func skippableServiceNamespaces(registered []*models.ServiceNamespace) func(name
 		return ok
 	}
 }
+
+// DeleteTuplesSkippingUndefined deletes tuples in chunks, skipping (and
+// logging) any whose relation or namespace Keto's schema lacks; any other
+// failure is returned.
+func DeleteTuplesSkippingUndefined(
+	ctx context.Context, name string, tuples []security.RelationTuple, auth security.Authorizer,
+) error {
+	return writeTuplesSkippingUnknown(ctx, name, tuples, anyNamespace, auth.DeleteTuples)
+}
