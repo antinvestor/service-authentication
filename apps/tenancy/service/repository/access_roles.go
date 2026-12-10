@@ -15,6 +15,7 @@
 package repository
 
 import (
+	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"context"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
@@ -33,6 +34,21 @@ func (ar *accessRoleRepository) GetByAccessID(ctx context.Context, accessID stri
 		Find(&accessRoles, " access_id = ?", accessID).Error
 
 	return accessRoles, err
+}
+
+func (ar *accessRoleRepository) CountActiveWithRole(
+	ctx context.Context, partitionID, roleName string,
+) (int64, error) {
+	var count int64
+	err := ar.Pool().DB(ctx, true).
+		Model(&models.AccessRole{}).
+		Joins("JOIN accesses ON accesses.id = access_roles.access_id AND accesses.deleted_at IS NULL").
+		Joins("JOIN partition_roles ON partition_roles.id = access_roles.partition_role_id AND partition_roles.deleted_at IS NULL").
+		Where("accesses.partition_id = ? AND partition_roles.name = ?", partitionID, roleName).
+		Where("accesses.state NOT IN ?", []int32{int32(commonv1.STATE_INACTIVE), int32(commonv1.STATE_DELETED)}).
+		Distinct("accesses.id").
+		Count(&count).Error
+	return count, err
 }
 
 func NewAccessRoleRepository(ctx context.Context, dbPool pool.Pool, workMan workerpool.Manager) AccessRoleRepository {
