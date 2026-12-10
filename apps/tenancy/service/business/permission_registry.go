@@ -259,7 +259,7 @@ func normalizePermissionManifest(manifest PermissionManifest) (PermissionManifes
 
 func isPermissionManifestRole(role string) bool {
 	switch role {
-	case "owner", "admin", "operator", "viewer", "member", "service":
+	case "owner", "admin", "operator", "viewer", "moderator", "member", "service":
 		return true
 	default:
 		return false

@@ -94,3 +94,22 @@ func TestNormalizePermissionManifest(t *testing.T) {
 		})
 	}
 }
+
+// TestNormalizePermissionManifest_AcceptsModeratorRole covers the moderator
+// role (common StandardRole ROLE_MODERATOR, frame role 7). Opportunities binds
+// moderation_manage to it; refusing it failed the api's registration with 400.
+func TestNormalizePermissionManifest_AcceptsModeratorRole(t *testing.T) {
+	t.Parallel()
+
+	got, err := normalizePermissionManifest(PermissionManifest{
+		Namespace:   "service_opportunities",
+		Permissions: []string{"crawl_operate", "moderation_manage"},
+		RoleBindings: map[string][]string{
+			"owner":     {"crawl_operate", "moderation_manage"},
+			"admin":     {"crawl_operate", "moderation_manage"},
+			"moderator": {"moderation_manage"},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"moderation_manage"}, got.RoleBindings["moderator"])
+}
