@@ -475,8 +475,10 @@ func (suite *ProvidersTestSuite) TestGoogleOIDCProvider_AuthCodeURL_WithoutNonce
 	assert.NotContains(t, url, "nonce=")
 }
 
-// Re-authentication: Google has no prompt=login, so max_age is the signal;
-// select_account and the nonce stay.
+// Re-authentication: Google has no prompt=login, so max_age is the signal.
+// It is always 0: a larger value lets Google reuse a session up to that age,
+// which then fails our "auth_time no older than the request" check, so the
+// person could never step up. select_account and the nonce stay.
 func (suite *ProvidersTestSuite) TestGoogleOIDCProvider_ReauthAuthCodeURL_ForwardsMaxAge() {
 	t := suite.T()
 	p := &GoogleOIDCProvider{oauth2: oauth2.Config{
@@ -487,7 +489,7 @@ func (suite *ProvidersTestSuite) TestGoogleOIDCProvider_ReauthAuthCodeURL_Forwar
 	for _, tc := range []struct {
 		maxAge time.Duration
 		want   string
-	}{{0, "0"}, {300 * time.Second, "300"}} {
+	}{{0, "0"}, {300 * time.Second, "0"}, {time.Hour, "0"}} {
 		raw := reauth.ReauthAuthCodeURL("state-val", "challenge-val", "nonce-val", tc.maxAge)
 		parsed, err := url.Parse(raw)
 		require.NoError(t, err)

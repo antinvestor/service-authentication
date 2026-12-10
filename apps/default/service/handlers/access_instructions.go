@@ -422,29 +422,26 @@ func supportContactHref(key, value string) template.URL {
 	}
 }
 
+// acrWorkspaceResume is the acr of a login resumed after workspace selection.
+const acrWorkspaceResume = "workspace_select"
+
 // resumeLoginACR is the acr a login resumed after workspace selection is
-// accepted with: a provider login keeps the acr it was first given
-// (provider_verified or provider_unverified); otherwise it follows the login
-// source. Only credential acrs carry auth_time (see freshLoginACRs), so an
-// arbitrary source forwarded here never counts as a fresh login.
+// accepted with. A resume is never a fresh login: Hydra stamps the resume's
+// accept time as authenticated_at, but the person authenticated earlier (and
+// the forwarded auth source is arbitrary), so the acr is never one that
+// carries auth_time (see freshLoginACRs). It keeps what is useful to record:
+// a provider login stays a provider login, unverified.
 func resumeLoginACR(loginEvent *models.LoginEvent) string {
-	if loginEvent != nil {
-		if stored, _ := loginEvent.Properties[loginEventPropertyACR].(string); stored == acrProviderVerified ||
-			stored == acrProviderUnverified {
-			return stored
-		}
+	if loginEvent == nil {
+		return acrWorkspaceResume
 	}
-	switch source := loginEventAuthSource(loginEvent); source {
-	case string(models.LoginSourceDirect):
-		return acrCredential
-	case string(models.LoginSourceSessionRefresh):
-		return "session_refresh"
-	case "":
-		if loginEvent != nil && loginEvent.VerificationID != "" {
-			return acrCredential
-		}
-		return "workspace_select"
-	default:
-		return source
+	if stored, _ := loginEvent.Properties[loginEventPropertyACR].(string); stored == acrProviderVerified ||
+		stored == acrProviderUnverified {
+		return acrProviderUnverified
 	}
+	acr := loginEventAuthSource(loginEvent)
+	if acr == "" || freshLoginACRs[acr] || acr == string(models.LoginSourceDirect) {
+		return acrWorkspaceResume
+	}
+	return acr
 }

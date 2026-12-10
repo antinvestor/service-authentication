@@ -113,24 +113,27 @@ func TestProviderAuthURL(t *testing.T) {
 	}
 }
 
-func TestResumeLoginACR(t *testing.T) {
-	tests := []struct {
-		name  string
-		props map[string]any
-		want  string
-	}{
-		{"verified provider login keeps its acr", map[string]any{
-			loginEventPropertyLoginSource: "google", loginEventPropertyACR: acrProviderVerified}, acrProviderVerified},
-		{"unverified provider login keeps its acr", map[string]any{
-			loginEventPropertyLoginSource: "google", loginEventPropertyACR: acrProviderUnverified}, acrProviderUnverified},
-		{"a stored acr outside the provider pair is ignored", map[string]any{
-			loginEventPropertyLoginSource: "google", loginEventPropertyACR: acrCredential}, "google"},
-		{"provider login without a stored acr", map[string]any{loginEventPropertyLoginSource: "google"}, "google"},
-		{"direct login", map[string]any{loginEventPropertyLoginSource: "direct"}, acrCredential},
+// A login resumed after workspace selection is never a fresh login, whatever
+// the original login was: its acr is never one that carries auth_time.
+func TestResumeLoginACR_IsNeverFresh(t *testing.T) {
+	events := map[string]*models.LoginEvent{
+		"verified provider login": {Properties: map[string]any{
+			loginEventPropertyLoginSource: "google", loginEventPropertyACR: acrProviderVerified}},
+		"unverified provider login": {Properties: map[string]any{
+			loginEventPropertyLoginSource: "google", loginEventPropertyACR: acrProviderUnverified}},
+		"stored credential acr":    {Properties: map[string]any{loginEventPropertyACR: acrCredential}},
+		"direct (code) login":      {Properties: map[string]any{loginEventPropertyLoginSource: "direct"}},
+		"verified code, no source": {VerificationID: "ver-1"},
+		"session refresh":          {Properties: map[string]any{loginEventPropertyLoginSource: "session_refresh"}},
+		"arbitrary source":         {Properties: map[string]any{loginEventPropertyLoginSource: acrCredential}},
+		"no properties":            {},
+		"nil event":                nil,
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, resumeLoginACR(&models.LoginEvent{Properties: tc.props}))
+	for name, ev := range events {
+		t.Run(name, func(t *testing.T) {
+			acr := resumeLoginACR(ev)
+			require.NotEmpty(t, acr)
+			require.False(t, freshLoginACRs[acr], "a resume must not be fresh, got acr %q", acr)
 		})
 	}
 }

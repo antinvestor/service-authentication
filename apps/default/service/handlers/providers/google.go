@@ -19,7 +19,6 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
@@ -103,10 +102,12 @@ func (g *GoogleOIDCProvider) ensureOIDCProvider(ctx context.Context) (*oidc.Prov
 
 // ReauthAuthCodeURL asks Google to re-authenticate the person. Google has no
 // prompt=login; max_age is its signal, and with it Google returns auth_time
-// in the id_token.
-func (g *GoogleOIDCProvider) ReauthAuthCodeURL(state, challenge, nonce string, maxAge time.Duration) string {
-	return g.authCodeURL(state, challenge, nonce,
-		oauth2.SetAuthURLParam("max_age", strconv.FormatInt(int64(maxAge/time.Second), 10)))
+// in the id_token. The request's max_age is not forwarded: it is always 0,
+// because Google would otherwise reuse a session up to that age, which our
+// "auth_time no older than the login request" check rejects, so the person
+// could never step up.
+func (g *GoogleOIDCProvider) ReauthAuthCodeURL(state, challenge, nonce string, _ time.Duration) string {
+	return g.authCodeURL(state, challenge, nonce, oauth2.SetAuthURLParam("max_age", "0"))
 }
 
 func (g *GoogleOIDCProvider) AuthCodeURL(state, challenge, nonce string) string {
