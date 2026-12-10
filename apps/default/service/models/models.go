@@ -62,6 +62,9 @@ type LoginEvent struct {
 	// FedCMCompletedAt marks the event consumed by a FedCM probe completion;
 	// a login event completes through FedCM at most once.
 	FedCMCompletedAt *time.Time `gorm:"column:fedcm_completed_at"`
+	// FedCMTokenRef is the sha256 of the id_token that completed the event.
+	// Its unique index lets one id_token complete one login event.
+	FedCMTokenRef *string `gorm:"column:fedcm_token_ref;type:varchar(64);uniqueIndex"`
 }
 
 type ExternalIdentity struct {

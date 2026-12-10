@@ -526,3 +526,58 @@ func (s *FedCMFlowSuite) TestFedCMComplete_ReauthRefusalOnlyReachesTheBoundBrows
 		require.Contains(t, redirect, "login_verifier=")
 	})
 }
+
+// TestFedCMComplete_OneTokenCompletesOneLogin posts the same id_token to two
+// login events of the same browser and client at once: only one may sign in.
+func (s *FedCMFlowSuite) TestFedCMComplete_OneTokenCompletesOneLogin() {
+	t := s.T()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	authServer := s.Handler()
+	authServer.ResetLoginRateLimit(ctx, "127.0.0.1")
+	authServer.ResetLoginRateLimit(ctx, "::1")
+
+	oauthCli := tests.NewOAuth2TestClient(authServer)
+	oauthCli.SetAuthServiceURL(s.baseURL())
+	oauthCli.SetTestingT(t)
+	client, err := oauthCli.CreateFedCMOAuth2Client(ctx, "fedcm_one_token",
+		s.baseURL()+"/oauth2/callback", s.baseURL()+"/_internal/fedcm-callback")
+	require.NoError(t, err)
+
+	victim, accountID := s.signedInVictim(ctx, t, authServer, oauthCli)
+	first := s.openLoginPage(ctx, t, oauthCli, client, victim)
+	second := s.openLoginPage(ctx, t, oauthCli, client, victim)
+	token := s.idAssertionFrom(ctx, t, victim, s.baseURL(), client.ClientID, accountID)
+
+	type outcome struct {
+		status int
+		err    error
+	}
+	outcomes := make(chan outcome, 2)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, event := range []string{first, second} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			status, _, postErr := s.postCompletion(ctx, victim, event, token)
+			outcomes <- outcome{status: status, err: postErr}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(outcomes)
+
+	succeeded := 0
+	for o := range outcomes {
+		require.NoError(t, o.err)
+		if o.status == http.StatusOK {
+			succeeded++
+			continue
+		}
+		require.Equal(t, http.StatusUnauthorized, o.status)
+	}
+	require.Equal(t, 1, succeeded, "one id_token completes one login")
+}

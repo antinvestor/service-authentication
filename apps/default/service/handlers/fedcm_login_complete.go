@@ -92,19 +92,20 @@ func (h *AuthServer) FedCMCompleteLogin(w http.ResponseWriter, r *http.Request) 
 		return h.refuseFedCMComplete(ctx, w, loginEventID, ev.ClientID, "token_unreadable")
 	}
 
-	// Single use, failing closed: the login event is claimed in the database
-	// and the id_token's stash dropped BEFORE Hydra accepts the login. If the
+	// Single use, failing closed: the login event and the id_token are claimed
+	// together in the database (one completion per event, one event per
+	// token) and the token's stash dropped BEFORE Hydra accepts the login. If the
 	// accept then fails, the token and this login event stay spent and the
 	// user starts a new login; a retry can never accept the same token twice.
 	ev.ProfileID = subject
-	claimed, claimErr := h.loginEventRepo.ClaimFedCMCompletion(ctx, ev, time.Now())
+	claimed, claimErr := h.loginEventRepo.ClaimFedCMCompletion(ctx, ev, tokenRef, time.Now())
 	if claimErr != nil {
 		log.WithField("login_event_id", loginEventID).WithField("error_kind", fmt.Sprintf("%T", claimErr)).
 			Error("fedcm-complete: could not claim login event")
 		return writeFedCMError(w, http.StatusInternalServerError, "server_error")
 	}
 	if !claimed {
-		return h.refuseFedCMComplete(ctx, w, loginEventID, ev.ClientID, "already_completed")
+		return h.refuseFedCMComplete(ctx, w, loginEventID, ev.ClientID, "already_completed_or_token_used")
 	}
 	h.dropFedCMExchangeStash(ctx, tokenRef)
 

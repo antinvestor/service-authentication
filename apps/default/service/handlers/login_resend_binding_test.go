@@ -82,7 +82,7 @@ func (s *LoginEventBindingTestSuite) TestContactSubmit_AfterFedCMClaimShowsStart
 
 		claimed, err := flow.server.LoginEventRepo().ClaimFedCMCompletion(t.Context(), &models.LoginEvent{
 			BaseModel: data.BaseModel{ID: eventID},
-		}, time.Now())
+		}, util.IDString(), time.Now())
 		require.NoError(t, err)
 		require.True(t, claimed)
 
