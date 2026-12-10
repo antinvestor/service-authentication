@@ -38,7 +38,8 @@ import (
 // document delivery, the one that lets service-payment read the ledger it
 // posts to, the one that lets service-billing cancel checkout sessions, and
 // the one that lets service-billing refund payments, in the order the runner
-// applies them.
+// applies them, and the one that lets fincra and paysafe resolve their secret
+// settings.
 var paymentAccountMigrations = []string{
 	"20261130_04_retire_payment_stripe_flutterwave.sql",
 	"20261130_05_payment_service_accounts_least_privilege.sql",
@@ -48,6 +49,7 @@ var paymentAccountMigrations = []string{
 	paymentLedgerReadMigration,
 	billingCheckoutCancelMigration,
 	refundLayawayMigration,
+	settingsSecretReadMigration,
 }
 
 var retiredPaymentClients = []string{"service-payment-stripe", "service-payment-flutterwave"}
@@ -118,11 +120,15 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
 		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_view"},
 		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
+		// 20261210_03_settings_secret_read_grants.sql
+		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_secret_read"},
 	},
 	"service-payment-paysafe": {
 		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_update"},
 		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_status_view"},
 		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
+		// 20261210_03_settings_secret_read_grants.sql
+		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_secret_read"},
 	},
 }
 
@@ -137,7 +143,7 @@ var peerNamespacePermissions = map[string][]string{
 	},
 	"service_notification": {"notification_send", "notification_status_update", "template_manage"},
 	"service_profile":      {"contact_manage", "profile_update", "profile_view"},
-	"service_setting":      {"setting_view"},
+	"service_setting":      {"setting_secret_manage", "setting_secret_read", "setting_view"},
 	"service_checkout": {
 		"checkout_link_create", "checkout_session_cancel", "checkout_session_create", "checkout_session_view",
 	},
@@ -242,16 +248,17 @@ func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
 	generations := s.paymentPolicyGenerations(ctx)
 
 	// Re-running the migrations and the reconciliation changes nothing, but
-	// for one generation of service-billing, of checkout and of
-	// service-payment: replayed, 20261130_05 withdraws the grants the later
+	// for one generation of service-billing, of checkout, of service-payment
+	// and of fincra: replayed, 20261130_05 withdraws the grants the later
 	// migrations then restore (billing's checkout, Trustage, notification and
 	// tenancy grants, checkout_session_cancel and payment_refund, checkout's
 	// contact_manage and tenancy grant, service-payment's transaction_view and
-	// report_view).
+	// report_view, fincra's setting_secret_read).
 	s.runPaymentAccountMigrations(ctx)
 	generations["service-billing"]++
 	generations["service-payment-checkout"]++
 	generations["service-payment"]++
+	generations["service-payment-fincra"]++
 	s.Equal(generations, s.paymentPolicyGenerations(ctx), "a re-run bumps no other policy")
 	s.reconcilePaymentAccounts(ctx, reconciler)
 	s.Equal(generations, s.paymentPolicyGenerations(ctx))

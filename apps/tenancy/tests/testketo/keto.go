@@ -165,7 +165,7 @@ func testPermissionCatalog() map[string][]string {
 		"service_profile": {
 			"contact_manage", "profile_create", "profile_merge", "profile_update", "profile_view",
 		},
-		"service_setting": {"setting_manage", "setting_view"},
+		"service_setting": {"setting_manage", "setting_secret_manage", "setting_secret_read", "setting_view"},
 		"service_tenancy": {
 			"access_manage", "access_view", "client_manage", "client_view", "page_manage", "page_view",
 			"partition_manage", "partition_view", "permission_grant", "role_manage", "service_account_manage",

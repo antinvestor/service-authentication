@@ -1145,3 +1145,11 @@ configuration.
 | dcd4g9rfukkpsio67u50 | service_ats SA grant service_profile partition_only | apps/tenancy/migrations/0001/20261210_02_service_ats_profile_contacts.sql |
 | dcd4g9rfukkpsio67u5g | service_ats SA permission service_profile.contact_manage | apps/tenancy/migrations/0001/20261210_02_service_ats_profile_contacts.sql |
 | dcd4g9rfukkpsio67u60 | service_ats SA permission service_profile.profile_view | apps/tenancy/migrations/0001/20261210_02_service_ats_profile_contacts.sql |
+
+## Secret settings reads: payment and notification integrations → service_setting setting_secret_read (2026-12-10)
+| xid | purpose | file |
+|-----|---------|------|
+| dcd5dh3fukkjmpuq5n2g | service_payment_fincra SA permission service_setting.setting_secret_read | apps/tenancy/migrations/0001/20261210_03_settings_secret_read_grants.sql |
+| dcd5dh3fukkjmpuq5n30 | service_payment_paysafe SA permission service_setting.setting_secret_read | apps/tenancy/migrations/0001/20261210_03_settings_secret_read_grants.sql |
+| dcd5dh3fukkjmpuq5n3g | service_notification_whatsapp SA permission service_setting.setting_secret_read | apps/tenancy/migrations/0001/20261210_03_settings_secret_read_grants.sql |
+| dcd5dh3fukkjmpuq5n40 | service_notification_africastalking SA permission service_setting.setting_secret_read | apps/tenancy/migrations/0001/20261210_03_settings_secret_read_grants.sql |
