@@ -24,7 +24,7 @@ import (
 	"github.com/pitabwire/frame/v3/security"
 )
 
-// PartitionSetupState mirrors common.v1.ProbeResult.State.
+// PartitionSetupState mirrors common.v1.ProbeResult.State (same numbering).
 type PartitionSetupState int32
 
 const (

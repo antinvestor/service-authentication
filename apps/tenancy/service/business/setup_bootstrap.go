@@ -28,6 +28,8 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/security"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"gorm.io/gorm"
 )
@@ -39,6 +41,9 @@ type SetupBootstrapDeps struct {
 	// PermissionDescriptors are tenancy's own Connect service descriptors. They
 	// must all declare the service_tenancy namespace.
 	PermissionDescriptors []protoreflect.ServiceDescriptor
+	// AdminManifestRepo stores the admin manifests the descriptors declare
+	// (common.v1.admin_manifest); nil skips them.
+	AdminManifestRepo repository.ServiceAdminManifestRepository
 
 	// AccessGrants are the declarative grants (ACCESS_BOOTSTRAP_GRANTS),
 	// applied through Access, an AccessBusiness built without an events
@@ -82,6 +87,15 @@ func RunSetupBootstrap(ctx context.Context, deps SetupBootstrapDeps) error {
 	registry.DeferPolicyReconciliation = true
 	if err := RegisterTenancyPermissionManifest(ctx, registry, deps.PermissionDescriptors...); err != nil {
 		return fmt.Errorf("setup bootstrap: register tenancy permission manifest: %w", err)
+	}
+	if deps.AdminManifestRepo != nil {
+		if err := RegisterTenancyAdminManifests(ctx, AdminManifestRegistryDeps{
+			ServiceNamespaceRepo: registry.ServiceNamespaceRepo,
+			ServiceAccountRepo:   registry.ServiceAccountRepo,
+			AdminManifestRepo:    deps.AdminManifestRepo,
+		}, deps.PermissionDescriptors...); err != nil {
+			return fmt.Errorf("setup bootstrap: register tenancy admin manifest: %w", err)
+		}
 	}
 
 	var grantsErr error
@@ -159,6 +173,40 @@ func RegisterTenancyPermissionManifest(
 	}
 	_, err = RegisterPermissionManifest(ctx, deps, ownerID, manifest)
 	return err
+}
+
+// RegisterTenancyAdminManifests registers the admin manifests tenancy's own
+// services declare, in process: tenancy is the registration target, so like
+// its permission manifest it cannot publish them to itself with
+// frame.WithAdminRegistration. The body matches what Frame would send.
+func RegisterTenancyAdminManifests(
+	ctx context.Context,
+	deps AdminManifestRegistryDeps,
+	sds ...protoreflect.ServiceDescriptor,
+) error {
+	ctx = security.SkipTenancyChecksOnClaims(ctx)
+	for _, sd := range sds {
+		manifest, ok := proto.GetExtension(sd.Options(), commonv1.E_AdminManifest).(*commonv1.AdminManifest)
+		if !ok || manifest == nil || len(manifest.GetWizards()) == 0 {
+			continue
+		}
+		raw, err := protojson.Marshal(manifest)
+		if err != nil {
+			return fmt.Errorf("encode admin manifest of %s: %w", sd.FullName(), err)
+		}
+		namespace, err := deps.ServiceNamespaceRepo.GetByNamespace(ctx, manifest.GetService())
+		if err != nil {
+			return fmt.Errorf("load namespace %s: %w", manifest.GetService(), err)
+		}
+		if _, err = RegisterAdminManifest(ctx, deps, namespace.OwnerServiceAccountID, AdminManifestRegistration{
+			Service:    manifest.GetService(),
+			Manifest:   raw,
+			Procedures: permissions.BuildProcedureMap(sd),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // mergeServiceManifests unions the permission manifests of several Connect

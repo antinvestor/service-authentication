@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"testing"
 
+	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"connectrpc.com/connect/v2"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
@@ -127,8 +128,8 @@ func (s *AdminConsoleTestSuite) TestCheckPartitionSetup_AuthorisedOnTargetPartit
 		PartitionId: partition.GetID(),
 	})
 	s.Require().NoError(err)
-	s.Equal(tenancyv1.PartitionSetupStatus_INCOMPLETE, resp.GetStatus().GetState())
-	s.Contains(resp.GetStatus().GetMessage(), "branding name")
+	s.Equal(commonv1.ProbeResult_INCOMPLETE, resp.GetResult().GetState())
+	s.Contains(resp.GetResult().GetMessage(), "branding name")
 
 	_, err = s.SuiteDeps.Server.CheckPartitionSetup(ownerCtx, &tenancyv1.CheckPartitionSetupRequest{
 		PartitionId: s.partition().GetID(),

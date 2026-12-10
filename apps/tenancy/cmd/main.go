@@ -100,6 +100,7 @@ func main() {
 			},
 			AuthContractRepo:      setupPartSrv.AuthContractRepo,
 			PermissionDescriptors: business.TenancyPermissionDescriptors(),
+			AdminManifestRepo:     setupPartSrv.AdminManifestRepo,
 			AccessGrants:          accessGrants,
 			// No events manager: the setup queue is not running, the bootstrap
 			// syncs each granted access's tuples itself.

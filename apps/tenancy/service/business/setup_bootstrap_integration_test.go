@@ -65,7 +65,36 @@ func (s *SetupBootstrapTestSuite) bootstrapDeps(
 		Registry:              tests.SetupRegistryDeps(svc, deps.Server, auth),
 		AuthContractRepo:      deps.AuthContractRepo,
 		PermissionDescriptors: business.TenancyPermissionDescriptors(),
+		AdminManifestRepo:     deps.Server.AdminManifestRepo,
 	}
+}
+
+func (s *SetupBootstrapTestSuite) TestRunSetupBootstrap_RegistersTenancyAdminManifest() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, depOpts *definition.DependencyOption) {
+		ctx, svc, deps := s.CreateService(t, depOpts)
+		auth := authz.SerialisedAuthorizer(ctx, svc)
+		bootstrap := s.bootstrapDeps(svc, deps, auth)
+
+		s.Require().NoError(business.RunSetupBootstrap(ctx, bootstrap))
+
+		stored, err := deps.Server.AdminManifestRepo.GetByService(ctx, authz.NamespaceTenancy)
+		s.Require().NoError(err)
+		s.Equal("/tenancy", stored.Manifest["audiencePath"])
+		wizards, ok := stored.Manifest["wizards"].([]any)
+		s.Require().True(ok)
+		s.Require().Len(wizards, 1)
+		wizard := wizards[0].(map[string]any)
+		s.Equal("partition", wizard["id"])
+		s.Equal("PARTITION", wizard["scope"])
+		s.Len(wizard["steps"], 3)
+		s.Contains(stored.Procedures, "/tenancy.v1.TenancyService/CheckPartitionSetup")
+
+		// Re-running setup leaves the unchanged manifest alone.
+		s.Require().NoError(business.RunSetupBootstrap(ctx, bootstrap))
+		again, err := deps.Server.AdminManifestRepo.GetByService(ctx, authz.NamespaceTenancy)
+		s.Require().NoError(err)
+		s.Equal(stored.Version, again.Version)
+	})
 }
 
 func (s *SetupBootstrapTestSuite) TestRunSetupBootstrap_RegistersTenancyNamespaceOnFreshDatabase() {

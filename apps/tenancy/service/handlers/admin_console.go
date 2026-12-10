@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 
+	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
@@ -67,8 +68,8 @@ func (prtSrv *TenancyServer) CheckPartitionSetup(
 	if err != nil {
 		return nil, prtSrv.toAPIError(err)
 	}
-	return &tenancyv1.CheckPartitionSetupResponse{Status: &tenancyv1.PartitionSetupStatus{
-		State:   tenancyv1.PartitionSetupStatus_State(result.State),
+	return &tenancyv1.CheckPartitionSetupResponse{Result: &commonv1.ProbeResult{
+		State:   commonv1.ProbeResult_State(result.State),
 		Message: result.Message,
 	}}, nil
 }
