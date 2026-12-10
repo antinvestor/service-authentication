@@ -18,9 +18,9 @@ require (
 	buf.build/gen/go/antinvestor/notification/protocolbuffers/go v1.36.12-20261130211919-586ddff1551f.2
 	buf.build/gen/go/antinvestor/profile/connectrpc/go/v2 v2.0.2-20261103174907-37a702425cb2.1
 	buf.build/gen/go/antinvestor/profile/protocolbuffers/go v1.36.12-20261103174907-37a702425cb2.2
-	buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2 v2.0.2-20260831112830-2b2240b00a45.1
-	buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go v1.36.12-20260831112830-2b2240b00a45.2
-	connectrpc.com/connect/v2 v2.0.2
+	buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2 v2.1.0-20261210095718-bd25a0309001.1
+	buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go v1.36.12-20261210095718-bd25a0309001.2
+	connectrpc.com/connect/v2 v2.1.0
 	github.com/antinvestor/common/audit v0.1.1
 	github.com/antinvestor/common/v3 v3.0.2
 	github.com/coreos/go-oidc/v3 v3.22.0
@@ -51,7 +51,7 @@ require (
 )
 
 require (
-	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2 // indirect
+	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20261204210525-474a40234d2e.2 // indirect
 	buf.build/gen/go/gnostic/gnostic/protocolbuffers/go v1.36.12-20230414000709-087bc8072ce4.2 // indirect
 	buf.build/go/protovalidate v1.4.1 // indirect
 	cel.dev/cel-go v0.33.4 // indirect
