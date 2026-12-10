@@ -81,9 +81,10 @@ func (s *LoginPhoneAvailabilityTestSuite) TestNoPhoneChannelRefusesPhoneBeforeAn
 		// The FedCM cold-start form refuses it too.
 		fedcmHTML := postFedCMLogin(t, flow, phone+"@-.co")
 		require.Contains(t, fedcmHTML, phoneComingSoonNotice)
-		require.NotContains(t, fedcmHTML, "/s/fedcm/verify")
+		require.Contains(t, fedcmHTML, `id="fedcmLoginForm"`, "the form is shown again, not the code page")
 		fedcmHTML = postFedCMLogin(t, flow, phone)
 		require.Contains(t, fedcmHTML, phoneComingSoonNotice)
+		require.Contains(t, fedcmHTML, `id="fedcmLoginForm"`, "the form is shown again, not the code page")
 
 		// The page it lands on explains why, once.
 		refused, _ := flow.loginPage(t, "&error=phone_unavailable")
