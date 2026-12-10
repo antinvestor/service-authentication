@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antinvestor/common/freshlogin"
 	"github.com/antinvestor/common/v3/permissions"
 	aconfig "github.com/antinvestor/service-authentication/apps/tenancy/config"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
@@ -481,6 +482,21 @@ func (bs *BaseTestSuite) WithAuthClaimsAndRoles(ctx context.Context, tenantID, p
 	}
 	claims.Subject = profileID
 	return claims.ClaimsToContext(ctx)
+}
+
+// WithFreshLogin records the context's claims as the verified token of a
+// login that has just happened (auth_time = now), as Frame's JWT
+// authenticator does for a real token. Owner-role changes require it.
+func (bs *BaseTestSuite) WithFreshLogin(ctx context.Context) context.Context {
+	claims := security.ClaimsFromContext(ctx)
+	bs.Require().NotNil(claims, "WithFreshLogin needs claims on the context")
+	verified := *claims
+	verified.Ext = make(map[string]any, len(claims.Ext)+1)
+	for k, v := range claims.Ext {
+		verified.Ext[k] = v
+	}
+	verified.Ext[freshlogin.ClaimAuthTime] = float64(time.Now().Unix())
+	return security.VerifiedTokenClaimsToContext(ctx, &verified)
 }
 
 // SeedTenantAccess writes a tenancy_access member tuple so the profile can pass
