@@ -77,6 +77,10 @@ type AccessRoleRepository interface {
 	// the partition's other owners. With none it changes nothing and returns
 	// ErrLastOwner.
 	RetireOwnerRoles(ctx context.Context, partitionID, accessID string, accessRoleIDs []string) error
+	// CountActiveWithRole counts the live accesses on partitionID that hold
+	// the partition role named roleName (an access that is inactive or
+	// deleted does not count).
+	CountActiveWithRole(ctx context.Context, partitionID, roleName string) (int64, error)
 }
 
 type ClientRepository interface {

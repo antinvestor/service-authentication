@@ -51,6 +51,7 @@ func Migrate(
 		&models.ServiceAccountAuthorizationPermission{},
 		&models.ServiceAccountAppliedTuple{},
 		&models.ServiceAccountProfileBinding{},
+		&models.ServiceAdminManifest{},
 	}
 
 	dedupeCtx := security.SkipTenancyChecksOnClaims(ctx)

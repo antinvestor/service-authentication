@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"time"
 
+	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/datastore/pool"
@@ -88,6 +89,7 @@ func countAccessesWithRole(db *gorm.DB, partitionID, roleName, excludeAccessID s
 		Joins("JOIN partition_roles ON partition_roles.id = access_roles.partition_role_id AND partition_roles.deleted_at IS NULL").
 		Where("accesses.partition_id = ? AND accesses.deleted_at IS NULL AND accesses.id <> ?", partitionID, excludeAccessID).
 		Where("partition_roles.partition_id = ? AND partition_roles.name = ?", partitionID, roleName).
+		Where("accesses.state NOT IN ?", []int32{int32(commonv1.STATE_INACTIVE), int32(commonv1.STATE_DELETED)}).
 		Distinct("accesses.id").
 		Count(&count).Error
 	return count, err
@@ -123,6 +125,21 @@ func (ar *accessRoleRepository) RetireOwnerRoles(
 			Where("id IN ? AND deleted_at IS NULL", accessRoleIDs).
 			UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now}).Error
 	})
+}
+
+func (ar *accessRoleRepository) CountActiveWithRole(
+	ctx context.Context, partitionID, roleName string,
+) (int64, error) {
+	var count int64
+	err := ar.Pool().DB(ctx, true).
+		Model(&models.AccessRole{}).
+		Joins("JOIN accesses ON accesses.id = access_roles.access_id AND accesses.deleted_at IS NULL").
+		Joins("JOIN partition_roles ON partition_roles.id = access_roles.partition_role_id AND partition_roles.deleted_at IS NULL").
+		Where("accesses.partition_id = ? AND partition_roles.name = ?", partitionID, roleName).
+		Where("accesses.state NOT IN ?", []int32{int32(commonv1.STATE_INACTIVE), int32(commonv1.STATE_DELETED)}).
+		Distinct("accesses.id").
+		Count(&count).Error
+	return count, err
 }
 
 func NewAccessRoleRepository(ctx context.Context, dbPool pool.Pool, workMan workerpool.Manager) AccessRoleRepository {

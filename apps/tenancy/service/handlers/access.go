@@ -48,6 +48,9 @@ func (prtSrv *TenancyServer) toAPIError(err error) error {
 	if data.ErrorIsNoRows(err) {
 		return connect.NewError(connect.CodeNotFound, err.Error()).WithCause(err)
 	}
+	if errors.Is(err, business.ErrInvalidPartitionProperties) {
+		return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
+	}
 	if errors.Is(err, repository.ErrUpdateConflict) {
 		return connect.NewError(connect.CodeAborted, err.Error()).WithCause(err)
 	}

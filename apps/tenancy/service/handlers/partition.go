@@ -47,6 +47,7 @@ type TenancyServer struct {
 	PartitionRoleRepo       repository.PartitionRoleRepository
 	PageRepo                repository.PageRepository
 	ServiceNamespaceRepo    repository.ServiceNamespaceRepository
+	AdminManifestRepo       repository.ServiceAdminManifestRepository
 
 	PartitionBusiness business.PartitionBusiness
 	TenantBusiness    business.TenantBusiness
@@ -98,6 +99,7 @@ func NewTenancyServer(ctx context.Context, service *frame.Service, profileCli pr
 		PartitionRoleRepo:       partitionRoleRepo,
 		PageRepo:                pageRepo,
 		ServiceNamespaceRepo:    serviceNamespaceRepo,
+		AdminManifestRepo:       repository.NewServiceAdminManifestRepository(ctx, dbPool, workMan),
 		PartitionBusiness:       business.NewPartitionBusiness(*cfg, eventsMan, tenantRepo, partitionRepo, partitionRoleRepo, accessRepo, clientRepo, serviceAccountRepo),
 		TenantBusiness:          business.NewTenantBusiness(service, tenantRepo, partitionRepo),
 		AccessBusiness:          accessBusiness,
