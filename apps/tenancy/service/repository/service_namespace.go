@@ -24,7 +24,6 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/datastore/pool"
-	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/workerpool"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -71,7 +70,7 @@ func NewServiceNamespaceRepository(ctx context.Context, dbPool pool.Pool, workMa
 
 func (r *serviceNamespaceRepository) GetByNamespace(ctx context.Context, namespace string) (*models.ServiceNamespace, error) {
 	// Service namespaces are global — skip tenant scoping.
-	ctx = security.SkipTenancyChecksOnClaims(ctx)
+	ctx = PlatformScope(ctx)
 	ns := &models.ServiceNamespace{}
 	err := r.Pool().DB(ctx, false).First(ns, "namespace = ?", namespace).Error
 	if err != nil {
@@ -82,7 +81,7 @@ func (r *serviceNamespaceRepository) GetByNamespace(ctx context.Context, namespa
 
 func (r *serviceNamespaceRepository) ListAll(ctx context.Context) ([]*models.ServiceNamespace, error) {
 	// Service namespaces are global — skip tenant scoping.
-	ctx = security.SkipTenancyChecksOnClaims(ctx)
+	ctx = PlatformScope(ctx)
 	var namespaces []*models.ServiceNamespace
 	err := r.Pool().DB(ctx, false).Order("namespace").Find(&namespaces).Error
 	if err != nil {
@@ -100,7 +99,7 @@ func (r *serviceNamespaceRepository) RegisterOwned(
 		return nil, errors.New("register service namespace: namespace and owner are required")
 	}
 
-	ctx = security.SkipTenancyChecksOnClaims(ctx)
+	ctx = PlatformScope(ctx)
 	result := &ServiceNamespaceRegistration{}
 	err := r.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
 		namespace.OwnerServiceAccountID = ownerServiceAccountID
@@ -190,7 +189,7 @@ func (r *serviceNamespaceRepository) MarkReconciled(
 	ownerServiceAccountID string,
 	generation int64,
 ) error {
-	ctx = security.SkipTenancyChecksOnClaims(ctx)
+	ctx = PlatformScope(ctx)
 	result := r.Pool().DB(ctx, false).
 		Table("service_namespaces").
 		Where(
