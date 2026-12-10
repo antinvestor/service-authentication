@@ -16,6 +16,7 @@ package repository_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/antinvestor/service-authentication/apps/default/service/models"
 	"github.com/antinvestor/service-authentication/apps/default/tests"
@@ -221,6 +222,37 @@ func (s *LoginEventRepositoryTestSuite) TestUpdateFields() {
 		s.Require().NotNil(found)
 		s.Equal("updated-profile", found.ProfileID)
 		s.Equal("verification-1", found.VerificationID)
+	})
+}
+
+func (s *LoginEventRepositoryTestSuite) TestClaimWorkspaceSelection_OnlyFirstClaimWins() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, _, deps := s.CreateService(t, dep)
+		repo := deps.LoginEventRepo
+
+		event := &models.LoginEvent{
+			BaseModel: data.BaseModel{ID: util.IDString()},
+			ClientID:  "client-claim",
+			ProfileID: "profile-claim",
+		}
+		s.Require().NoError(repo.Create(ctx, event))
+
+		first, err := repo.ClaimWorkspaceSelection(ctx, event.ID, time.Now())
+		s.Require().NoError(err)
+		s.True(first, "the first claim consumes the event")
+
+		second, err := repo.ClaimWorkspaceSelection(ctx, event.ID, time.Now())
+		s.Require().NoError(err)
+		s.False(second, "a consumed event cannot be claimed again")
+
+		missing, err := repo.ClaimWorkspaceSelection(ctx, util.IDString(), time.Now())
+		s.Require().NoError(err)
+		s.False(missing, "an unknown event cannot be claimed")
+
+		found, err := repo.GetByID(ctx, event.ID)
+		s.Require().NoError(err)
+		s.Require().NotNil(found.WorkspaceSelectedAt)
+		s.Equal(event.Version, found.Version, "claiming must not disturb optimistic versioning")
 	})
 }
 
