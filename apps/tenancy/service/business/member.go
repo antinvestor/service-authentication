@@ -236,7 +236,13 @@ func (mb *memberBusiness) RemoveAccessRole(
 	if err = mb.retireOwnerRoles(ctx, access, []string{accessRole.GetID()}, authority); err != nil {
 		return err
 	}
-	return mb.deleteOwnerTuples(ctx, access)
+	mb.emitAccessSync(ctx, access)
+	kept, err := mb.deps.AccessRoleRepo.RoleNamesByAccessIDs(ctx, []string{access.GetID()})
+	if err != nil {
+		return fmt.Errorf("load remaining access roles: %w", err)
+	}
+	mb.dropRootServiceTuple(ctx, access, kept[access.GetID()])
+	return nil
 }
 
 func (mb *memberBusiness) RemoveAccess(
@@ -257,51 +263,29 @@ func (mb *memberBusiness) RemoveAccess(
 		if err = mb.retireOwnerRoles(ctx, access, ownerRoleIDs, authority); err != nil {
 			return err
 		}
-		if err = mb.deleteOwnerTuples(ctx, access); err != nil {
-			return err
-		}
+		mb.emitAccessSync(ctx, access)
 	}
 	return mb.deps.Access.RemoveAccess(ctx, req)
 }
 
-// maxOwnerRetireAttempts bounds the retries when concurrent owner changes
-// keep moving the partition's owners version.
-const maxOwnerRetireAttempts = 5
-
 // retireOwnerRoles takes the owner role (the given access-role rows) from
-// access. The caller must manage owners, and another owner must remain. The
-// check and the delete are made safe against concurrent owner changes by a
-// conditional bump of the partition's owners version: read the version, check
-// another owner remains, then delete only if the version is unchanged. A
-// concurrent change that won moves the version, so this one re-reads and
-// re-checks.
+// access. The caller must manage owners, and another owner must remain; the
+// repository checks that on the primary inside the write, serialised against
+// every other owner removal in the partition.
 func (mb *memberBusiness) retireOwnerRoles(
 	ctx context.Context, access *models.Access, accessRoleIDs []string, authority MemberAuthority,
 ) error {
 	if !authority.ManagesOwners {
 		return ownerDenied()
 	}
-	for range maxOwnerRetireAttempts {
-		partition, err := mb.deps.PartitionRepo.GetByID(ctx, access.PartitionID)
-		if err != nil {
-			return err
-		}
-		others, err := mb.deps.AccessRoleRepo.CountAccessesWithRole(ctx, access.PartitionID, authz.RoleOwner, access.GetID())
-		if err != nil {
-			return fmt.Errorf("count partition owners: %w", err)
-		}
-		if others == 0 {
-			return lastOwner()
-		}
-		retired, err := mb.deps.AccessRoleRepo.RetireOwnerRoles(ctx, access.PartitionID, partition.OwnersVersion, accessRoleIDs)
-		if err != nil {
-			return fmt.Errorf("retire owner role: %w", err)
-		}
-		if retired {
-			return nil
-		}
+	err := mb.deps.AccessRoleRepo.RetireOwnerRoles(ctx, access.PartitionID, access.GetID(), accessRoleIDs)
+	if errors.Is(err, repository.ErrLastOwner) {
+		return lastOwner()
 	}
-	return connect.NewError(connect.CodeAborted, "the partition's owners changed concurrently; retry")
+	if err != nil {
+		return fmt.Errorf("retire owner role: %w", err)
+	}
+	return nil
 }
 
 func (mb *memberBusiness) ownerAccessRoleIDs(ctx context.Context, access *models.Access) ([]string, error) {
@@ -330,25 +314,32 @@ func (mb *memberBusiness) ownerAccessRoleIDs(ctx context.Context, access *models
 	return ids, nil
 }
 
-// deleteOwnerTuples removes the owner role's Keto tuples from access, keeping
-// what its remaining roles need.
-func (mb *memberBusiness) deleteOwnerTuples(ctx context.Context, access *models.Access) error {
+// emitAccessSync queues the access's Keto sync, which writes the tuples of
+// the roles it holds and deletes those of the roles it does not: one
+// idempotent event, so concurrent changes converge on the latest rows.
+func (mb *memberBusiness) emitAccessSync(ctx context.Context, access *models.Access) {
 	if mb.deps.EventsManager == nil {
-		return nil
+		return
 	}
-	kept, err := mb.deps.AccessRoleRepo.RoleNamesByAccessIDs(ctx, []string{access.GetID()})
-	if err != nil {
-		return fmt.Errorf("load remaining access roles: %w", err)
+	if err := mb.deps.EventsManager.Emit(ctx, events.EventKeyAuthzAccessSync,
+		data.JSONMap{"id": access.GetID()}); err != nil {
+		util.Log(ctx).WithError(err).WithField("access_id", access.GetID()).Warn("failed to emit access authz sync")
 	}
-	namespaces, err := mb.deps.ServiceNamespaceRepo.ListAll(ctx)
-	if err != nil {
-		return fmt.Errorf("list service namespaces: %w", err)
+}
+
+// dropRootServiceTuple deletes the root service tuple of an access left with
+// neither owner nor admin on the root partition. The access sync never
+// deletes it (service accounts hold it without access roles).
+func (mb *memberBusiness) dropRootServiceTuple(ctx context.Context, access *models.Access, kept []string) {
+	if mb.deps.EventsManager == nil || !authz.IsRootPartition(access.PartitionID) ||
+		slices.Contains(kept, authz.RoleOwner) || slices.Contains(kept, authz.RoleAdmin) {
+		return
 	}
-	tuples := RemovedRoleTuples(access, []string{authz.RoleOwner}, kept[access.GetID()], namespaces)
-	if emitErr := mb.deps.EventsManager.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); emitErr != nil {
-		util.Log(ctx).WithError(emitErr).WithField("access_id", access.GetID()).Warn("failed to emit owner tuple delete")
+	path := fmt.Sprintf("%s/%s", access.TenantID, access.PartitionID)
+	tuples := []security.RelationTuple{authz.BuildServiceAccessTuple(path, access.ProfileID)}
+	if err := mb.deps.EventsManager.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); err != nil {
+		util.Log(ctx).WithError(err).WithField("access_id", access.GetID()).Warn("failed to emit root service tuple delete")
 	}
-	return nil
 }
 
 func lastOwner() error {
@@ -407,16 +398,7 @@ func (mb *memberBusiness) validRoles(ctx context.Context, requested []string) ([
 // hold: owner, admin and member, plus every role a registered namespace
 // binds, except service.
 func AssignableRoleNames(namespaces []*models.ServiceNamespace) []string {
-	names := []string{authz.RoleOwner, authz.RoleAdmin, authz.RoleMember}
-	for _, ns := range namespaces {
-		for role := range ns.RoleBindings {
-			if role != authz.RoleService && !slices.Contains(names, role) {
-				names = append(names, role)
-			}
-		}
-	}
-	slices.Sort(names)
-	return names
+	return authz.AssignableRoles(namespaces)
 }
 
 // RoleChange is the difference between held and desired role names.
@@ -487,10 +469,12 @@ func (mb *memberBusiness) replaceRoles(
 			}
 		}
 		// Owner goes first, under the last-owner guard, before anything else
-		// changes.
+		// changes; its tuples follow at once, so a later failure cannot
+		// leave the demoted owner holding them.
 		if err = mb.retireOwnerRoles(ctx, access, ownerRoleIDs, authority); err != nil {
 			return nil, err
 		}
+		mb.emitAccessSync(ctx, access)
 	}
 
 	stamp := data.BaseModel{TenantID: access.TenantID, PartitionID: access.PartitionID}
@@ -513,7 +497,8 @@ func (mb *memberBusiness) replaceRoles(
 		}
 	}
 
-	mb.syncTuples(ctx, access, change, desired)
+	mb.emitAccessSync(ctx, access)
+	mb.dropRootServiceTuple(ctx, access, desired)
 
 	obj, err := access.ToAPI(partition.ToAPI())
 	if err != nil {
@@ -540,29 +525,6 @@ func (mb *memberBusiness) ensurePartitionRole(
 		return nil, fmt.Errorf("create partition role %s: %w", name, err)
 	}
 	return role, nil
-}
-
-func (mb *memberBusiness) syncTuples(ctx context.Context, access *models.Access, change RoleChange, kept []string) {
-	if mb.deps.EventsManager == nil {
-		return
-	}
-	logger := util.Log(ctx).WithField("access_id", access.GetID())
-	if len(change.Remove) > 0 {
-		namespaces, err := mb.deps.ServiceNamespaceRepo.ListAll(ctx)
-		if err != nil {
-			logger.WithError(err).Warn("removed roles' tuples not deleted: service namespaces unavailable")
-		} else {
-			tuples := RemovedRoleTuples(access, change.Remove, kept, namespaces)
-			if emitErr := mb.deps.EventsManager.Emit(ctx, events.EventKeyAuthzTupleDelete,
-				events.TuplesToPayload(tuples)); emitErr != nil {
-				logger.WithError(emitErr).Warn("failed to emit removed role tuple delete")
-			}
-		}
-	}
-	if emitErr := mb.deps.EventsManager.Emit(ctx, events.EventKeyAuthzAccessSync,
-		data.JSONMap{"id": access.GetID()}); emitErr != nil {
-		logger.WithError(emitErr).Warn("failed to emit access authz sync")
-	}
 }
 
 // RemovedRoleTuples lists the Keto tuples to delete when access loses the

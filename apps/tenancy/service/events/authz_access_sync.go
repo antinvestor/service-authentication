@@ -18,8 +18,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/data"
 	fevents "github.com/pitabwire/frame/v3/events"
@@ -147,7 +149,7 @@ func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string)
 
 	// Role tuples for each assigned access role
 	var rolesErr error
-	hasPrivilegedRole := false
+	var held []string
 	accessRoles, err := e.accessRoleRepo.GetByAccessID(ctx, accessID)
 	if err != nil {
 		rolesErr = fmt.Errorf("%w: list access roles: %w", ErrAccessRolesNotSynced, err)
@@ -156,37 +158,107 @@ func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string)
 		for _, ar := range accessRoles {
 			roleIDs = append(roleIDs, ar.PartitionRoleID)
 		}
-
 		if len(roleIDs) > 0 {
 			roles, roleErr := e.roleRepo.GetRolesByID(ctx, roleIDs...)
 			if roleErr != nil {
 				rolesErr = fmt.Errorf("%w: resolve role names: %w", ErrAccessRolesNotSynced, roleErr)
 			} else {
-				registeredNS, nsErr := e.serviceNamespaceRepo.ListAll(ctx)
-				if nsErr != nil {
-					return fmt.Errorf("list registered service namespaces: %w", nsErr)
-				}
-
 				for _, role := range roles {
-					tuples = append(tuples, authz.BuildRoleTuples(tenancyPath, profileID, role.Name, registeredNS)...)
-					if role.Name == authz.RoleOwner || role.Name == authz.RoleAdmin {
-						hasPrivilegedRole = true
-					}
+					held = append(held, role.Name)
 				}
 			}
 		}
 	}
 
+	registeredNS, nsErr := e.serviceNamespaceRepo.ListAll(ctx)
+	if nsErr != nil {
+		return fmt.Errorf("list registered service namespaces: %w", nsErr)
+	}
+	for _, role := range held {
+		tuples = append(tuples, authz.BuildRoleTuples(tenancyPath, profileID, role, registeredNS)...)
+	}
+	hasPrivilegedRole := slices.Contains(held, authz.RoleOwner) || slices.Contains(held, authz.RoleAdmin)
+	rootPrivileged := authz.IsRootPartition(access.PartitionID) && hasPrivilegedRole
+
 	// Root partition owner/admin users get the "internal" JWT role at login,
 	// and Frame's TenancyAccessChecker checks the "service" relation for
 	// internal callers. Only owner/admin need this — plain members never
 	// receive the "internal" JWT role.
-	if authz.IsRootPartition(access.PartitionID) && hasPrivilegedRole {
+	if rootPrivileged {
 		tuples = append(tuples, authz.BuildServiceAccessTuple(tenancyPath, profileID))
 	}
 
 	if err = writeTupleChunks(ctx, e.Name(), tuples, e.authorizer.WriteTuples); err != nil {
 		return err
 	}
-	return rolesErr
+	if rolesErr != nil {
+		return rolesErr
+	}
+
+	// Delete the tuples of every role the access does not hold, so the sync
+	// converges on the rows whatever order role changes were synced in. The
+	// root bootstrap gives root owners and admins the member relation in
+	// every namespace, so that is kept for them. The service relation is
+	// never deleted here: service accounts hold it without access roles.
+	keep := held
+	if rootPrivileged {
+		keep = append(slices.Clone(held), authz.RoleMember)
+	}
+	stale := staleRoleTuples(tenancyPath, profileID, keep, registeredNS)
+	return e.deleteStale(ctx, logger, stale)
+}
+
+// deleteStale deletes the stale tuples in chunks. Keto refuses a delete that
+// names a relation its schema lacks (a role registered before the OPL defines
+// it) for the whole chunk; that chunk is then retried tuple by tuple, so one
+// such relation cannot keep the others in place. Its refusals are logged.
+func (e *AuthzAccessSyncEvent) deleteStale(
+	ctx context.Context, logger *util.LogEntry, stale []security.RelationTuple,
+) error {
+	name := e.Name() + ".stale"
+	for start := 0; start < len(stale); start += ketoWriteChunkSize {
+		chunk := stale[start:min(start+ketoWriteChunkSize, len(stale))]
+		err := writeTupleChunks(ctx, name, chunk, e.authorizer.DeleteTuples)
+		if err == nil {
+			continue
+		}
+		if !isPermanentError(err) {
+			return err
+		}
+		for _, tuple := range chunk {
+			single := []security.RelationTuple{tuple}
+			tupleErr := writeTupleChunks(ctx, name, single, e.authorizer.DeleteTuples)
+			if tupleErr == nil {
+				continue
+			}
+			if !isPermanentError(tupleErr) {
+				return tupleErr
+			}
+			logger.WithError(tupleErr).WithFields(map[string]any{
+				"namespace": tuple.Object.Namespace,
+				"relation":  tuple.Relation,
+			}).Warn("stale role tuple not deleted: Keto refuses the relation")
+		}
+	}
+	return nil
+}
+
+// staleRoleTuples lists the tuples of the assignable roles not in held, never
+// the tenancy_access#member data-access tuple every access keeps.
+func staleRoleTuples(
+	tenancyPath, profileID string, held []string, namespaces []*models.ServiceNamespace,
+) []security.RelationTuple {
+	base := authz.BuildAccessTuple(tenancyPath, profileID)
+	var stale []security.RelationTuple
+	for _, role := range authz.AssignableRoles(namespaces) {
+		if slices.Contains(held, role) {
+			continue
+		}
+		for _, tuple := range authz.BuildRoleTuples(tenancyPath, profileID, role, namespaces) {
+			if tuple != base {
+				stale = append(stale, tuple)
+			}
+		}
+	}
+	return stale
 }

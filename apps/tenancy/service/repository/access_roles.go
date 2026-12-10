@@ -16,6 +16,8 @@ package repository
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
@@ -69,8 +71,18 @@ func (ar *accessRoleRepository) CountAccessesWithRole(
 	ctx context.Context,
 	partitionID, roleName, excludeAccessID string,
 ) (int64, error) {
+	return countAccessesWithRole(ar.Pool().DB(ctx, true), partitionID, roleName, excludeAccessID)
+}
+
+// ownerRoleName is authz.RoleOwner (the repository does not import authz).
+const ownerRoleName = "owner"
+
+// ErrLastOwner reports that a change would leave a partition without an owner.
+var ErrLastOwner = errors.New("a partition must keep at least one owner")
+
+func countAccessesWithRole(db *gorm.DB, partitionID, roleName, excludeAccessID string) (int64, error) {
 	var count int64
-	err := ar.Pool().DB(ctx, true).
+	err := db.
 		Table("accesses").
 		Joins("JOIN access_roles ON access_roles.access_id = accesses.id AND access_roles.deleted_at IS NULL").
 		Joins("JOIN partition_roles ON partition_roles.id = access_roles.partition_role_id AND partition_roles.deleted_at IS NULL").
@@ -83,31 +95,34 @@ func (ar *accessRoleRepository) CountAccessesWithRole(
 
 func (ar *accessRoleRepository) RetireOwnerRoles(
 	ctx context.Context,
-	partitionID string,
-	expectedVersion int64,
+	partitionID, accessID string,
 	accessRoleIDs []string,
-) (bool, error) {
-	retired := false
-	err := ar.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+) error {
+	return ar.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+		// Every owner removal in the partition writes this row first, so a
+		// concurrent one waits here until the other commits; the count below
+		// then runs on the primary in a statement that sees that commit.
 		bump := tx.Table("partitions").
-			Where("id = ? AND owners_version = ? AND deleted_at IS NULL", partitionID, expectedVersion).
+			Where("id = ? AND deleted_at IS NULL", partitionID).
 			UpdateColumn("owners_version", gorm.Expr("owners_version + 1"))
 		if bump.Error != nil {
 			return bump.Error
 		}
 		if bump.RowsAffected != 1 {
-			return nil
+			return fmt.Errorf("partition %s: %w", partitionID, gorm.ErrRecordNotFound)
 		}
-		now := time.Now().UTC()
-		if err := tx.Table("access_roles").
-			Where("id IN ? AND deleted_at IS NULL", accessRoleIDs).
-			UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now}).Error; err != nil {
+		others, err := countAccessesWithRole(tx, partitionID, ownerRoleName, accessID)
+		if err != nil {
 			return err
 		}
-		retired = true
-		return nil
+		if others == 0 {
+			return ErrLastOwner
+		}
+		now := time.Now().UTC()
+		return tx.Table("access_roles").
+			Where("id IN ? AND deleted_at IS NULL", accessRoleIDs).
+			UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now}).Error
 	})
-	return retired, err
 }
 
 func NewAccessRoleRepository(ctx context.Context, dbPool pool.Pool, workMan workerpool.Manager) AccessRoleRepository {

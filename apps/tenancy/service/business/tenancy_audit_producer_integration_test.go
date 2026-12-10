@@ -48,6 +48,38 @@ func (s *BusinessTestSuite) TestTenancyAuditProducerGrant() {
 	s.Equal([]string{"audit_create"}, s.tenancyAuditPermissions(ctx), "a re-run inserts nothing")
 }
 
+// TestTenancyAuditProducerGrant_ReusesAnExistingGrant: when the tenancy
+// policy already has a root partition_tree service_audit grant under another
+// id, the migration still runs and attaches audit_create to that grant.
+func (s *BusinessTestSuite) TestTenancyAuditProducerGrant_ReusesAnExistingGrant() {
+	ctx := security.SkipTenancyChecksOnClaims(s.SuiteCtx)
+	s.undoTenancyAuditMigration(ctx)
+	conn, err := pgx.Connect(ctx, s.SuiteDeps.AdminDSN)
+	s.Require().NoError(err)
+	defer func() { _ = conn.Close(ctx) }()
+	existing := "dcd7existingauditgrnt"
+	_, err = conn.Exec(ctx, `INSERT INTO service_account_authorization_grants
+		(id, tenant_id, partition_id, policy_id, namespace, scope, version, created_at, modified_at)
+		SELECT $1, 'c2f4j7au6s7f91uqnojg', 'c2f4j7au6s7f91uqnokg', p.id, 'service_audit', 'partition_tree', 1, now(), now()
+		FROM service_account_authorization_policies p
+		JOIN service_accounts sa ON sa.id = p.service_account_id
+		WHERE sa.client_id = 'service-tenancy'`, existing)
+	s.Require().NoError(err)
+	defer func() {
+		_, _ = conn.Exec(ctx, `DELETE FROM service_account_authorization_permissions WHERE grant_id = $1`, existing)
+		_, _ = conn.Exec(ctx, `DELETE FROM service_account_authorization_grants WHERE id = $1`, existing)
+		s.runMigrations(ctx, []string{tenancyAuditMigration})
+	}()
+
+	s.runMigrations(ctx, []string{tenancyAuditMigration})
+
+	s.Equal([]string{"audit_create"}, s.tenancyAuditPermissions(ctx))
+	var grantID string
+	s.Require().NoError(conn.QueryRow(ctx,
+		`SELECT grant_id FROM service_account_authorization_permissions WHERE id = 'dcd71hrfukktr9eceeag'`).Scan(&grantID))
+	s.Equal(existing, grantID, "audit_create joins the existing grant")
+}
+
 // tenancyAuditPermissions lists the tenancy account's live service_audit
 // permissions.
 func (s *BusinessTestSuite) tenancyAuditPermissions(ctx context.Context) []string {

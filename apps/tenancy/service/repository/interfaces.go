@@ -71,11 +71,12 @@ type AccessRoleRepository interface {
 	// CountAccessesWithRole counts the partition's live accesses, other than
 	// excludeAccessID, that hold the named role.
 	CountAccessesWithRole(ctx context.Context, partitionID, roleName, excludeAccessID string) (int64, error)
-	// RetireOwnerRoles soft-deletes the access roles only if the partition's
-	// owners version is still expectedVersion, bumping it in the same short
-	// transaction. It reports false, changing nothing, when another owner
-	// change got there first.
-	RetireOwnerRoles(ctx context.Context, partitionID string, expectedVersion int64, accessRoleIDs []string) (bool, error)
+	// RetireOwnerRoles soft-deletes the access's owner access roles in one
+	// short transaction on the primary that first writes the partition's
+	// owners_version (serialising concurrent owner removals) and then counts
+	// the partition's other owners. With none it changes nothing and returns
+	// ErrLastOwner.
+	RetireOwnerRoles(ctx context.Context, partitionID, accessID string, accessRoleIDs []string) error
 }
 
 type ClientRepository interface {
