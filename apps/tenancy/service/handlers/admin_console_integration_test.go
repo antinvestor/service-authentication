@@ -26,6 +26,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/antinvestor/common/audit"
+
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
@@ -91,7 +93,8 @@ func (s *AdminConsoleTestSuite) SetupSuite() {
 	authContract, err := handlers.NewAuthContractServer(s.SuiteDeps.Server, cfg.GetOauth2AudienceBaseURL())
 	s.Require().NoError(err)
 	handler, err := handlers.NewHTTPHandler(s.SuiteCtx, s.auth,
-		s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx), s.SuiteDeps.Server, authContract)
+		s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx), s.SuiteDeps.Server, authContract,
+		audit.NewInterceptor("service_tenancy", nil))
 	s.Require().NoError(err)
 	s.server = httptest.NewServer(handler)
 	s.seedManifest()

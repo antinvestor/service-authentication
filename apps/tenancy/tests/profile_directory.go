@@ -29,11 +29,16 @@ type ProfileDirectory struct {
 	mu       sync.RWMutex
 	profiles map[string]profilev1.ProfileType
 	contacts map[string]string
+	created  map[string]map[string]any
 	failWith error
 }
 
 func NewProfileDirectory() *ProfileDirectory {
-	return &ProfileDirectory{profiles: map[string]profilev1.ProfileType{}, contacts: map[string]string{}}
+	return &ProfileDirectory{
+		profiles: map[string]profilev1.ProfileType{},
+		contacts: map[string]string{},
+		created:  map[string]map[string]any{},
+	}
 }
 
 // Add registers a profile of the given type and returns its id.
@@ -92,4 +97,30 @@ func (d *ProfileDirectory) ProfileIDByContact(_ context.Context, contact string)
 		return "", business.ErrProfileNotFound
 	}
 	return id, nil
+}
+
+// CreatePersonWithContact registers a new person profile holding contact,
+// recording the properties it was created with.
+func (d *ProfileDirectory) CreatePersonWithContact(
+	_ context.Context, contact string, properties map[string]any,
+) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failWith != nil {
+		return "", d.failWith
+	}
+	id := util.IDString()
+	d.profiles[id] = profilev1.ProfileType_PERSON
+	d.contacts[contact] = id
+	d.created[id] = properties
+	return id, nil
+}
+
+// CreatedWith returns the properties a profile was created with through
+// CreatePersonWithContact, and whether it was created that way.
+func (d *ProfileDirectory) CreatedWith(profileID string) (map[string]any, bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	properties, ok := d.created[profileID]
+	return properties, ok
 }

@@ -1153,3 +1153,10 @@ configuration.
 | dcd5dh3fukkjmpuq5n30 | service_payment_paysafe SA permission service_setting.setting_secret_read | apps/tenancy/migrations/0001/20261210_03_settings_secret_read_grants.sql |
 | dcd5dh3fukkjmpuq5n3g | service_notification_whatsapp SA permission service_setting.setting_secret_read | apps/tenancy/migrations/0001/20261210_03_settings_secret_read_grants.sql |
 | dcd5dh3fukkjmpuq5n40 | service_notification_africastalking SA permission service_setting.setting_secret_read | apps/tenancy/migrations/0001/20261210_03_settings_secret_read_grants.sql |
+
+## Tenancy audit producer: service-tenancy → service_audit audit_create (2026-12-10)
+| xid | purpose | file |
+|-----|---------|------|
+| dcd71hrfukktr9ecee9g | service_tenancy SA recipient https://api.stawi.org/audit | apps/tenancy/migrations/0001/20261210_04_tenancy_audit_producer.sql |
+| dcd71hrfukktr9eceea0 | service_tenancy SA grant service_audit partition_tree | apps/tenancy/migrations/0001/20261210_04_tenancy_audit_producer.sql |
+| dcd71hrfukktr9eceeag | service_tenancy SA permission service_audit audit_create | apps/tenancy/migrations/0001/20261210_04_tenancy_audit_producer.sql |

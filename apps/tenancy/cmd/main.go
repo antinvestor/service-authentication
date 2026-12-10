@@ -21,6 +21,8 @@ import (
 	"github.com/antinvestor/common/v3/servicecatalog"
 
 	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
+	"connectrpc.com/connect/v2"
+	"github.com/antinvestor/common/audit"
 	"github.com/antinvestor/common/v3"
 	"github.com/antinvestor/common/v3/connection"
 	aconfig "github.com/antinvestor/service-authentication/apps/tenancy/config"
@@ -146,7 +148,8 @@ func main() {
 	)
 
 	// Runtime: fast start — no setup steps, no permission registration.
-	connectHandler, err := handlers.NewHTTPHandler(ctx, sm.GetAuthenticator(ctx), sm.GetAuthorizer(ctx), partSrv, authContractSrv)
+	connectHandler, err := handlers.NewHTTPHandler(ctx, sm.GetAuthenticator(ctx), sm.GetAuthorizer(ctx), partSrv, authContractSrv,
+		auditInterceptor(ctx, &cfg))
 	if err != nil {
 		util.Log(ctx).WithError(err).Fatal("could not set up the connect server")
 	}
@@ -225,4 +228,28 @@ func setupContactLookup(
 		return nil
 	}
 	return business.NewProfileServiceContactLookup(profileCli)
+}
+
+// auditServiceName is the service_name claim of the tenancy service account;
+// the audit service accepts entries only under the producer's own name.
+const auditServiceName = "service_tenancy"
+
+// auditInterceptor records every mutating RPC a person makes. Without
+// AUDIT_SERVICE_URI, or when the client cannot be built, entries go to the
+// structured log only; startup never fails on audit.
+func auditInterceptor(ctx context.Context, cfg *aconfig.TenancyConfig) connect.ServerInterceptor {
+	log := util.Log(ctx).WithField("component", "audit")
+	if cfg.AuditServiceURI == "" {
+		log.Warn("AUDIT_SERVICE_URI is not set: audit entries are logged only")
+		return audit.NewInterceptor(auditServiceName, nil)
+	}
+	auditCli, err := audit.NewServiceClient(ctx, cfg, common.ServiceTarget{
+		Endpoint:  cfg.AuditServiceURI,
+		ServiceID: servicecatalog.ServiceAudit,
+	})
+	if err != nil {
+		log.WithError(err).Warn("audit client unavailable: audit entries are logged only")
+		return audit.NewInterceptor(auditServiceName, nil)
+	}
+	return audit.NewInterceptor(auditServiceName, auditCli)
 }

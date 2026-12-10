@@ -16,12 +16,16 @@ package repository
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"time"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/frame/v3/workerpool"
+	"gorm.io/gorm"
 )
 
 type accessRoleRepository struct {
@@ -34,6 +38,93 @@ func (ar *accessRoleRepository) GetByAccessID(ctx context.Context, accessID stri
 		Find(&accessRoles, " access_id = ?", accessID).Error
 
 	return accessRoles, err
+}
+
+func (ar *accessRoleRepository) RoleNamesByAccessIDs(
+	ctx context.Context,
+	accessIDs []string,
+) (map[string][]string, error) {
+	result := make(map[string][]string, len(accessIDs))
+	if len(accessIDs) == 0 {
+		return result, nil
+	}
+	var rows []struct {
+		AccessID string
+		Name     string
+	}
+	err := ar.Pool().DB(ctx, true).
+		Table("access_roles").
+		Select("access_roles.access_id, partition_roles.name").
+		Joins("JOIN partition_roles ON partition_roles.id = access_roles.partition_role_id AND partition_roles.deleted_at IS NULL").
+		Where("access_roles.access_id IN ? AND access_roles.deleted_at IS NULL", accessIDs).
+		Order("partition_roles.name").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.AccessID] = append(result[row.AccessID], row.Name)
+	}
+	return result, nil
+}
+
+func (ar *accessRoleRepository) CountAccessesWithRole(
+	ctx context.Context,
+	partitionID, roleName, excludeAccessID string,
+) (int64, error) {
+	return countAccessesWithRole(ar.Pool().DB(ctx, true), partitionID, roleName, excludeAccessID)
+}
+
+// ownerRoleName is authz.RoleOwner (the repository does not import authz).
+const ownerRoleName = "owner"
+
+// ErrLastOwner reports that a change would leave a partition without an owner.
+var ErrLastOwner = errors.New("a partition must keep at least one owner")
+
+func countAccessesWithRole(db *gorm.DB, partitionID, roleName, excludeAccessID string) (int64, error) {
+	var count int64
+	err := db.
+		Table("accesses").
+		Joins("JOIN access_roles ON access_roles.access_id = accesses.id AND access_roles.deleted_at IS NULL").
+		Joins("JOIN partition_roles ON partition_roles.id = access_roles.partition_role_id AND partition_roles.deleted_at IS NULL").
+		Where("accesses.partition_id = ? AND accesses.deleted_at IS NULL AND accesses.id <> ?", partitionID, excludeAccessID).
+		Where("partition_roles.partition_id = ? AND partition_roles.name = ?", partitionID, roleName).
+		Where("accesses.state NOT IN ?", []int32{int32(commonv1.STATE_INACTIVE), int32(commonv1.STATE_DELETED)}).
+		Distinct("accesses.id").
+		Count(&count).Error
+	return count, err
+}
+
+func (ar *accessRoleRepository) RetireOwnerRoles(
+	ctx context.Context,
+	partitionID, accessID string,
+	accessRoleIDs []string,
+) error {
+	return ar.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+		// Every owner removal in the partition writes this row first, so a
+		// concurrent one waits here until the other commits; the count below
+		// then runs on the primary in a statement that sees that commit.
+		bump := tx.Table("partitions").
+			Where("id = ? AND deleted_at IS NULL", partitionID).
+			UpdateColumn("owners_version", gorm.Expr("owners_version + 1"))
+		if bump.Error != nil {
+			return bump.Error
+		}
+		if bump.RowsAffected != 1 {
+			return fmt.Errorf("partition %s: %w", partitionID, gorm.ErrRecordNotFound)
+		}
+		others, err := countAccessesWithRole(tx, partitionID, ownerRoleName, accessID)
+		if err != nil {
+			return err
+		}
+		if others == 0 {
+			return ErrLastOwner
+		}
+		now := time.Now().UTC()
+		return tx.Table("access_roles").
+			Where("id IN ? AND deleted_at IS NULL", accessRoleIDs).
+			UpdateColumns(map[string]any{"deleted_at": now, "modified_at": now}).Error
+	})
 }
 
 func (ar *accessRoleRepository) CountActiveWithRole(

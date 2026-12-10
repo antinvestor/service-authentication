@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v1/tenancyv1connect"
 	"buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2/tenancy/v2/tenancyv2connect"
@@ -36,14 +37,22 @@ import (
 // NewHTTPHandler builds tenancy's HTTP surface: the v1 and v2 Connect
 // services behind their interceptor chains (authentication, validation,
 // tenancy access, function access), the public REST router and the internal
-// endpoints. main serves it; tests serve the same chain.
+// endpoints. main serves it; tests serve the same chain. auditor, when not
+// nil, records mutating RPCs; it runs after authentication and before the
+// authorisation interceptors, so refused writes are recorded too.
 func NewHTTPHandler(
 	ctx context.Context,
 	authenticator security.Authenticator,
 	auth security.Authorizer,
 	implementation *TenancyServer,
 	authContractImplementation *AuthContractServer,
+	auditor connect.ServerInterceptor,
 ) (http.Handler, error) {
+	var audited []connect.ServerInterceptor
+	if auditor != nil {
+		audited = append(audited, auditor)
+	}
+
 	tenancyAccessChecker := authorizer.NewTenancyAccessChecker(auth, authz.NamespaceTenancyAccess)
 
 	tenancyAccessInterceptor := connectInterceptors.NewTenancyAccessInterceptor(tenancyAccessChecker)
@@ -57,7 +66,7 @@ func NewHTTPHandler(
 	functionAccessInterceptor := connectInterceptors.NewFunctionAccessInterceptor(functionChecker, procMap)
 
 	defaultInterceptorList, err := connectInterceptors.DefaultList(ctx, authenticator,
-		tenancyAccessInterceptor, functionAccessInterceptor)
+		append(slices.Clone(audited), tenancyAccessInterceptor, functionAccessInterceptor)...)
 	if err != nil {
 		return nil, fmt.Errorf("create default interceptors: %w", err)
 	}
@@ -73,8 +82,7 @@ func NewHTTPHandler(
 	v2Interceptors, err := connectInterceptors.DefaultList(
 		ctx,
 		authenticator,
-		tenancyAccessInterceptor,
-		v2FunctionInterceptor,
+		append(slices.Clone(audited), tenancyAccessInterceptor, v2FunctionInterceptor)...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create tenancy v2 interceptors: %w", err)

@@ -1,0 +1,746 @@
+// Copyright 2023-2026 Ant Investor Ltd
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package handlers_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
+	"connectrpc.com/connect/v2"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/handlers"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
+	"github.com/antinvestor/service-authentication/apps/tenancy/tests"
+	"github.com/antinvestor/service-authentication/pkg/tenantenv"
+	"github.com/pitabwire/frame/v3/data"
+	fevents "github.com/pitabwire/frame/v3/events"
+	"github.com/pitabwire/frame/v3/security"
+	"github.com/pitabwire/util"
+	"github.com/stretchr/testify/suite"
+)
+
+// MemberManagementTestSuite covers InviteMember, SetAccessRoles and the
+// owner guards on the access RPCs against real Postgres and Keto: partition
+// owners and admins managing their own partition, platform operators managing
+// any, and nobody managing another partition's members.
+type MemberManagementTestSuite struct {
+	tests.BaseTestSuite
+}
+
+func TestMemberManagementTestSuite(t *testing.T) {
+	suite.Run(t, new(MemberManagementTestSuite))
+}
+
+func (s *MemberManagementTestSuite) SetupSuite() {
+	s.BaseTestSuite.SetupSuite()
+	s.CreateSuiteService()
+}
+
+func (s *MemberManagementTestSuite) skip() context.Context {
+	return security.SkipTenancyChecksOnClaims(s.SuiteCtx)
+}
+
+func (s *MemberManagementTestSuite) srv() *handlers.TenancyServer { return s.SuiteDeps.Server }
+
+// newPartition creates a tenant with one top-level partition.
+func (s *MemberManagementTestSuite) newPartition() *models.Partition {
+	tenant := &models.Tenant{Name: "T " + util.IDString(), Environment: tenantenv.Production}
+	s.Require().NoError(s.SuiteDeps.TenantRepo.Create(s.skip(), tenant))
+	id := util.IDString()
+	partition := &models.Partition{
+		Name:      "P " + id,
+		BaseModel: data.BaseModel{ID: id, TenantID: tenant.GetID(), PartitionID: id},
+	}
+	s.Require().NoError(s.SuiteDeps.PartitionRepo.Create(s.skip(), partition))
+	return partition
+}
+
+func (s *MemberManagementTestSuite) platformOperator() context.Context {
+	profileID := util.IDString()
+	s.SeedTenantRole(s.SuiteCtx, s.SuiteSvc, authz.RootTenantID, authz.RootPartitionID, profileID, authz.RoleOwner)
+	return s.WithAuthClaimsAndRoles(s.SuiteCtx, authz.RootTenantID, authz.RootPartitionID, profileID, []string{"internal"})
+}
+
+// member makes a person (no internal role) with the given roles on partition:
+// the rows through the platform operator, the Keto tuples written directly so
+// the test does not wait on the queue. Admins also get the tenancy
+// permissions the production OPL derives from the admin role (the test OPL
+// derives them from owner only).
+func (s *MemberManagementTestSuite) member(partition *models.Partition, roles ...string) (context.Context, *tenancyv1.AccessObject) {
+	contact := fmt.Sprintf("m-%s@example.test", util.IDString())
+	resp, err := s.srv().InviteMember(s.platformOperator(), inviteRequest(partition.GetID(), contact, roles...))
+	s.Require().NoError(err)
+	access := resp.GetAccess()
+	path := partition.TenantID + "/" + partition.GetID()
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
+	s.Require().NoError(auth.WriteTuple(s.SuiteCtx, authz.BuildAccessTuple(path, access.GetProfileId())))
+	for _, role := range roles {
+		s.SeedTenantRole(s.SuiteCtx, s.SuiteSvc, partition.TenantID, partition.GetID(), access.GetProfileId(), role)
+		if role == authz.RoleAdmin {
+			s.Require().NoError(auth.WriteTuples(s.SuiteCtx, authz.BuildServicePermissionTuples(path, access.GetProfileId(),
+				authz.NamespaceTenancy, []string{
+					authz.PermissionAccessManage, authz.PermissionAccessView, authz.PermissionPermissionGrant,
+				})))
+		}
+	}
+	ctx := s.WithAuthClaims(s.SuiteCtx, partition.TenantID, partition.GetID(), access.GetProfileId())
+	return ctx, access
+}
+
+func inviteRequest(partitionID, contact string, roles ...string) *tenancyv1.InviteMemberRequest {
+	return &tenancyv1.InviteMemberRequest{PartitionId: partitionID, Contact: contact, Roles: roles}
+}
+
+func sorted(values []string) []string {
+	out := slices.Clone(values)
+	slices.Sort(out)
+	return out
+}
+
+func (s *MemberManagementTestSuite) TestInviteMember_NewContactCreatesProfile() {
+	partition := s.newPartition()
+	ownerCtx, _ := s.member(partition, authz.RoleOwner)
+	contact := fmt.Sprintf("new-%s@example.test", util.IDString())
+
+	resp, err := s.srv().InviteMember(ownerCtx, inviteRequest(partition.GetID(), contact, authz.RoleMember, authz.RoleAdmin))
+	s.Require().NoError(err)
+
+	s.True(resp.GetProfileCreated())
+	s.True(resp.GetAccessCreated())
+	s.Equal([]string{authz.RoleAdmin, authz.RoleMember}, sorted(resp.GetAccess().GetRoles()))
+	s.Equal(partition.GetID(), resp.GetAccess().GetPartition().GetId())
+	properties, created := s.SuiteDeps.Profiles.CreatedWith(resp.GetAccess().GetProfileId())
+	s.Require().True(created, "the profile is created through the profile service")
+	s.Equal(map[string]any{"src": "invite"}, properties)
+	profileID, err := s.SuiteDeps.Profiles.ProfileIDByContact(s.SuiteCtx, contact)
+	s.Require().NoError(err)
+	s.Equal(profileID, resp.GetAccess().GetProfileId(), "sign-in with the contact lands on the invited profile")
+}
+
+func (s *MemberManagementTestSuite) TestInviteMember_ExistingContactReusesProfile() {
+	partition := s.newPartition()
+	ownerCtx, _ := s.member(partition, authz.RoleOwner)
+	contact := fmt.Sprintf("known-%s@example.test", util.IDString())
+	profileID := s.SuiteDeps.Profiles.AddContact(contact)
+
+	resp, err := s.srv().InviteMember(ownerCtx, inviteRequest(partition.GetID(), contact, authz.RoleMember))
+	s.Require().NoError(err)
+
+	s.False(resp.GetProfileCreated())
+	s.True(resp.GetAccessCreated())
+	s.Equal(profileID, resp.GetAccess().GetProfileId())
+	s.Equal([]string{authz.RoleMember}, resp.GetAccess().GetRoles())
+}
+
+func (s *MemberManagementTestSuite) TestInviteMember_ExistingMemberHasRolesReplaced() {
+	partition := s.newPartition()
+	ownerCtx, _ := s.member(partition, authz.RoleOwner)
+	contact := fmt.Sprintf("again-%s@example.test", util.IDString())
+
+	first, err := s.srv().InviteMember(ownerCtx, inviteRequest(partition.GetID(), contact, authz.RoleMember))
+	s.Require().NoError(err)
+	second, err := s.srv().InviteMember(ownerCtx, inviteRequest(partition.GetID(), contact, authz.RoleAdmin))
+	s.Require().NoError(err)
+
+	s.False(second.GetProfileCreated())
+	s.False(second.GetAccessCreated())
+	s.Equal(first.GetAccess().GetId(), second.GetAccess().GetId())
+	s.Equal([]string{authz.RoleAdmin}, second.GetAccess().GetRoles())
+
+	got, err := s.srv().GetAccess(ownerCtx, &tenancyv1.GetAccessRequest{AccessId: first.GetAccess().GetId()})
+	s.Require().NoError(err)
+	s.Equal([]string{authz.RoleAdmin}, got.GetData().GetRoles())
+}
+
+func (s *MemberManagementTestSuite) TestRoles_UnknownNameIsInvalid() {
+	partition := s.newPartition()
+	ownerCtx, owner := s.member(partition, authz.RoleOwner)
+	_, target := s.member(partition, authz.RoleMember)
+
+	_, err := s.srv().InviteMember(ownerCtx, inviteRequest(partition.GetID(), "x-"+util.IDString()+"@example.test", "overlord"))
+	s.Require().Error(err)
+	s.Equal(connect.CodeInvalidArgument, connect.CodeOf(err), err.Error())
+
+	for name, roles := range map[string][]string{
+		"unknown":  {authz.RoleMember, "overlord"},
+		"service":  {authz.RoleService},
+		"no roles": {},
+	} {
+		s.Run(name, func() {
+			_, err := s.srv().SetAccessRoles(ownerCtx, &tenancyv1.SetAccessRolesRequest{AccessId: target.GetId(), Roles: roles})
+			s.Require().Error(err)
+			s.Equal(connect.CodeInvalidArgument, connect.CodeOf(err), err.Error())
+		})
+	}
+	s.Require().NotEmpty(owner.GetId())
+}
+
+func (s *MemberManagementTestSuite) TestRoles_ModeratorValidOnceANamespaceBindsIt() {
+	partition := s.newPartition()
+	ownerCtx, _ := s.member(partition, authz.RoleOwner)
+	_, target := s.member(partition, authz.RoleMember)
+	role := "moderator_" + util.RandomAlphaNumericString(6)
+
+	_, err := s.srv().SetAccessRoles(ownerCtx, &tenancyv1.SetAccessRolesRequest{AccessId: target.GetId(), Roles: []string{role}})
+	s.Require().Error(err)
+	s.Equal(connect.CodeInvalidArgument, connect.CodeOf(err), "not bound by any namespace yet")
+
+	now := time.Now().UTC()
+	_, err = s.SuiteDeps.ServiceNamespaceRepo.RegisterOwned(s.SuiteCtx, &models.ServiceNamespace{
+		Namespace:    "service_members_" + util.RandomAlphaNumericString(6),
+		Permissions:  data.JSONMap{"values": []string{"listing_moderate"}},
+		RoleBindings: data.JSONMap{role: []string{"listing_moderate"}, authz.RoleService: []string{"listing_moderate"}},
+		RegisteredAt: &now,
+	}, "test-service-account-"+util.RandomAlphaNumericString(6))
+	s.Require().NoError(err)
+
+	resp, err := s.srv().SetAccessRoles(ownerCtx, &tenancyv1.SetAccessRolesRequest{
+		AccessId: target.GetId(), Roles: []string{authz.RoleMember, role}})
+	s.Require().NoError(err)
+	s.Equal(sorted([]string{authz.RoleMember, role}), sorted(resp.GetAccess().GetRoles()))
+
+	roles, err := s.SuiteDeps.PartitionRoleRepo.GetByPartitionAndNames(s.skip(), partition.GetID(), []string{role})
+	s.Require().NoError(err)
+	s.Len(roles, 1, "the partition role is created once")
+}
+
+func (s *MemberManagementTestSuite) TestOwnerRole_OnlyOwnersAndOperatorsChangeIt() {
+	partition := s.newPartition()
+	ownerCtx, _ := s.member(partition, authz.RoleOwner)
+	adminCtx, _ := s.member(partition, authz.RoleAdmin)
+	_, coOwner := s.member(partition, authz.RoleOwner)
+	_, plain := s.member(partition, authz.RoleMember)
+
+	denied := map[string]func() error{
+		"invite as owner": func() error {
+			_, err := s.srv().InviteMember(adminCtx,
+				inviteRequest(partition.GetID(), "o-"+util.IDString()+"@example.test", authz.RoleOwner))
+			return err
+		},
+		"promote to owner": func() error {
+			_, err := s.srv().SetAccessRoles(adminCtx, &tenancyv1.SetAccessRolesRequest{
+				AccessId: plain.GetId(), Roles: []string{authz.RoleOwner}})
+			return err
+		},
+		"demote an owner": func() error {
+			_, err := s.srv().SetAccessRoles(adminCtx, &tenancyv1.SetAccessRolesRequest{
+				AccessId: coOwner.GetId(), Roles: []string{authz.RoleMember}})
+			return err
+		},
+		"remove an owner's access": func() error {
+			_, err := s.srv().RemoveAccess(adminCtx, &tenancyv1.RemoveAccessRequest{Id: coOwner.GetId()})
+			return err
+		},
+		"remove the owner access role": func() error {
+			_, err := s.srv().RemoveAccessRole(adminCtx, &tenancyv1.RemoveAccessRoleRequest{
+				Id: s.accessRoleID(coOwner.GetId(), authz.RoleOwner)})
+			return err
+		},
+	}
+	for name, call := range denied {
+		s.Run("admin cannot "+name, func() {
+			err := call()
+			s.Require().Error(err)
+			s.Equal(connect.CodePermissionDenied, connect.CodeOf(err), err.Error())
+		})
+	}
+
+	// An admin still manages non-owner roles.
+	resp, err := s.srv().SetAccessRoles(adminCtx, &tenancyv1.SetAccessRolesRequest{
+		AccessId: plain.GetId(), Roles: []string{authz.RoleAdmin, authz.RoleMember}})
+	s.Require().NoError(err)
+	s.Equal([]string{authz.RoleAdmin, authz.RoleMember}, sorted(resp.GetAccess().GetRoles()))
+
+	// An owner may grant and revoke owner.
+	resp, err = s.srv().SetAccessRoles(ownerCtx, &tenancyv1.SetAccessRolesRequest{
+		AccessId: plain.GetId(), Roles: []string{authz.RoleOwner}})
+	s.Require().NoError(err)
+	s.Equal([]string{authz.RoleOwner}, resp.GetAccess().GetRoles())
+	_, err = s.srv().SetAccessRoles(ownerCtx, &tenancyv1.SetAccessRolesRequest{
+		AccessId: coOwner.GetId(), Roles: []string{authz.RoleMember}})
+	s.Require().NoError(err)
+}
+
+func (s *MemberManagementTestSuite) TestLastOwner_IsKept() {
+	partition := s.newPartition()
+	operator := s.platformOperator()
+	_, sole := s.member(partition, authz.RoleOwner)
+
+	refused := map[string]func() error{
+		"SetAccessRoles": func() error {
+			_, err := s.srv().SetAccessRoles(operator, &tenancyv1.SetAccessRolesRequest{
+				AccessId: sole.GetId(), Roles: []string{authz.RoleAdmin}})
+			return err
+		},
+		"RemoveAccess": func() error {
+			_, err := s.srv().RemoveAccess(operator, &tenancyv1.RemoveAccessRequest{Id: sole.GetId()})
+			return err
+		},
+		"RemoveAccessRole": func() error {
+			_, err := s.srv().RemoveAccessRole(operator, &tenancyv1.RemoveAccessRoleRequest{
+				Id: s.accessRoleID(sole.GetId(), authz.RoleOwner)})
+			return err
+		},
+	}
+	for name, call := range refused {
+		s.Run(name, func() {
+			err := call()
+			s.Require().Error(err)
+			s.Equal(connect.CodeFailedPrecondition, connect.CodeOf(err), err.Error())
+		})
+	}
+
+	// With a second owner the first may step down.
+	_, _ = s.member(partition, authz.RoleOwner)
+	resp, err := s.srv().SetAccessRoles(operator, &tenancyv1.SetAccessRolesRequest{
+		AccessId: sole.GetId(), Roles: []string{authz.RoleAdmin}})
+	s.Require().NoError(err)
+	s.Equal([]string{authz.RoleAdmin}, resp.GetAccess().GetRoles())
+}
+
+// Two owners demoting each other at once: one demotion wins, the other is
+// refused, and the partition keeps an owner.
+func (s *MemberManagementTestSuite) TestLastOwner_ConcurrentDemotionsKeepOne() {
+	for round := range 5 {
+		s.Run(fmt.Sprintf("round %d", round), func() {
+			partition := s.newPartition()
+			operator := s.platformOperator()
+			_, first := s.member(partition, authz.RoleOwner)
+			_, second := s.member(partition, authz.RoleOwner)
+
+			errs := make([]error, 2)
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			for i, access := range []*tenancyv1.AccessObject{first, second} {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					_, errs[i] = s.srv().SetAccessRoles(operator, &tenancyv1.SetAccessRolesRequest{
+						AccessId: access.GetId(), Roles: []string{authz.RoleAdmin}})
+				}()
+			}
+			close(start)
+			wg.Wait()
+
+			succeeded := 0
+			for _, err := range errs {
+				if err == nil {
+					succeeded++
+					continue
+				}
+				s.Equal(connect.CodeFailedPrecondition, connect.CodeOf(err), err.Error())
+				s.Contains(err.Error(), "at least one owner")
+			}
+			s.Equal(1, succeeded, "exactly one demotion succeeds")
+			owners, err := s.SuiteDeps.AccessRoleRepo.CountAccessesWithRole(s.skip(), partition.GetID(), authz.RoleOwner, "")
+			s.Require().NoError(err)
+			s.Equal(int64(1), owners)
+		})
+	}
+}
+
+// RemoveAccess and RemoveAccessRole race each other the same way.
+func (s *MemberManagementTestSuite) TestLastOwner_ConcurrentRemovalsKeepOne() {
+	for round := range 8 {
+		s.Run(fmt.Sprintf("round %d", round), func() {
+			partition := s.newPartition()
+			operator := s.platformOperator()
+			_, first := s.member(partition, authz.RoleOwner)
+			_, second := s.member(partition, authz.RoleOwner)
+			ownerRole := s.accessRoleID(second.GetId(), authz.RoleOwner)
+
+			errs := make([]error, 2)
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			calls := []func() error{
+				func() error {
+					_, err := s.srv().RemoveAccess(operator, &tenancyv1.RemoveAccessRequest{Id: first.GetId()})
+					return err
+				},
+				func() error {
+					_, err := s.srv().RemoveAccessRole(operator, &tenancyv1.RemoveAccessRoleRequest{Id: ownerRole})
+					return err
+				},
+			}
+			for i, call := range calls {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					errs[i] = call()
+				}()
+			}
+			close(start)
+			wg.Wait()
+
+			failed := 0
+			for _, err := range errs {
+				if err != nil {
+					failed++
+					s.Equal(connect.CodeFailedPrecondition, connect.CodeOf(err), err.Error())
+				}
+			}
+			s.Equal(1, failed, "exactly one removal is refused")
+			owners, err := s.SuiteDeps.AccessRoleRepo.CountAccessesWithRole(s.skip(), partition.GetID(), authz.RoleOwner, "")
+			s.Require().NoError(err)
+			s.Equal(int64(1), owners)
+		})
+	}
+}
+
+// syncDelayedPastDelete drops access-sync events, standing in for a queue
+// that delivers them after the access is deleted (the sync then finds no
+// access and skips). Every other event is delivered.
+type syncDelayedPastDelete struct {
+	fevents.Manager
+}
+
+func (m syncDelayedPastDelete) Emit(ctx context.Context, name string, payload any) error {
+	if name == events.EventKeyAuthzAccessSync {
+		return nil
+	}
+	return m.Manager.Emit(ctx, name, payload)
+}
+
+// Removing an owner's access deletes the owner tuples itself: the queued
+// access sync may run after the access is gone and skip, so it cannot be
+// relied on.
+func (s *MemberManagementTestSuite) TestRemoveAccess_OwnerLeavesNoOwnerTuples() {
+	partition := s.newPartition()
+	_, leaving := s.member(partition, authz.RoleOwner)
+	_, _ = s.member(partition, authz.RoleOwner)
+	path := partition.TenantID + "/" + partition.GetID()
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
+	holds := func(namespace string) bool {
+		result, err := auth.Check(s.SuiteCtx, security.CheckRequest{
+			Object:     security.ObjectRef{Namespace: namespace, ID: path},
+			Permission: authz.RoleOwner,
+			Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: leaving.GetProfileId()},
+		})
+		s.Require().NoError(err)
+		return result.Allowed
+	}
+	s.Require().True(holds(authz.NamespaceTenancyAccess))
+	s.Require().True(holds("service_profile"), "service_profile binds owner")
+
+	srv := s.srv()
+	eventsMan := syncDelayedPastDelete{Manager: s.SuiteSvc.EventsManager()}
+	members := business.NewMemberBusiness(business.MemberDeps{
+		EventsManager: eventsMan,
+		Access: business.NewAccessBusiness(s.SuiteSvc, eventsMan, srv.AccessRepo, srv.AccessRoleRepo,
+			srv.PartitionRepo, srv.PartitionRoleRepo, srv.ServiceNamespaceRepo),
+		AccessRepo:           srv.AccessRepo,
+		AccessRoleRepo:       srv.AccessRoleRepo,
+		PartitionRepo:        srv.PartitionRepo,
+		PartitionRoleRepo:    srv.PartitionRoleRepo,
+		ServiceNamespaceRepo: srv.ServiceNamespaceRepo,
+		Profiles:             s.SuiteDeps.Profiles,
+	})
+	s.Require().NoError(members.RemoveAccess(s.platformOperator(),
+		&tenancyv1.RemoveAccessRequest{Id: leaving.GetId()}, business.MemberAuthority{ManagesOwners: true}))
+
+	// The late sync of the removed access is a no-op.
+	sync := events.NewAuthzAccessSync(srv.AccessRepo, srv.AccessRoleRepo, srv.PartitionRoleRepo,
+		srv.ServiceNamespaceRepo, auth)
+	s.Require().NoError(sync.SyncAccess(s.SuiteCtx, leaving.GetId()))
+
+	s.Require().Eventually(func() bool {
+		return !holds(authz.NamespaceTenancyAccess) && !holds("service_profile")
+	}, 20*time.Second, 200*time.Millisecond, "no owner tuple survives the removal")
+}
+
+// failingAddRoles makes every access-role insert fail, to break
+// SetAccessRoles after the owner role was retired.
+type failingAddRoles struct {
+	repository.AccessRoleRepository
+}
+
+func (failingAddRoles) Create(context.Context, *models.AccessRole) error {
+	return errors.New("injected access role insert failure")
+}
+
+// A SetAccessRoles that fails after taking owner away still takes the owner
+// tuples away: the demoted owner keeps no owner authority in Keto.
+func (s *MemberManagementTestSuite) TestSetAccessRoles_FailureAfterOwnerRetiredDropsOwnerTuples() {
+	partition := s.newPartition()
+	_, demoted := s.member(partition, authz.RoleOwner)
+	_, _ = s.member(partition, authz.RoleOwner)
+	srv := s.srv()
+	broken := business.NewMemberBusiness(business.MemberDeps{
+		EventsManager:        s.SuiteSvc.EventsManager(),
+		Access:               srv.AccessBusiness,
+		AccessRepo:           srv.AccessRepo,
+		AccessRoleRepo:       failingAddRoles{AccessRoleRepository: srv.AccessRoleRepo},
+		PartitionRepo:        srv.PartitionRepo,
+		PartitionRoleRepo:    srv.PartitionRoleRepo,
+		ServiceNamespaceRepo: srv.ServiceNamespaceRepo,
+		Profiles:             s.SuiteDeps.Profiles,
+	})
+
+	_, err := broken.SetAccessRoles(s.platformOperator(), &tenancyv1.SetAccessRolesRequest{
+		AccessId: demoted.GetId(), Roles: []string{authz.RoleAdmin}}, business.MemberAuthority{ManagesOwners: true})
+	s.Require().ErrorContains(err, "injected")
+
+	held, err := s.SuiteDeps.AccessRoleRepo.RoleNamesByAccessIDs(s.skip(), []string{demoted.GetId()})
+	s.Require().NoError(err)
+	s.Empty(held[demoted.GetId()], "the owner role was retired before the failure")
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
+	s.Require().Eventually(func() bool {
+		result, checkErr := auth.Check(s.SuiteCtx, security.CheckRequest{
+			Object:     security.ObjectRef{Namespace: authz.NamespaceTenancyAccess, ID: partition.TenantID + "/" + partition.GetID()},
+			Permission: authz.RoleOwner,
+			Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: demoted.GetProfileId()},
+		})
+		return checkErr == nil && !result.Allowed
+	}, 30*time.Second, 200*time.Millisecond, "the owner tuple is deleted despite the failure")
+}
+
+func (s *MemberManagementTestSuite) TestPartitionAdmin_CannotTouchAnotherPartition() {
+	own, other := s.newPartition(), s.newPartition()
+	adminCtx, _ := s.member(own, authz.RoleAdmin)
+	_, stranger := s.member(other, authz.RoleMember)
+
+	calls := map[string]func() error{
+		"InviteMember": func() error {
+			_, err := s.srv().InviteMember(adminCtx,
+				inviteRequest(other.GetID(), "x-"+util.IDString()+"@example.test", authz.RoleMember))
+			return err
+		},
+		"SetAccessRoles": func() error {
+			_, err := s.srv().SetAccessRoles(adminCtx, &tenancyv1.SetAccessRolesRequest{
+				AccessId: stranger.GetId(), Roles: []string{authz.RoleAdmin}})
+			return err
+		},
+		"ListAccess": func() error {
+			req := &tenancyv1.ListAccessRequest{}
+			req.SetPartitionId(other.GetID())
+			_, err := handlers.ListAccessForTest(s.srv(), adminCtx, req)
+			return err
+		},
+		"GetAccess": func() error {
+			_, err := s.srv().GetAccess(adminCtx, &tenancyv1.GetAccessRequest{AccessId: stranger.GetId()})
+			return err
+		},
+		"RemoveAccess": func() error {
+			_, err := s.srv().RemoveAccess(adminCtx, &tenancyv1.RemoveAccessRequest{Id: stranger.GetId()})
+			return err
+		},
+		"RemoveAccessRole": func() error {
+			_, err := s.srv().RemoveAccessRole(adminCtx, &tenancyv1.RemoveAccessRoleRequest{
+				Id: s.accessRoleID(stranger.GetId(), authz.RoleMember)})
+			return err
+		},
+	}
+	for name, call := range calls {
+		s.Run(name, func() {
+			err := call()
+			s.Require().Error(err)
+			s.Equal(connect.CodePermissionDenied, connect.CodeOf(err), err.Error())
+		})
+	}
+
+	got, err := s.srv().GetAccess(s.platformOperator(), &tenancyv1.GetAccessRequest{AccessId: stranger.GetId()})
+	s.Require().NoError(err)
+	s.Equal([]string{authz.RoleMember}, got.GetData().GetRoles(), "the stranger's roles are unchanged")
+}
+
+func (s *MemberManagementTestSuite) TestPlatformOperator_ManagesAnyPartition() {
+	partition := s.newPartition()
+	operator := s.platformOperator()
+
+	resp, err := s.srv().InviteMember(operator,
+		inviteRequest(partition.GetID(), "first-"+util.IDString()+"@example.test", authz.RoleOwner))
+	s.Require().NoError(err)
+	s.Equal([]string{authz.RoleOwner}, resp.GetAccess().GetRoles())
+
+	set, err := s.srv().SetAccessRoles(operator, &tenancyv1.SetAccessRolesRequest{
+		AccessId: resp.GetAccess().GetId(), Roles: []string{authz.RoleOwner, authz.RoleAdmin}})
+	s.Require().NoError(err)
+	s.Equal([]string{authz.RoleAdmin, authz.RoleOwner}, sorted(set.GetAccess().GetRoles()))
+}
+
+func (s *MemberManagementTestSuite) TestListAccess_FillsRoles() {
+	partition := s.newPartition()
+	ownerCtx, owner := s.member(partition, authz.RoleOwner)
+	_, admin := s.member(partition, authz.RoleAdmin, authz.RoleMember)
+	_, plain := s.member(partition, authz.RoleMember)
+
+	req := &tenancyv1.ListAccessRequest{}
+	req.SetPartitionId(partition.GetID())
+	accesses, err := handlers.ListAccessForTest(s.srv(), ownerCtx, req)
+	s.Require().NoError(err)
+
+	got := map[string][]string{}
+	for _, access := range accesses {
+		got[access.GetId()] = sorted(access.GetRoles())
+	}
+	s.Equal(map[string][]string{
+		owner.GetId(): {authz.RoleOwner},
+		admin.GetId(): {authz.RoleAdmin, authz.RoleMember},
+		plain.GetId(): {authz.RoleMember},
+	}, got)
+}
+
+// SetAccessRoles moves the Keto role tuples with the rows: the added role's
+// tuple appears, the removed role's goes, and the data-access member tuple
+// (the same relation as the member role) stays.
+func (s *MemberManagementTestSuite) TestSetAccessRoles_KetoFollows() {
+	partition := s.newPartition()
+	ownerCtx, _ := s.member(partition, authz.RoleOwner)
+	_, target := s.member(partition, authz.RoleAdmin, authz.RoleMember)
+
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
+	holds := func(role string) bool {
+		result, checkErr := auth.Check(s.SuiteCtx, security.CheckRequest{
+			Object:     security.ObjectRef{Namespace: authz.NamespaceTenancyAccess, ID: partition.TenantID + "/" + partition.GetID()},
+			Permission: role,
+			Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: target.GetProfileId()},
+		})
+		return checkErr == nil && result.Allowed
+	}
+
+	_, err := s.srv().SetAccessRoles(ownerCtx, &tenancyv1.SetAccessRolesRequest{
+		AccessId: target.GetId(), Roles: []string{authz.RoleOwner}})
+	s.Require().NoError(err)
+	s.Require().Eventually(func() bool { return holds(authz.RoleOwner) && !holds(authz.RoleAdmin) },
+		30*time.Second, 200*time.Millisecond, "owner tuple written, admin tuple deleted")
+	s.True(holds(authz.RoleMember), "dropping the member role keeps data access")
+}
+
+// A role whose relation the Keto schema lacks (moderator before the
+// production OPL defines it) does not break the access sync: Keto stores the
+// tuple without checking it against the schema, the access's other tuples are
+// written, and checks on the undefined relation fail with InvalidArgument
+// until the schema defines it, after which the stored tuple takes effect.
+func (s *MemberManagementTestSuite) TestAccessSync_UndefinedRelationDoesNotBlockTheSync() {
+	partition := s.newPartition()
+	role := "moderator"
+	now := time.Now().UTC()
+	// service_opportunities is in the test Keto schema without a moderator
+	// relation; its manifest now binds moderator, as opportunities will.
+	namespaces, err := s.SuiteDeps.ServiceNamespaceRepo.ListAll(s.SuiteCtx)
+	s.Require().NoError(err)
+	var current *models.ServiceNamespace
+	for _, ns := range namespaces {
+		if ns.Namespace == "service_opportunities" {
+			current = ns
+		}
+	}
+	s.Require().NotNil(current, "service_opportunities is seeded")
+	bindings := data.JSONMap{}
+	for name, perms := range current.RoleBindings {
+		bindings[name] = perms
+	}
+	bindings[role] = []string{"crawl_operate"}
+	_, err = s.SuiteDeps.ServiceNamespaceRepo.RegisterOwned(s.SuiteCtx, &models.ServiceNamespace{
+		Namespace:    current.Namespace,
+		Domain:       current.Domain,
+		Permissions:  current.Permissions,
+		RoleBindings: bindings,
+		RegisteredAt: &now,
+	}, current.OwnerServiceAccountID)
+	s.Require().NoError(err)
+
+	resp, err := s.srv().InviteMember(s.platformOperator(),
+		inviteRequest(partition.GetID(), "mod-"+util.IDString()+"@example.test", authz.RoleAdmin, role))
+	s.Require().NoError(err)
+	access := resp.GetAccess()
+
+	srv := s.srv()
+	sync := events.NewAuthzAccessSync(srv.AccessRepo, srv.AccessRoleRepo, srv.PartitionRoleRepo,
+		srv.ServiceNamespaceRepo, s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx))
+	s.Require().NoError(sync.SyncAccess(s.SuiteCtx, access.GetId()))
+
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
+	for _, relation := range []string{authz.RoleMember, authz.RoleAdmin} {
+		result, checkErr := auth.Check(s.SuiteCtx, security.CheckRequest{
+			Object:     security.ObjectRef{Namespace: authz.NamespaceTenancyAccess, ID: partition.TenantID + "/" + partition.GetID()},
+			Permission: relation,
+			Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: access.GetProfileId()},
+		})
+		s.Require().NoError(checkErr)
+		s.True(result.Allowed, "%s tuple written despite the undefined moderator relation", relation)
+	}
+	_, err = auth.Check(s.SuiteCtx, security.CheckRequest{
+		Object:     security.ObjectRef{Namespace: authz.NamespaceTenancyAccess, ID: partition.TenantID + "/" + partition.GetID()},
+		Permission: role,
+		Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: access.GetProfileId()},
+	})
+	s.Require().Error(err, "the relation is not in the schema yet")
+	s.Contains(err.Error(), "InvalidArgument")
+}
+
+// Concurrent role changes on one access converge: once the syncs have run,
+// Keto holds exactly the roles the rows hold.
+func (s *MemberManagementTestSuite) TestSetAccessRoles_ConcurrentChangesConverge() {
+	partition := s.newPartition()
+	ownerCtx, _ := s.member(partition, authz.RoleOwner)
+	_, target := s.member(partition, authz.RoleMember)
+	sets := [][]string{{authz.RoleAdmin}, {authz.RoleMember}, {authz.RoleAdmin, authz.RoleMember}, {authz.RoleMember}}
+
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for _, roles := range sets {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _ = s.srv().SetAccessRoles(ownerCtx, &tenancyv1.SetAccessRolesRequest{AccessId: target.GetId(), Roles: roles})
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	held, err := s.SuiteDeps.AccessRoleRepo.RoleNamesByAccessIDs(s.skip(), []string{target.GetId()})
+	s.Require().NoError(err)
+	holdsAdmin := slices.Contains(held[target.GetId()], authz.RoleAdmin)
+	// One more sync, as the last emitted event, settles any interleaving.
+	_, err = s.srv().SetAccessRoles(ownerCtx, &tenancyv1.SetAccessRolesRequest{AccessId: target.GetId(), Roles: held[target.GetId()]})
+	s.Require().NoError(err)
+
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
+	s.Require().Eventually(func() bool {
+		result, checkErr := auth.Check(s.SuiteCtx, security.CheckRequest{
+			Object:     security.ObjectRef{Namespace: authz.NamespaceTenancyAccess, ID: partition.TenantID + "/" + partition.GetID()},
+			Permission: authz.RoleAdmin,
+			Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: target.GetProfileId()},
+		})
+		return checkErr == nil && result.Allowed == holdsAdmin
+	}, 30*time.Second, 200*time.Millisecond, "Keto admin tuple matches the rows (admin held: %t)", holdsAdmin)
+}
+
+func (s *MemberManagementTestSuite) accessRoleID(accessID, roleName string) string {
+	accessRoles, err := s.SuiteDeps.AccessRoleRepo.GetByAccessID(s.skip(), accessID)
+	s.Require().NoError(err)
+	for _, accessRole := range accessRoles {
+		roles, roleErr := s.SuiteDeps.PartitionRoleRepo.GetRolesByID(s.skip(), accessRole.PartitionRoleID)
+		s.Require().NoError(roleErr)
+		if len(roles) == 1 && roles[0].Name == roleName {
+			return accessRole.GetID()
+		}
+	}
+	s.FailNow("access role not found", "%s on %s", roleName, accessID)
+	return ""
+}

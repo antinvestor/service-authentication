@@ -44,6 +44,9 @@ type PartitionRoleRepository interface {
 	GetDefaultByPartitionID(ctx context.Context, partitionID string) ([]*models.PartitionRole, error)
 	GetRolesByID(ctx context.Context, id ...string) ([]*models.PartitionRole, error)
 	GetByPartitionAndNames(ctx context.Context, partitionID string, names []string) ([]*models.PartitionRole, error)
+	// CreateOrGet inserts role, or returns the partition's live role with the
+	// same name when one exists (the unique index decides).
+	CreateOrGet(ctx context.Context, role *models.PartitionRole) (*models.PartitionRole, error)
 }
 
 type PageRepository interface {
@@ -62,6 +65,18 @@ type AccessRepository interface {
 type AccessRoleRepository interface {
 	datastore.BaseRepository[*models.AccessRole]
 	GetByAccessID(ctx context.Context, accessID string) ([]*models.AccessRole, error)
+	// RoleNamesByAccessIDs returns the role names held through each access,
+	// keyed by access id, in one query.
+	RoleNamesByAccessIDs(ctx context.Context, accessIDs []string) (map[string][]string, error)
+	// CountAccessesWithRole counts the partition's live accesses, other than
+	// excludeAccessID, that hold the named role.
+	CountAccessesWithRole(ctx context.Context, partitionID, roleName, excludeAccessID string) (int64, error)
+	// RetireOwnerRoles soft-deletes the access's owner access roles in one
+	// short transaction on the primary that first writes the partition's
+	// owners_version (serialising concurrent owner removals) and then counts
+	// the partition's other owners. With none it changes nothing and returns
+	// ErrLastOwner.
+	RetireOwnerRoles(ctx context.Context, partitionID, accessID string, accessRoleIDs []string) error
 	// CountActiveWithRole counts the live accesses on partitionID that hold
 	// the partition role named roleName (an access that is inactive or
 	// deleted does not count).

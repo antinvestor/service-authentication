@@ -56,6 +56,10 @@ type Partition struct {
 	AllowAutoAccess *bool        `gorm:"column:allow_auto_access;not null;default:true" json:"allow_auto_access"`
 	Properties      data.JSONMap `                          json:"properties"`
 	State           int32        `                          json:"state"`
+	// OwnersVersion is bumped by every change that takes the owner role from
+	// an access in the partition; a conditional bump serialises them so the
+	// partition always keeps an owner.
+	OwnersVersion int64 `gorm:"not null;default:0" json:"-"`
 }
 
 func (p *Partition) AutoAccessAllowed() bool {
@@ -107,7 +111,8 @@ func clampVersion(version uint) uint32 {
 
 type PartitionRole struct {
 	data.BaseModel
-	Name       string `gorm:"type:varchar(100);"`
+	// Name is unique among the partition's live roles.
+	Name       string `gorm:"type:varchar(100);uniqueIndex:uq_partition_roles_partition_name,expression:partition_id\\, name,where:deleted_at IS NULL"`
 	IsDefault  bool   `gorm:"default:false"`
 	Properties data.JSONMap
 }

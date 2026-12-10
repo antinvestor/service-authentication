@@ -544,7 +544,8 @@ func (pb *partitionBusiness) CreatePartitionRole(
 		},
 	}
 
-	err = pb.partitionRoleRepo.Create(ctx, partitionRole)
+	// A role the partition already has is returned as it is.
+	partitionRole, err = pb.partitionRoleRepo.CreateOrGet(ctx, partitionRole)
 	if err != nil {
 		return nil, err
 	}
