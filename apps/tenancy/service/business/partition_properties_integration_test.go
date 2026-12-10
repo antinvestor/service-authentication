@@ -49,12 +49,13 @@ func (r *recordedEvents) Emit(_ context.Context, name string, payload any) error
 	return nil
 }
 
-func (r *recordedEvents) named(name string) []recordedEvent {
+// partitionUpdated returns the recorded tenancy.partition.updated events.
+func (r *recordedEvents) partitionUpdated() []recordedEvent {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []recordedEvent
 	for _, event := range r.emitted {
-		if event.name == name {
+		if event.name == events.EventKeyPartitionUpdated {
 			out = append(out, event)
 		}
 	}
@@ -113,7 +114,7 @@ func (s *BusinessTestSuite) TestUpdatePartition_MergesSetsAndDeletesProperties()
 	s.NotContains(stored.Properties, "support_email", "a null value deletes the key")
 	s.NotContains(updated.GetProperties().AsMap(), "support_email")
 
-	updatedEvents := recorder.named(events.EventKeyPartitionUpdated)
+	updatedEvents := recorder.partitionUpdated()
 	s.Require().Len(updatedEvents, 1)
 	payload, ok := updatedEvents[0].payload.(data.JSONMap)
 	s.Require().True(ok, "payload is %T", updatedEvents[0].payload)
@@ -143,7 +144,7 @@ func (s *BusinessTestSuite) TestUpdatePartition_NoChangeEmitsNoEvent() {
 		Id: partition.GetID(), Properties: mustStruct(map[string]any{"a": "1"}),
 	})
 	s.Require().NoError(err)
-	s.Empty(recorder.named(events.EventKeyPartitionUpdated))
+	s.Empty(recorder.partitionUpdated())
 }
 
 func (s *BusinessTestSuite) TestUpdatePartition_NameChangeIsReported() {
@@ -153,7 +154,7 @@ func (s *BusinessTestSuite) TestUpdatePartition_NameChangeIsReported() {
 		Id: partition.GetID(), Name: "Renamed partition",
 	})
 	s.Require().NoError(err)
-	updatedEvents := recorder.named(events.EventKeyPartitionUpdated)
+	updatedEvents := recorder.partitionUpdated()
 	s.Require().Len(updatedEvents, 1)
 	payload := updatedEvents[0].payload.(data.JSONMap)
 	s.Equal([]string{"name"}, payload["changed_fields"])
@@ -186,7 +187,7 @@ func (s *BusinessTestSuite) TestUpdatePartition_RejectsInvalidBrandingAndStoresN
 	s.NotContains(stored.Properties, "branding_name", "a rejected update stores nothing")
 	s.Equal("KES", stored.Properties["default_currency"])
 	s.Equal(partition.Version, stored.Version)
-	s.Empty(recorder.named(events.EventKeyPartitionUpdated))
+	s.Empty(recorder.partitionUpdated())
 }
 
 func (s *BusinessTestSuite) TestCreatePartition_RejectsInvalidBranding() {
