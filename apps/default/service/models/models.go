@@ -56,6 +56,9 @@ type LoginEvent struct {
 	Client           string
 	IP               string
 	Status           int `gorm:"index"`
+	// WorkspaceSelectedAt marks the event consumed by a workspace selection;
+	// a login event resumes login through the selector at most once.
+	WorkspaceSelectedAt *time.Time
 }
 
 type ExternalIdentity struct {
