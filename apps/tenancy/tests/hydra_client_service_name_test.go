@@ -29,6 +29,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	aconfig "github.com/antinvestor/service-authentication/apps/tenancy/config"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 )
@@ -125,9 +126,8 @@ func (suite *HydraClientServiceNameTestSuite) TestAdminConsoleClientGetsRegister
 	handler := events.NewClientSynchronizationEventHandler(
 		ctx, cfg, hydraCli, deps.ClientRepo, deps.OAuthRecipientRepo, deps.ServiceAccountRepo, deps.Server.AdminManifestRepo,
 	)
-	appCtx := suite.WithAuthClaims(ctx, "tenant-ac", "partition-ac", "profile-ac")
-
-	audiencesAfterSync := func(properties data.JSONMap) []string {
+	audiencesAfterSync := func(partitionID string, properties data.JSONMap) []string {
+		appCtx := suite.WithAuthClaims(ctx, "tenant-ac", partitionID, "profile-ac")
 		clientID := "admin-console-" + util.RandomAlphaNumericString(8)
 		cl := &models.Client{
 			Name:                    clientID,
@@ -157,10 +157,14 @@ func (suite *HydraClientServiceNameTestSuite) TestAdminConsoleClientGetsRegister
 		return hydraClient.Audience
 	}
 
-	adminAudiences := audiencesAfterSync(data.JSONMap{"admin_console": true})
+	adminAudiences := audiencesAfterSync(authz.RootPartitionID, data.JSONMap{"admin_console": true})
 	require.Contains(t, adminAudiences, base+"/admintest")
 	require.Contains(t, adminAudiences, base+"/tenancy")
 
-	plainAudiences := audiencesAfterSync(data.JSONMap{})
+	plainAudiences := audiencesAfterSync(authz.RootPartitionID, data.JSONMap{})
 	require.NotContains(t, plainAudiences, base+"/admintest")
+
+	// A tenant's client carrying the flag (however it got there) gets nothing.
+	tenantAudiences := audiencesAfterSync("partition-ac", data.JSONMap{"admin_console": true})
+	require.NotContains(t, tenantAudiences, base+"/admintest")
 }

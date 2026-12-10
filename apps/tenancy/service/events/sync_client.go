@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/client"
@@ -387,11 +388,16 @@ func ensurePublicPlatformAudiences(audiences []string, audienceBaseURL string) [
 	return ensureAudiencePaths(audiences, audienceBaseURL, publicPlatformAudiencePaths...)
 }
 
-// adminConsoleProperty flags a public OAuth client as an admin console.
+// adminConsoleProperty flags a public OAuth client as an admin console
+// (business.AdminConsoleProperty; events cannot import business).
 const adminConsoleProperty = "admin_console"
 
+// adminConsoleClient reports whether cl is an admin console. Only platform
+// (root partition) clients qualify, so a tenant admin who manages to store the
+// flag on its own client gains nothing; tenancy also lets only platform
+// operators set it (business.guardAdminConsoleProperty).
 func adminConsoleClient(cl *models.Client) bool {
-	if cl == nil || cl.Properties == nil {
+	if cl == nil || cl.Properties == nil || cl.PartitionID != authz.RootPartitionID {
 		return false
 	}
 	switch v := cl.Properties[adminConsoleProperty].(type) {

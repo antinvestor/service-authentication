@@ -1850,3 +1850,63 @@ func (s *BusinessTestSuite) TestListAccess_ByProfile() {
 	s.Require().NoError(err)
 	s.GreaterOrEqual(len(accesses), 1)
 }
+
+func (s *BusinessTestSuite) TestOAuthClientAdminConsoleFlag_OnlyPlatformOperatorsMaySetIt() {
+	deps := s.SuiteDeps
+	partition := s.setupTenantAndPartition()
+	adminCtx := s.WithAuthClaims(s.SuiteCtx, partition.TenantID, partition.GetID(), util.IDString())
+	flagged, err := structpb.NewStruct(map[string]any{"admin_console": true, "label": "kept"})
+	s.Require().NoError(err)
+	configuration := func() *tenancyv2.OAuthClientConfiguration {
+		return &tenancyv2.OAuthClientConfiguration{
+			GrantTypes:              []string{"authorization_code", "refresh_token"},
+			ResponseTypes:           []string{"code"},
+			RedirectUris:            []string{"https://admin.example.test/callback"},
+			ResourceRecipients:      []string{"https://api.example.test/profile"},
+			TokenEndpointAuthMethod: "none",
+			Properties:              flagged,
+		}
+	}
+	stored := func(ctx context.Context, id string) map[string]any {
+		client, getErr := deps.ClientRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), id)
+		s.Require().NoError(getErr)
+		return client.Properties
+	}
+
+	created, err := deps.AuthContractBusiness.CreateOAuthClient(adminCtx, &tenancyv2.CreateOAuthClientRequest{
+		PartitionId: partition.GetID(), Name: "tenant-admin-console", Type: "public", Configuration: configuration(),
+	})
+	s.Require().NoError(err)
+	props := stored(adminCtx, created.GetData().GetId())
+	s.NotContains(props, "admin_console", "a tenant admin cannot flag its client")
+	s.Equal("kept", props["label"])
+
+	_, err = deps.AuthContractBusiness.UpdateOAuthClient(adminCtx, &tenancyv2.UpdateOAuthClientRequest{
+		Id: created.GetData().GetId(), Configuration: configuration(),
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"configuration"}},
+	})
+	s.Require().NoError(err)
+	s.NotContains(stored(adminCtx, created.GetData().GetId()), "admin_console")
+
+	operatorCtx := s.WithAuthClaimsAndRoles(s.SuiteCtx, partition.TenantID, partition.GetID(), util.IDString(),
+		[]string{security.ConstantSystemInternalRole})
+	operatorCreated, err := deps.AuthContractBusiness.CreateOAuthClient(operatorCtx, &tenancyv2.CreateOAuthClientRequest{
+		PartitionId: partition.GetID(), Name: "operator-admin-console", Type: "public", Configuration: configuration(),
+	})
+	s.Require().NoError(err)
+	s.Equal(true, stored(operatorCtx, operatorCreated.GetData().GetId())["admin_console"])
+
+	// A tenant admin editing the operator's client keeps the operator's flag.
+	unflagged, err := structpb.NewStruct(map[string]any{"label": "edited"})
+	s.Require().NoError(err)
+	edit := configuration()
+	edit.Properties = unflagged
+	_, err = deps.AuthContractBusiness.UpdateOAuthClient(adminCtx, &tenancyv2.UpdateOAuthClientRequest{
+		Id: operatorCreated.GetData().GetId(), Configuration: edit,
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"configuration"}},
+	})
+	s.Require().NoError(err)
+	props = stored(operatorCtx, operatorCreated.GetData().GetId())
+	s.Equal(true, props["admin_console"])
+	s.Equal("edited", props["label"])
+}
