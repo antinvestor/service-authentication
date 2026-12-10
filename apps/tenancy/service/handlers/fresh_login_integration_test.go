@@ -298,4 +298,60 @@ func (s *FreshLoginTestSuite) TestOwnerChanges_ServiceAccountIsExempt() {
 		AccessId: plain.GetId(), Roles: []string{authz.RoleOwner}})
 	s.Require().NoError(err)
 	s.Equal([]string{authz.RoleOwner}, resp.GetAccess().GetRoles())
+
+	// Removing an owner's access (another owner remains) needs no login either.
+	_ = s.seedMember(partition, authz.RoleOwner)
+	_, err = cli.RemoveAccess(context.Background(), &tenancyv1.RemoveAccessRequest{Id: plain.GetId()})
+	s.Require().NoError(err)
+	_, err = s.SuiteDeps.AccessRepo.GetByID(s.skip(), plain.GetId())
+	s.Require().Error(err, "the owner's access is gone")
+}
+
+// rootToken registers a human platform operator's token (root owner,
+// internal role) whose login is loginAge old.
+func (s *FreshLoginTestSuite) rootToken(loginAge time.Duration) string {
+	operatorID := util.IDString()
+	s.SeedTenantRole(s.SuiteCtx, s.SuiteSvc, authz.RootTenantID, authz.RootPartitionID, operatorID, authz.RoleOwner)
+	claims := &security.AuthenticationClaims{
+		TenantID: authz.RootTenantID, PartitionID: authz.RootPartitionID, ProfileID: operatorID,
+		AccessID: util.IDString(), SessionID: util.IDString(), Roles: []string{"internal"},
+		Ext: map[string]any{
+			"profile_id":             operatorID,
+			freshlogin.ClaimAuthTime: float64(time.Now().Add(-loginAge).Unix()),
+		},
+	}
+	claims.Subject = operatorID
+	return s.register(claims)
+}
+
+// A refused owner grant leaves no trace: the partition's owner role is not
+// even created when the login is stale.
+func (s *FreshLoginTestSuite) TestOwnerGrant_StaleLoginCreatesNoPartitionRole() {
+	partition := s.newPartition()
+	plain := s.seedMember(partition, authz.RoleMember)
+	cli := s.client(s.rootToken(time.Hour))
+
+	_, err := cli.SetAccessRoles(context.Background(), &tenancyv1.SetAccessRolesRequest{
+		AccessId: plain.GetId(), Roles: []string{authz.RoleOwner}})
+	s.requireFreshLogin(err)
+
+	roles, err := s.SuiteDeps.PartitionRoleRepo.GetByPartitionAndNames(s.skip(), partition.GetID(), []string{authz.RoleOwner})
+	if err == nil {
+		s.Empty(roles, "no owner role is created for a refused grant")
+	}
+	s.Equal([]string{authz.RoleMember}, s.roles(plain.GetId()))
+}
+
+// An admin who leaves an owner's owner role as it is does not change the
+// owner role, so needs no fresh login.
+func (s *FreshLoginTestSuite) TestAdminKeepingAnOwnersRole_NeedsNoFreshLogin() {
+	partition := s.newPartition()
+	admin := s.seedMember(partition, authz.RoleAdmin)
+	owner := s.seedMember(partition, authz.RoleOwner)
+	cli := s.client(s.token(partition, admin.GetProfileId(), time.Hour))
+
+	resp, err := cli.SetAccessRoles(context.Background(), &tenancyv1.SetAccessRolesRequest{
+		AccessId: owner.GetId(), Roles: []string{authz.RoleOwner, authz.RoleMember}})
+	s.Require().NoError(err)
+	s.Equal([]string{authz.RoleMember, authz.RoleOwner}, sorted(resp.GetAccess().GetRoles()))
 }

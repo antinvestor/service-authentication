@@ -486,6 +486,15 @@ func (mb *memberBusiness) replaceRoles(
 	desired []string,
 	authority MemberAuthority,
 ) (*tenancyv1.AccessObject, error) {
+	// A caller who may grant owner and asks for it signs in freshly before
+	// anything is written, the partition's owner role included. Callers who
+	// may not manage owners are left to the guard below: keeping an owner's
+	// role as it is needs no fresh login, and changing it is denied.
+	if authority.ManagesOwners && slices.Contains(desired, authz.RoleOwner) {
+		if err := freshlogin.Require(ctx, freshlogin.DefaultMaxAge); err != nil {
+			return nil, err
+		}
+	}
 	roleIDs := make(map[string]string, len(desired))
 	for _, name := range desired {
 		role, err := mb.ensurePartitionRole(ctx, partition, name)
