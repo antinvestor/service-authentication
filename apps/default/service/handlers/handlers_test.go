@@ -704,7 +704,10 @@ func (suite *HandlersTestSuite) TestTokenEnrichmentMissingClaims() {
 	})
 }
 
-func (suite *HandlersTestSuite) TestTokenEnrichmentWithLoginEvent() {
+// A user-path session holding a service-account role (external) is not
+// passed through as a non-user token: the role is dropped and, with no
+// login event to rebuild the claims from, the token is refused.
+func (suite *HandlersTestSuite) TestTokenEnrichment_UserPathExternalRoleIsNotPassedThrough() {
 	suite.WithTestDependancies(suite.T(), func(t *testing.T, dep *definition.DependencyOption) {
 		testCtx, testCancel := context.WithTimeout(context.Background(), HandlerTestTimeout)
 		defer testCancel()
@@ -747,20 +750,7 @@ func (suite *HandlersTestSuite) TestTokenEnrichmentWithLoginEvent() {
 		require.NoError(t, err)
 		defer util.CloseAndLogOnError(ctx, resp.Body)
 
-		assert.Equal(t, http.StatusOK, resp.StatusCode, "non-user role token refresh should succeed")
-
-		var response map[string]any
-		err = json.NewDecoder(resp.Body).Decode(&response)
-		require.NoError(t, err)
-
-		session, ok := response["session"].(map[string]any)
-		require.True(t, ok)
-
-		accessToken, ok := session["access_token"].(map[string]any)
-		require.True(t, ok)
-
-		assert.Equal(t, "tenant-2", accessToken["tenant_id"])
-		assert.Equal(t, "part-2", accessToken["partition_id"])
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode, "a user session with external is not a non-user token")
 	})
 }
 

@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/antinvestor/common/v3/servicecatalog"
 
@@ -33,6 +34,7 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/antinvestor/service-authentication/pkg/hydraadmin"
 	"github.com/pitabwire/frame/v3"
+	"github.com/pitabwire/frame/v3/client"
 	"github.com/pitabwire/frame/v3/config"
 	"github.com/pitabwire/frame/v3/setup"
 	"github.com/pitabwire/util"
@@ -100,6 +102,45 @@ func main() {
 			AllowRootGrants: cfg.AccessBootstrapAllowRoot,
 		})
 	})
+
+	// Setup Job only: find partition roles named after platform roles
+	// (internal, service, system_*, …) made before such names were refused.
+	// RESERVED_ROLES_CLEANUP=report (default) logs the evidence; enforce also
+	// retires them with their tuples and their holders' Hydra sessions. It
+	// never fails the setup Job: failures are logged at ERROR and retried by
+	// the next run.
+	svc.Setup().RegisterFunc(setupStepReservedRoles, func(ctx context.Context) error {
+		mode := cfg.ReservedRolesCleanup
+		if mode != business.ReservedRoleCleanupEnforce && mode != business.ReservedRoleCleanupReport {
+			util.Log(ctx).WithField("mode", mode).Warn("unknown RESERVED_ROLES_CLEANUP; reporting only")
+			mode = business.ReservedRoleCleanupReport
+		}
+		adminURI := cfg.GetOauth2ServiceAdminURI()
+		result, cleanupErr := business.CleanupReservedRoles(ctx, business.ReservedRoleCleanupDeps{
+			PartitionRoleRepo:    setupPartSrv.PartitionRoleRepo,
+			AccessRepo:           setupPartSrv.AccessRepo,
+			AccessRoleRepo:       setupPartSrv.AccessRoleRepo,
+			ServiceNamespaceRepo: setupPartSrv.ServiceNamespaceRepo,
+			ServiceAccountRepo:   setupPartSrv.ServiceAccountRepo,
+			Authorizer:           auth,
+			Sessions: business.NewHydraSessionRevoker(
+				hydraadmin.NewManager(ctx, adminURI, client.WithHTTPTimeout(hydraAdminSetupTimeout)), adminURI),
+			Mode: mode,
+		})
+		log := util.Log(ctx).WithFields(map[string]any{
+			"mode": mode, "roles": result.Roles, "accesses": result.Accesses, "failures": result.Failures,
+		})
+		switch {
+		case cleanupErr != nil:
+			log.WithError(cleanupErr).Error("reserved role cleanup could not list roles; the next setup run retries")
+		case result.Failures > 0:
+			log.Error("reserved role cleanup left holders unfinished; the next setup run retries")
+		case result.Roles > 0:
+			log.Warn("reserved role cleanup found reserved-name partition roles")
+		}
+		return nil
+	})
+	svc.Setup().RunAfter(setupStepReservedRoles, setup.NameBootstrap)
 
 	if frame.ShouldRunSetup(&cfg) {
 		// Tenancy is the permission registration target: its own manifest is
@@ -233,6 +274,12 @@ func setupContactLookup(
 // auditServiceName is the service_name claim of the tenancy service account;
 // the audit service accepts entries only under the producer's own name.
 const auditServiceName = "service_tenancy"
+
+// setupStepReservedRoles retires reserved-name partition roles (setup only).
+const setupStepReservedRoles = "reserved_roles"
+
+// hydraAdminSetupTimeout bounds each Hydra admin call of the setup Job.
+const hydraAdminSetupTimeout = 30 * time.Second
 
 // auditInterceptor records every mutating RPC a person makes. Without
 // AUDIT_SERVICE_URI, or when the client cannot be built, entries go to the
