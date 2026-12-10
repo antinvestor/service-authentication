@@ -140,6 +140,10 @@ func checkAdminPermissions(
 	operator bool,
 ) (map[adminPermission]bool, error) {
 	paths := []string{target.TenantID + "/" + target.GetID()}
+	// Intended: a platform operator's grants on the platform root count for
+	// every wizard, PARTITION ones included, on any partition. Operators act
+	// on any partition from their root claims (X-Partition-Id), so what they
+	// may use there is what they hold at the root.
 	if operator {
 		paths = append(paths, authz.RootTenantID+"/"+authz.RootPartitionID)
 	}

@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -289,8 +290,9 @@ func (pb *partitionBusiness) UpdatePartition(
 	if err != nil {
 		return nil, err
 	}
-	// Compare-and-set: the caller's version must be the stored one. The
-	// versioned write below also refuses a change made after this read.
+	// Compare-and-set on the caller's view: a version it read earlier that is
+	// no longer the stored one is refused before anything is merged. The
+	// versioned write below still refuses a change made after this read.
 	if expected := request.GetVersion(); expected != 0 && uint(expected) != partition.Version {
 		return nil, fmt.Errorf("%w: id=%s version=%d, stored %d",
 			repository.ErrUpdateConflict, partition.GetID(), expected, partition.Version)
@@ -319,7 +321,9 @@ func (pb *partitionBusiness) UpdatePartition(
 	delete(stored, partitionpolicy.PropertyAllowAutoAccess)
 	delete(stored, partitionpolicy.PropertyAllowAutoAccessSetup)
 	merged := MergePartitionProperties(stored, changes)
-	if err = ValidatePartitionProperties(changes, merged); err != nil {
+	// Only values that change are checked: a caller re-sending the whole map
+	// must not be blocked by a stored value that predates the rules.
+	if err = ValidatePartitionProperties(changedPropertyValues(stored, changes), merged); err != nil {
 		return nil, err
 	}
 	merged[partitionpolicy.PropertyAllowAutoAccess] = partition.AutoAccessAllowed()
@@ -352,6 +356,23 @@ func (pb *partitionBusiness) UpdatePartition(
 	pb.emitPartitionUpdated(ctx, partition, changedKeys, changedFields)
 
 	return partition.ToAPI(), nil
+}
+
+// changedPropertyValues returns the entries of changes that differ from
+// stored (deletions of present keys included).
+func changedPropertyValues(stored, changes map[string]any) map[string]any {
+	out := make(map[string]any, len(changes))
+	for key, value := range changes {
+		old, present := stored[key]
+		if value == nil && !present {
+			continue
+		}
+		if present && reflect.DeepEqual(old, value) {
+			continue
+		}
+		out[key] = value
+	}
+	return out
 }
 
 // partitionPropertiesView is the property map a partition presents (its

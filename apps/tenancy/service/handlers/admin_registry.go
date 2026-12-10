@@ -76,6 +76,8 @@ func (prtSrv *TenancyServer) registerAdminManifest(rw http.ResponseWriter, req *
 		ServiceNamespaceRepo: prtSrv.ServiceNamespaceRepo,
 		ServiceAccountRepo:   prtSrv.ServiceAccountRepo,
 		AdminManifestRepo:    prtSrv.AdminManifestRepo,
+		ClientRepo:           prtSrv.ClientRepo,
+		EventsManager:        prtSrv.eventsMan,
 	}, ownerServiceAccountID, registration)
 	if err != nil {
 		switch {

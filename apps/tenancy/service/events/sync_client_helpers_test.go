@@ -18,6 +18,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/stretchr/testify/suite"
@@ -116,9 +117,17 @@ func (s *SyncClientHelpersTestSuite) TestEnsureAdminConsoleAudiences() {
 	}
 	for _, tc := range cases {
 		cl := &models.Client{Properties: tc.properties}
+		cl.PartitionID = authz.RootPartitionID
 		got := ensureAdminConsoleAudiences([]string{base + "/matching"}, cl, base, paths)
 		s.Equal(tc.want, got, tc.name)
 	}
+
+	// Only platform (root partition) clients may be admin consoles: a flag
+	// on a tenant's client is ignored.
+	tenantClient := &models.Client{Properties: data.JSONMap{"admin_console": true}}
+	tenantClient.PartitionID = "tenant-partition"
+	s.Equal([]string{base + "/matching"},
+		ensureAdminConsoleAudiences([]string{base + "/matching"}, tenantClient, base, paths))
 }
 
 func (s *SyncClientHelpersTestSuite) TestGetStringSlice_EmptyString() {

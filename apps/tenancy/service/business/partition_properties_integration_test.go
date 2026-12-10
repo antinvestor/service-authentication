@@ -23,6 +23,7 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/data"
 	fevents "github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/security"
@@ -47,6 +48,12 @@ func (r *recordedEvents) Emit(_ context.Context, name string, payload any) error
 	defer r.mu.Unlock()
 	r.emitted = append(r.emitted, recordedEvent{name: name, payload: payload})
 	return nil
+}
+
+func (r *recordedEvents) all() []recordedEvent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]recordedEvent(nil), r.emitted...)
 }
 
 // partitionUpdated returns the recorded tenancy.partition.updated events.
@@ -214,4 +221,58 @@ func (s *BusinessTestSuite) TestCreatePartition_RejectsInvalidBranding() {
 	})
 	s.Require().NoError(err)
 	s.Equal("#112233", created.GetProperties().AsMap()["branding_primary_colour"])
+}
+
+func (s *BusinessTestSuite) TestUpdatePartition_FullMapWithLegacyInvalidValueStillUpdates() {
+	// A value stored before validation existed is re-sent unchanged by a
+	// caller that sends the whole map; only the keys it changes are checked.
+	ctx, partitionBusiness, _, partition := s.propertiesFixture(map[string]any{
+		"branding_primary_colour": "red", "branding_name": "Old",
+	})
+
+	_, err := partitionBusiness.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{
+		Id: partition.GetID(),
+		Properties: mustStruct(map[string]any{
+			"branding_primary_colour": "red", "branding_name": "New",
+		}),
+	})
+	s.Require().NoError(err)
+
+	stored, err := s.SuiteDeps.PartitionRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), partition.GetID())
+	s.Require().NoError(err)
+	s.Equal("New", stored.Properties["branding_name"])
+	s.Equal("red", stored.Properties["branding_primary_colour"])
+
+	_, err = partitionBusiness.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{
+		Id: partition.GetID(), Properties: mustStruct(map[string]any{"branding_primary_colour": "blue"}),
+	})
+	s.Require().ErrorIs(err, business.ErrInvalidPartitionProperties, "changing it to another invalid value is refused")
+}
+
+func (s *BusinessTestSuite) TestUpdatePartition_TwoEditorsFromOneVersion() {
+	ctx, partitionBusiness, _, partition := s.propertiesFixture(map[string]any{"a": "1"})
+	got, err := partitionBusiness.GetPartition(ctx, &tenancyv1.GetPartitionRequest{Id: partition.GetID()})
+	s.Require().NoError(err)
+	version := got.GetVersion()
+	s.Require().NotZero(version)
+
+	first, err := partitionBusiness.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{
+		Id: partition.GetID(), Properties: mustStruct(map[string]any{"a": "first"}), Version: version,
+	})
+	s.Require().NoError(err)
+	s.Equal(version+1, first.GetVersion())
+
+	_, err = partitionBusiness.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{
+		Id: partition.GetID(), Properties: mustStruct(map[string]any{"a": "second"}), Version: version,
+	})
+	s.Require().ErrorIs(err, repository.ErrUpdateConflict, "the second editor's view is stale")
+
+	stored, err := s.SuiteDeps.PartitionRepo.GetByID(security.SkipTenancyChecksOnClaims(ctx), partition.GetID())
+	s.Require().NoError(err)
+	s.Equal("first", stored.Properties["a"], "the stale update changes nothing")
+
+	_, err = partitionBusiness.UpdatePartition(ctx, &tenancyv1.UpdatePartitionRequest{
+		Id: partition.GetID(), Properties: mustStruct(map[string]any{"a": "third"}),
+	})
+	s.Require().NoError(err, "version 0 skips the check")
 }

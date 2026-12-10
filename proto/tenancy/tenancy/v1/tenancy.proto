@@ -27,6 +27,7 @@ package tenancy.v1;
 // -----------------------------------------------------
 
 import "buf/validate/validate.proto";
+import "common/v1/admin.proto";
 import "common/v1/common.proto";
 import "common/v1/permissions.proto";
 import "gnostic/openapi/v3/annotations.proto";
@@ -128,6 +129,9 @@ message PartitionObject {
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.max_len = 255
   ]; // Custom domain for the partition (unique across all partitions)
+  // Row version. Send it back in UpdatePartitionRequest.version to update
+  // only if nobody changed the partition in between.
+  uint32 version = 10;
 }
 
 // PartitionRoleObject represents a role within a partition.
@@ -389,11 +393,16 @@ message UpdatePartitionRequest {
     (buf.validate.field).string.max_len = 500
   ];
   common.v1.STATE state = 4;
+  // Properties to change. Keys present are set, a key whose value is null is
+  // removed, and keys left out keep their stored value.
   google.protobuf.Struct properties = 5;
   string domain = 6 [
     (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
     (buf.validate.field).string.max_len = 255
   ];
+  // The PartitionObject.version this update is based on. When set and the
+  // stored version differs, the update fails with ABORTED. 0 skips the check.
+  uint32 version = 7;
 }
 
 message UpdatePartitionResponse {
@@ -835,12 +844,141 @@ message RevokePermissionResponse {
 }
 
 // -----------------------------------------------------
+// Admin Console Messages
+// -----------------------------------------------------
+
+message ListAdminManifestsRequest {
+  // Partition the admin console is working on. Empty means the caller's own
+  // partition. Only platform operators may name another partition.
+  string partition_id = 1 [
+    (buf.validate.field).ignore = IGNORE_IF_ZERO_VALUE,
+    (buf.validate.field).string.min_len = 3,
+    (buf.validate.field).string.max_len = 40,
+    (buf.validate.field).string.pattern = "[0-9a-z_-]{3,40}"
+  ];
+}
+
+message ListAdminManifestsResponse {
+  // Registered admin manifests (common.v1.AdminManifest in its JSON form),
+  // reduced to the wizards, steps and actions the caller may use on the
+  // partition. Services with nothing left are omitted.
+  repeated google.protobuf.Struct manifests = 1;
+}
+
+message CheckPartitionSetupRequest {
+  string partition_id = 1 [
+    (buf.validate.field).string.min_len = 3,
+    (buf.validate.field).string.max_len = 40,
+    (buf.validate.field).string.pattern = "[0-9a-z_-]{3,40}"
+  ];
+}
+
+message CheckPartitionSetupResponse {
+  // COMPLETE, or INCOMPLETE with what is missing in the message.
+  common.v1.ProbeResult result = 1;
+}
+
+// -----------------------------------------------------
 // Partition Service
 // -----------------------------------------------------
 
 // TenancyService provides multi-tenancy and data isolation.
 // All RPCs require authentication via Bearer token.
 service TenancyService {
+  option (common.v1.admin_manifest) = {
+    schema_version: 1
+    service: "service_tenancy"
+    audience_path: "/tenancy"
+    wizards: {
+      id: "partition"
+      title: "Partition"
+      scope: PARTITION
+      check: {procedure: "/tenancy.v1.TenancyService/CheckPartitionSetup"}
+      steps: {
+        id: "details"
+        title: "Details"
+        load: {procedure: "/tenancy.v1.TenancyService/GetPartition"}
+        save: {procedure: "/tenancy.v1.TenancyService/UpdatePartition"}
+        fields: {
+          path: "name"
+          type: TEXT
+          required: true
+        }
+        fields: {
+          path: "description"
+          type: TEXT
+        }
+      }
+      steps: {
+        id: "branding"
+        title: "Branding"
+        load: {procedure: "/tenancy.v1.TenancyService/GetPartition"}
+        save: {procedure: "/tenancy.v1.TenancyService/UpdatePartition"}
+        fields: {
+          path: "properties.branding_name"
+          type: TEXT
+          required: true
+        }
+        fields: {
+          path: "properties.branding_logo_url"
+          type: URL
+        }
+        fields: {
+          path: "properties.branding_icon_url"
+          type: URL
+        }
+        fields: {
+          path: "properties.branding_primary_colour"
+          type: COLOUR
+          required: true
+        }
+        fields: {
+          path: "properties.branding_background_colour"
+          type: COLOUR
+        }
+        fields: {
+          path: "properties.branding_accent_colour"
+          type: COLOUR
+        }
+        fields: {
+          path: "properties.support_email"
+          type: EMAIL
+        }
+        fields: {
+          path: "properties.support_url"
+          type: URL
+        }
+        fields: {
+          path: "properties.privacy_policy_url"
+          type: URL
+        }
+        fields: {
+          path: "properties.terms_of_service_url"
+          type: URL
+        }
+      }
+      steps: {
+        id: "locale"
+        title: "Locale and currencies"
+        load: {procedure: "/tenancy.v1.TenancyService/GetPartition"}
+        save: {procedure: "/tenancy.v1.TenancyService/UpdatePartition"}
+        fields: {
+          path: "properties.locale"
+          type: LOCALE
+        }
+        fields: {
+          path: "properties.currencies"
+          type: ORDERED_LIST
+          help: "ISO 4217 codes, preferred first"
+        }
+        fields: {
+          path: "properties.default_currency"
+          type: CURRENCY
+          help: "One of the currencies"
+        }
+      }
+    }
+  };
   option (common.v1.service_permissions) = {
     namespace: "service_tenancy"
     permissions: [
@@ -1375,6 +1513,35 @@ service TenancyService {
       summary: "Revoke permission"
       description: "Deletes the granted_* Keto tuple removing a specific permission from a profile in the given service namespace."
       tags: "Permissions"
+    };
+  }
+
+  // ListAdminManifests returns the admin wizards the caller may use on a
+  // partition.
+  rpc ListAdminManifests(ListAdminManifestsRequest) returns (ListAdminManifestsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {
+      permissions: ["partition_view"]
+    };
+    option (gnostic.openapi.v3.operation) = {
+      operation_id: "listAdminManifests"
+      summary: "List admin manifests"
+      description: "Returns the registered admin manifests, reduced to the wizards, steps and actions whose permissions the caller holds on the partition."
+      tags: "Admin"
+    };
+  }
+
+  // CheckPartitionSetup reports whether a partition's setup is complete.
+  rpc CheckPartitionSetup(CheckPartitionSetupRequest) returns (CheckPartitionSetupResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (common.v1.method_permissions) = {
+      permissions: ["partition_view"]
+    };
+    option (gnostic.openapi.v3.operation) = {
+      operation_id: "checkPartitionSetup"
+      summary: "Check partition setup"
+      description: "Complete when the partition has a branding name, a primary colour and at least one active owner."
+      tags: "Admin"
     };
   }
 }
