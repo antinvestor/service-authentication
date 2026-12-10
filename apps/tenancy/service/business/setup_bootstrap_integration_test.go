@@ -16,6 +16,7 @@ package business_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/antinvestor/service-authentication/apps/tenancy/tests"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/data"
@@ -260,4 +262,32 @@ func stringValues(raw any) []string {
 	}
 	slices.Sort(result)
 	return result
+}
+
+// failingAdminManifests refuses every write.
+type failingAdminManifests struct {
+	repository.ServiceAdminManifestRepository
+}
+
+func (failingAdminManifests) Upsert(context.Context, *models.ServiceAdminManifest) (bool, bool, error) {
+	return false, false, errors.New("admin manifest store unavailable")
+}
+
+// A failed admin manifest registration is reported, but the steps after it
+// (access grants, root tuples, service-bot access, pending policies) still run.
+func (s *SetupBootstrapTestSuite) TestRunSetupBootstrap_AdminManifestFailureDoesNotSkipLaterSteps() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, depOpts *definition.DependencyOption) {
+		ctx, svc, deps := s.CreateService(t, depOpts)
+		auth := authz.SerialisedAuthorizer(ctx, svc)
+		bootstrap := s.bootstrapDeps(svc, deps, auth)
+		bootstrap.AdminManifestRepo = failingAdminManifests{deps.Server.AdminManifestRepo}
+
+		err := business.RunSetupBootstrap(ctx, bootstrap)
+		s.Require().ErrorContains(err, "admin manifest store unavailable")
+
+		state, err := deps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, seededNotificationServiceAccountID)
+		s.Require().NoError(err)
+		s.NotContains(state.Policy.LastError, `"service_tenancy" is not registered`,
+			"pending policies are still reconciled")
+	})
 }

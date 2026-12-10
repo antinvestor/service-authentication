@@ -88,13 +88,16 @@ func RunSetupBootstrap(ctx context.Context, deps SetupBootstrapDeps) error {
 	if err := RegisterTenancyPermissionManifest(ctx, registry, deps.PermissionDescriptors...); err != nil {
 		return fmt.Errorf("setup bootstrap: register tenancy permission manifest: %w", err)
 	}
+	// A failed admin manifest registration does not stop the later steps; it
+	// is returned with their errors.
+	var adminErr error
 	if deps.AdminManifestRepo != nil {
 		if err := RegisterTenancyAdminManifests(ctx, AdminManifestRegistryDeps{
 			ServiceNamespaceRepo: registry.ServiceNamespaceRepo,
 			ServiceAccountRepo:   registry.ServiceAccountRepo,
 			AdminManifestRepo:    deps.AdminManifestRepo,
 		}, deps.PermissionDescriptors...); err != nil {
-			return fmt.Errorf("setup bootstrap: register tenancy admin manifest: %w", err)
+			adminErr = fmt.Errorf("setup bootstrap: register tenancy admin manifest: %w", err)
 		}
 	}
 
@@ -127,14 +130,14 @@ func RunSetupBootstrap(ctx context.Context, deps SetupBootstrapDeps) error {
 		ServiceNamespaceRepo: registry.ServiceNamespaceRepo,
 		Authorizer:           registry.Authorizer,
 	}); err != nil {
-		return errors.Join(grantsErr, err)
+		return errors.Join(adminErr, grantsErr, err)
 	}
 	if err := EnsureServiceBotTenancyAccess(ctx, ServiceBotTenancyDeps{
 		ServiceAccountRepo: registry.ServiceAccountRepo,
 		PartitionRepo:      registry.PartitionRepo,
 		Authorizer:         registry.Authorizer,
 	}); err != nil {
-		return errors.Join(grantsErr, err)
+		return errors.Join(adminErr, grantsErr, err)
 	}
 
 	// Policies whose namespaces are still missing stay pending until that
@@ -149,9 +152,9 @@ func RunSetupBootstrap(ctx context.Context, deps SetupBootstrapDeps) error {
 		registry.Authorizer,
 	).DeferClientSync()
 	if err := reconciler.ReconcilePending(ctx); err != nil {
-		return errors.Join(grantsErr, fmt.Errorf("setup bootstrap: reconcile pending SA policies: %w", err))
+		return errors.Join(adminErr, grantsErr, fmt.Errorf("setup bootstrap: reconcile pending SA policies: %w", err))
 	}
-	return grantsErr
+	return errors.Join(adminErr, grantsErr)
 }
 
 // RegisterTenancyPermissionManifest registers tenancy's own permission
@@ -186,27 +189,47 @@ func RegisterTenancyAdminManifests(
 ) error {
 	ctx = security.SkipTenancyChecksOnClaims(ctx)
 	for _, sd := range sds {
-		manifest, ok := proto.GetExtension(sd.Options(), commonv1.E_AdminManifest).(*commonv1.AdminManifest)
-		if !ok || manifest == nil || len(manifest.GetWizards()) == 0 {
+		registration, ok, err := tenancyAdminRegistration(sd)
+		if err != nil {
+			return err
+		}
+		if !ok {
 			continue
 		}
-		raw, err := protojson.Marshal(manifest)
+		namespace, err := deps.ServiceNamespaceRepo.GetByNamespace(ctx, registration.Service)
 		if err != nil {
-			return fmt.Errorf("encode admin manifest of %s: %w", sd.FullName(), err)
+			return fmt.Errorf("load namespace %s: %w", registration.Service, err)
 		}
-		namespace, err := deps.ServiceNamespaceRepo.GetByNamespace(ctx, manifest.GetService())
-		if err != nil {
-			return fmt.Errorf("load namespace %s: %w", manifest.GetService(), err)
-		}
-		if _, err = RegisterAdminManifest(ctx, deps, namespace.OwnerServiceAccountID, AdminManifestRegistration{
-			Service:    manifest.GetService(),
-			Manifest:   raw,
-			Procedures: permissions.BuildProcedureMap(sd),
-		}); err != nil {
+		if _, err = RegisterAdminManifest(ctx, deps, namespace.OwnerServiceAccountID, registration); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// tenancyAdminRegistration builds the registration Frame would publish for
+// sd: its admin_manifest and its procedure permissions. ok is false when sd
+// declares no manifest. The manifest's service must be sd's
+// service_permissions namespace.
+func tenancyAdminRegistration(sd protoreflect.ServiceDescriptor) (AdminManifestRegistration, bool, error) {
+	manifest, ok := proto.GetExtension(sd.Options(), commonv1.E_AdminManifest).(*commonv1.AdminManifest)
+	if !ok || manifest == nil || len(manifest.GetWizards()) == 0 {
+		return AdminManifestRegistration{}, false, nil
+	}
+	if namespace := permissions.ForService(sd).Namespace; manifest.GetService() != namespace {
+		return AdminManifestRegistration{}, false, fmt.Errorf(
+			"%w: %s declares admin manifest service %q, but its permission namespace is %q",
+			ErrInvalidAdminManifest, sd.FullName(), manifest.GetService(), namespace)
+	}
+	raw, err := protojson.Marshal(manifest)
+	if err != nil {
+		return AdminManifestRegistration{}, false, fmt.Errorf("encode admin manifest of %s: %w", sd.FullName(), err)
+	}
+	return AdminManifestRegistration{
+		Service:    manifest.GetService(),
+		Manifest:   raw,
+		Procedures: permissions.BuildProcedureMap(sd),
+	}, true, nil
 }
 
 // mergeServiceManifests unions the permission manifests of several Connect
