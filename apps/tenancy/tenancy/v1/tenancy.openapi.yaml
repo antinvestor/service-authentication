@@ -11,6 +11,96 @@ info:
     url: https://github.com/antinvestor/apis/blob/master/LICENSE
   version: v1.0.0
 paths:
+  /tenancy.v1.TenancyService/CheckPartitionSetup:
+    get:
+      tags:
+        - Admin
+        - tenancy.v1.TenancyService
+      summary: Check partition setup
+      description: Complete when the partition has a branding name, a primary colour and at least one active owner.
+      operationId: checkPartitionSetup
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+        - name: message
+          in: query
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.CheckPartitionSetupRequest'
+        - name: encoding
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/encoding'
+        - name: base64
+          in: query
+          schema:
+            $ref: '#/components/schemas/base64'
+        - name: compression
+          in: query
+          schema:
+            $ref: '#/components/schemas/compression'
+        - name: connect
+          in: query
+          schema:
+            $ref: '#/components/schemas/connect'
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.CheckPartitionSetupResponse'
+    post:
+      tags:
+        - Admin
+        - tenancy.v1.TenancyService
+      summary: Check partition setup
+      description: Complete when the partition has a branding name, a primary colour and at least one active owner.
+      operationId: checkPartitionSetup
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/tenancy.v1.CheckPartitionSetupRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.CheckPartitionSetupResponse'
   /tenancy.v1.TenancyService/CreateAccess:
     post:
       tags:
@@ -759,6 +849,96 @@ paths:
                 $ref: '#/components/schemas/tenancy.v1.InviteMemberResponse'
   /tenancy.v1.TenancyService/ListAccess: {}
   /tenancy.v1.TenancyService/ListAccessRole: {}
+  /tenancy.v1.TenancyService/ListAdminManifests:
+    get:
+      tags:
+        - Admin
+        - tenancy.v1.TenancyService
+      summary: List admin manifests
+      description: Returns the registered admin manifests, reduced to the wizards, steps and actions whose permissions the caller holds on the partition.
+      operationId: listAdminManifests
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+        - name: message
+          in: query
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.ListAdminManifestsRequest'
+        - name: encoding
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/encoding'
+        - name: base64
+          in: query
+          schema:
+            $ref: '#/components/schemas/base64'
+        - name: compression
+          in: query
+          schema:
+            $ref: '#/components/schemas/compression'
+        - name: connect
+          in: query
+          schema:
+            $ref: '#/components/schemas/connect'
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.ListAdminManifestsResponse'
+    post:
+      tags:
+        - Admin
+        - tenancy.v1.TenancyService
+      summary: List admin manifests
+      description: Returns the registered admin manifests, reduced to the wizards, steps and actions whose permissions the caller holds on the partition.
+      operationId: listAdminManifests
+      parameters:
+        - name: Connect-Protocol-Version
+          in: header
+          required: true
+          schema:
+            $ref: '#/components/schemas/connect-protocol-version'
+        - name: Connect-Timeout-Ms
+          in: header
+          schema:
+            $ref: '#/components/schemas/connect-timeout-header'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/tenancy.v1.ListAdminManifestsRequest'
+        required: true
+      responses:
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/connect.error'
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/tenancy.v1.ListAdminManifestsResponse'
   /tenancy.v1.TenancyService/ListPage: {}
   /tenancy.v1.TenancyService/ListPartition: {}
   /tenancy.v1.TenancyService/ListPartitionRole: {}
@@ -1320,6 +1500,27 @@ components:
       description: |-
         PageCursor provides standard offset-based pagination/cursor stream parameters.
          Used for list operations that return large result sets.
+    common.v1.ProbeResult:
+      type: object
+      properties:
+        state:
+          title: state
+          $ref: '#/components/schemas/common.v1.ProbeResult.State'
+        message:
+          type: string
+          title: message
+      title: ProbeResult
+      additionalProperties: false
+      description: ProbeResult is what a wizard's check RPC returns.
+    common.v1.ProbeResult.State:
+      type: string
+      title: State
+      enum:
+        - STATE_UNSPECIFIED
+        - COMPLETE
+        - INCOMPLETE
+        - ERROR
+      description: buf:lint:ignore ENUM_VALUE_PREFIX
     common.v1.STATE:
       type: string
       title: STATE
@@ -1431,40 +1632,33 @@ components:
           description: Repeated field of dynamically typed values.
       title: ListValue
       additionalProperties: false
-      description: Represents a JSON array.
+      description: |-
+        `ListValue` is a wrapper around a repeated field of values.
+
+         The JSON representation for `ListValue` is JSON array.
     google.protobuf.NullValue:
       type: string
       title: NullValue
       enum:
         - NULL_VALUE
       description: |-
-        Represents a JSON `null`.
+        `NullValue` is a singleton enumeration to represent the null value for the
+         `Value` type union.
 
-         `NullValue` is a sentinel, using an enum with only one value to represent
-         the null value for the `Value` type union.
-
-         A field of type `NullValue` with any value other than `0` is considered
-         invalid. Most ProtoJSON serializers will emit a `Value` with a `null_value`
-         set as a JSON `null` regardless of the integer value, and so will round trip
-         to a `0` value.
+         The JSON representation for `NullValue` is JSON `null`.
     google.protobuf.Struct:
       type: object
       additionalProperties:
         $ref: '#/components/schemas/google.protobuf.Value'
       description: |-
-        Represents a JSON object.
+        `Struct` represents a structured data value, consisting of fields
+         which map to dynamically typed values. In some languages, `Struct`
+         might be supported by a native representation. For example, in
+         scripting languages like JS a struct is represented as an
+         object. The details of that representation are described together
+         with the proto support for the language.
 
-         An unordered key-value map, intending to perfectly capture the semantics of a
-         JSON object. This enables parsing any arbitrary JSON payload as a message
-         field in ProtoJSON format.
-
-         This follows RFC 8259 guidelines for interoperable JSON: notably this type
-         cannot represent large Int64 values or `NaN`/`Infinity` numbers,
-         since the JSON format generally does not support those values in its number
-         type.
-
-         If you do not intend to parse arbitrary JSON into your message, a custom
-         typed message should be preferred instead of using this type.
+         The JSON representation for `Struct` is JSON object.
     google.protobuf.Struct.FieldsEntry:
       type: object
       properties:
@@ -1555,8 +1749,8 @@ components:
          {hour}, {min}, and {sec} are zero-padded to two digits each. The fractional
          seconds, which can go up to 9 digits (i.e. up to 1 nanosecond resolution),
          are optional. The "Z" suffix indicates the timezone ("UTC"); the timezone
-         is required. A ProtoJSON serializer should always use UTC (as indicated by
-         "Z") when printing the Timestamp type and a ProtoJSON parser should be
+         is required. A proto3 JSON serializer should always use UTC (as indicated by
+         "Z") when printing the Timestamp type and a proto3 JSON parser should be
          able to accept both UTC and other timezones (as indicated by an offset).
 
          For example, "2017-01-15T01:30:15.01Z" encodes 15.01 seconds past
@@ -1582,12 +1776,12 @@ components:
         - type: object
           additionalProperties: true
       description: |-
-        Represents a JSON value.
-
-         `Value` represents a dynamically typed value which can be either
+        `Value` represents a dynamically typed value which can be either
          null, a number, a string, a boolean, a recursive struct value, or a
          list of values. A producer of value is expected to set one of these
-         variants. Absence of any variant is an invalid state.
+         variants. Absence of any variant indicates an error.
+
+         The JSON representation for `Value` is JSON value.
     tenancy.v1.AccessObject:
       type: object
       properties:
@@ -1652,6 +1846,26 @@ components:
       title: AccessRoleObject
       additionalProperties: false
       description: AccessRoleObject links an access grant to a partition role.
+    tenancy.v1.CheckPartitionSetupRequest:
+      type: object
+      properties:
+        partitionId:
+          type: string
+          title: partition_id
+          maxLength: 40
+          minLength: 3
+          pattern: '[0-9a-z_-]{3,40}'
+      title: CheckPartitionSetupRequest
+      additionalProperties: false
+    tenancy.v1.CheckPartitionSetupResponse:
+      type: object
+      properties:
+        result:
+          title: result
+          description: COMPLETE, or INCOMPLETE with what is missing in the message.
+          $ref: '#/components/schemas/common.v1.ProbeResult'
+      title: CheckPartitionSetupResponse
+      additionalProperties: false
     tenancy.v1.CreateAccessRequest:
       type: object
       properties:
@@ -2048,7 +2262,8 @@ components:
               title: cursor
               $ref: '#/components/schemas/common.v1.PageCursor'
         - oneOf:
-            - properties:
+            - type: object
+              properties:
                 partitionId:
                   type: string
                   title: partition_id
@@ -2059,7 +2274,8 @@ components:
               title: partition_id
               required:
                 - partitionId
-            - properties:
+            - type: object
+              properties:
                 profileId:
                   type: string
                   title: profile_id
@@ -2105,6 +2321,34 @@ components:
             $ref: '#/components/schemas/tenancy.v1.AccessRoleObject'
           title: data
       title: ListAccessRoleResponse
+      additionalProperties: false
+    tenancy.v1.ListAdminManifestsRequest:
+      type: object
+      properties:
+        partitionId:
+          type: string
+          title: partition_id
+          maxLength: 40
+          minLength: 3
+          pattern: '[0-9a-z_-]{3,40}'
+          description: |-
+            Partition the admin console is working on. Empty means the caller's own
+             partition. Only platform operators may name another partition.
+      title: ListAdminManifestsRequest
+      additionalProperties: false
+    tenancy.v1.ListAdminManifestsResponse:
+      type: object
+      properties:
+        manifests:
+          type: array
+          items:
+            $ref: '#/components/schemas/google.protobuf.Struct'
+          title: manifests
+          description: |-
+            Registered admin manifests (common.v1.AdminManifest in its JSON form),
+             reduced to the wizards, steps and actions the caller may use on the
+             partition. Services with nothing left are omitted.
+      title: ListAdminManifestsResponse
       additionalProperties: false
     tenancy.v1.ListPageRequest:
       type: object
@@ -2337,6 +2581,12 @@ components:
           title: domain
           maxLength: 255
           description: Custom domain for the partition (unique across all partitions)
+        version:
+          type: integer
+          title: version
+          description: |-
+            Row version. Send it back in UpdatePartitionRequest.version to update
+             only if nobody changed the partition in between.
       title: PartitionObject
       additionalProperties: false
       description: PartitionObject represents a data partition within a tenant.
@@ -2709,11 +2959,20 @@ components:
           $ref: '#/components/schemas/common.v1.STATE'
         properties:
           title: properties
+          description: |-
+            Properties to change. Keys present are set, a key whose value is null is
+             removed, and keys left out keep their stored value.
           $ref: '#/components/schemas/google.protobuf.Struct'
         domain:
           type: string
           title: domain
           maxLength: 255
+        version:
+          type: integer
+          title: version
+          description: |-
+            The PartitionObject.version this update is based on. When set and the
+             stored version differs, the update fails with ABORTED. 0 skips the check.
       title: UpdatePartitionRequest
       additionalProperties: false
     tenancy.v1.UpdatePartitionResponse:

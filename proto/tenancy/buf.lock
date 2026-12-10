@@ -2,8 +2,8 @@
 version: v2
 deps:
   - name: buf.build/antinvestor/common
-    commit: 9771112f228946eea43df204a6ccad93
-    digest: b5:6f1342395f84cb0447472b91c6934f6a5c0e215f32522a431772d13bb8caecc737bff2931321ac2a3eaca33745cea13d3f00b0647c088d98f9ad377e7172ee55
+    commit: 02f350e6fec54fb7a250dc123df79352
+    digest: b5:4ad53258a3b8e1f79a30f505f4e3ffc5bd985dd6ed13330cbdf21a9d3019ee321d496f1eab8b84ba7a3e4eead62326d9831fad223d3eba4a3c0ec3c13480b9c0
   - name: buf.build/bufbuild/protovalidate
     commit: 80ab13bee0bf4272b6161a72bf7034e0
     digest: b5:1aa6a965be5d02d64e1d81954fa2e78ef9d1e33a0c30f92bc2626039006a94deb3a5b05f14ed8893f5c3ffce444ac008f7e968188ad225c4c29c813aa5f2daa1
