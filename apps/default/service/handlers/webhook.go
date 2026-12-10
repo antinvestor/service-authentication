@@ -382,10 +382,23 @@ func withLoginAuthTime(claims, idTokenClaims map[string]any) map[string]any {
 		return out
 	}
 	if authTime, ok := loginAuthTime(idTokenClaims); ok {
+		// A login resumed after workspace selection is accepted by Hydra
+		// later than the credential was presented; the credential time
+		// (set at consent from the login event) is the truthful auth_time.
+		if credentialAt, okCredential := propertyUnixSeconds(claims[claimCredentialAt]); okCredential &&
+			credentialAt > 0 && credentialAt < authTime {
+			authTime = credentialAt
+		}
 		out[claimAuthTime] = authTime
 	}
 	return out
 }
+
+// claimCredentialAt carries the login event's credential time (unix
+// seconds) in the session extras, so the token hook can date auth_time to
+// the credential rather than to Hydra's (later) login acceptance. It stays
+// in the extras so refreshes keep it.
+const claimCredentialAt = "credential_at"
 
 // loginAuthTime reads auth_time from Hydra's ID token claims. Hydra marshals
 // it as a time (RFC 3339); unix seconds are accepted too. The zero time

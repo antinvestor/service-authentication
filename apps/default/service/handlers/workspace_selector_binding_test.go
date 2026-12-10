@@ -353,6 +353,7 @@ func (suite *HandlersTestSuite) TestWorkspaceSelectorSubmit_ResumeFreshness() {
 			wantFresh     bool
 		}{
 			{"credential answered this request moments ago", 20 * time.Second, 10 * time.Second, true},
+			{"credential 200 s before the selection", 210 * time.Second, 200 * time.Second, true},
 			{"credential more than 300 s before the selection", 320 * time.Second, 310 * time.Second, false},
 		}
 		for _, tc := range cases {
@@ -391,8 +392,16 @@ func (suite *HandlersTestSuite) TestWorkspaceSelectorSubmit_ResumeFreshness() {
 				token, err := f.oauth.ExchangeCodeForToken(testCtx, f.client, code)
 				require.NoError(t, err)
 
-				_, fresh := extAuthTime(t, token.AccessToken)
+				authTime, fresh := extAuthTime(t, token.AccessToken)
 				require.Equal(t, tc.wantFresh, fresh)
+				if fresh {
+					// auth_time is the credential time, not the resume: with
+					// credential at T and resume at T+200 s, a max_age=300
+					// check already fails at T+301 s.
+					credentialAt := event.Properties["credential_at"].(int64)
+					require.Equal(t, credentialAt, int64(authTime))
+					require.Less(t, int64(authTime)+300, credentialAt+301)
+				}
 			})
 		}
 	})
