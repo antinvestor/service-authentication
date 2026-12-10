@@ -20,6 +20,9 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -103,6 +106,69 @@ func isTransientNetworkError(err error) bool {
 // gives us a single server-controlled binding that's destroyed alongside the
 // LoginEvent when the login completes.
 const loginEventPropertyFedCMNonce = "fedcm_nonce"
+
+// loginEventPropertyReauthRequested marks a login whose authorization request
+// asked for re-authentication; FedCM completion refuses such a login.
+const loginEventPropertyReauthRequested = "reauth_requested"
+
+// loginEventPropertyReauthMaxAge holds the request's max_age (seconds), when
+// it had one, so provider redirects can forward it.
+const loginEventPropertyReauthMaxAge = "reauth_max_age"
+
+// loginEventPropertyRequestedAt is when the login page was requested (unix
+// seconds). A provider login counts as fresh only if the provider's verified
+// auth_time is no older than this, less clock skew.
+const loginEventPropertyRequestedAt = "requested_at"
+
+// loginEventPropertyCredentialAt is when the person presented a credential
+// for this login (unix seconds): a code verified, or a provider's verified
+// id_token auth_time for a provider_verified login. Absent otherwise.
+const loginEventPropertyCredentialAt = "credential_at"
+
+// loginEventPropertyACR is the acr a provider login was accepted with
+// (provider_verified or provider_unverified), kept for a workspace resume.
+const loginEventPropertyACR = "login_acr"
+
+// requestedMaxAge returns the max_age (seconds) of the request behind a
+// login, if it has a valid one.
+func requestedMaxAge(loginReq *client.OAuth2LoginRequest) (int64, bool) {
+	if loginReq == nil {
+		return 0, false
+	}
+	requestURL, err := url.Parse(loginReq.GetRequestUrl())
+	if err != nil || !requestURL.Query().Has("max_age") {
+		return 0, false
+	}
+	maxAge, err := strconv.ParseInt(requestURL.Query().Get("max_age"), 10, 64)
+	if err != nil || maxAge < 0 {
+		return 0, true
+	}
+	return maxAge, true
+}
+
+// loginRequestWantsReauthentication reports whether the authorization
+// request behind a login asks for the person to authenticate again:
+// prompt=login, or any max_age (when Hydra still shows the login page with
+// max_age set, the existing session is too old for it).
+func loginRequestWantsReauthentication(loginReq *client.OAuth2LoginRequest) bool {
+	if loginReq == nil {
+		return false
+	}
+	requestURL, err := url.Parse(loginReq.GetRequestUrl())
+	if err != nil {
+		return false
+	}
+	query := requestURL.Query()
+	if query.Has("max_age") {
+		return true
+	}
+	for _, prompt := range query["prompt"] {
+		if slices.Contains(strings.Fields(prompt), "login") {
+			return true
+		}
+	}
+	return false
+}
 
 const SessionKeyLoginStorageName = "login-storage"
 const SessionKeyLoginEventID = "login-event-id"
@@ -308,9 +374,18 @@ func (h *AuthServer) LoginEndpointShow(rw http.ResponseWriter, req *http.Request
 		}
 	}
 
+	// A client asking for re-authentication (prompt=login, max_age) wants
+	// proof the person is present now. Hydra stamps whatever login we accept
+	// as fresh, so a cookie-only sign-in (remember-me, our own FedCM) must not
+	// answer it: the credential form is shown instead.
+	reauthRequested := loginRequestWantsReauthentication(getLogReq)
+
 	// Step 3.5: Attempt remember-me auto-login (soft budget — fall through to form)
 	rememberMeLoginEventID := h.getRememberMeLoginEventID(req)
-	if rememberMeLoginEventID != "" {
+	if reauthRequested && rememberMeLoginEventID != "" {
+		log.Debug("re-authentication requested - remember-me not used")
+	}
+	if rememberMeLoginEventID != "" && !reauthRequested {
 		redirectURL, rememberErr := h.attemptRememberMeLogin(ctx, req, loginChallenge, getLogReq, rememberMeLoginEventID)
 		if rememberErr == nil {
 			log.WithField("old_login_event_id", rememberMeLoginEventID).
@@ -342,6 +417,13 @@ func (h *AuthServer) LoginEndpointShow(rw http.ResponseWriter, req *http.Request
 		loginEvent.Properties = map[string]any{}
 	}
 	loginEvent.Properties[loginEventPropertyFedCMNonce] = fedcmNonce
+	loginEvent.Properties[loginEventPropertyRequestedAt] = start.Unix()
+	if reauthRequested {
+		loginEvent.Properties[loginEventPropertyReauthRequested] = true
+		if maxAge, ok := requestedMaxAge(getLogReq); ok {
+			loginEvent.Properties[loginEventPropertyReauthMaxAge] = maxAge
+		}
+	}
 	// Best-effort cache write for FedCM nonce; failure still renders the form.
 	if cacheErr := h.setLoginEventToCache(ctx, loginEvent); cacheErr != nil {
 		log.WithError(cacheErr).Debug("failed to re-cache login event with FedCM nonce")
@@ -351,6 +433,8 @@ func (h *AuthServer) LoginEndpointShow(rw http.ResponseWriter, req *http.Request
 	payload[pathValueLoginEventID] = loginEvent.GetID()
 	payload["ClientID"] = loginEvent.ClientID
 	payload["FedCMNonce"] = fedcmNonce
+	// Our FedCM sign-in rests on the IdP session cookie alone.
+	payload["FedCMProbe"] = !reauthRequested
 	payload["GoogleClientID"] = h.config.AuthProviderGoogleClientID
 	payload["PostHogAPIKey"] = h.config.PostHogAPIKey
 	payload["PostHogHost"] = h.config.PostHogHost

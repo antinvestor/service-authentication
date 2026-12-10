@@ -177,6 +177,7 @@
     // is classic OAuth via fedcm_google.js (button click → server authorize URL).
     (async function () {
       var navigated = null;
+      {{if .FedCMProbe}}
       if (window.stawiFedCM && "{{ .ClientID }}" && "{{ .loginEventId }}") {
         navigated = await window.stawiFedCM.probeAndComplete({
           configURL: "/fedcm/config.json",
@@ -186,6 +187,7 @@
           mediation: "optional",
         });
       }
+      {{end}}
       if (navigated) return;
       {{if .enableGoogleLogin}}
       // Bind Google button → OAuth-only (no Google FedCM auto-prompt).

@@ -9,7 +9,7 @@ require (
 	buf.build/gen/go/antinvestor/audit/protocolbuffers/go v1.36.12-20260929093104-d5d34f953660.2
 	buf.build/gen/go/antinvestor/authentication/connectrpc/go/v2 v2.0.2-20261011175605-a3d09749e8b4.1
 	buf.build/gen/go/antinvestor/authentication/protocolbuffers/go v1.36.12-20261011175605-a3d09749e8b4.2
-	buf.build/gen/go/antinvestor/common/protocolbuffers/go v1.36.12-20261210100503-02f350e6fec5.2
+	buf.build/gen/go/antinvestor/common/protocolbuffers/go v1.36.12-20261210190408-e1a7c9965ee3.2
 	buf.build/gen/go/antinvestor/device/connectrpc/go/v2 v2.0.2-20261103174907-d09c83fb6854.1
 	buf.build/gen/go/antinvestor/device/protocolbuffers/go v1.36.12-20261103174907-d09c83fb6854.2
 	buf.build/gen/go/antinvestor/files/connectrpc/go/v2 v2.0.2-20260831171628-44ac946cc1ed.1
@@ -22,7 +22,8 @@ require (
 	buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go v1.36.12-20261210103108-22ad44b22b06.2
 	connectrpc.com/connect/v2 v2.1.0
 	github.com/antinvestor/common/audit v0.1.1
-	github.com/antinvestor/common/v3 v3.1.0
+	github.com/antinvestor/common/freshlogin v0.1.0
+	github.com/antinvestor/common/v3 v3.2.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/golang-jwt/jwt/v5 v5.4.0

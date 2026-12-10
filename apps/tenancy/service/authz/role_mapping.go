@@ -18,7 +18,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/security"
@@ -316,18 +315,6 @@ func TenancyAccessDefinesRole(role string) bool {
 	return slices.Contains(TenancyAccessRoles, role)
 }
 
-// ReservedRoleNames are platform role names no service may declare and no
-// partition role may take: internal is the operator JWT role (Frame treats a
-// caller holding it as an internal system), external the external service
-// account role, system is reserved for the platform.
-var ReservedRoleNames = []string{"internal", "external", "system"} //nolint:gochecknoglobals // reserved names
-
-// IsReservedRoleName reports whether name, trimmed and in any case, is a
-// ReservedRoleNames entry.
-func IsReservedRoleName(name string) bool {
-	return slices.Contains(ReservedRoleNames, strings.ToLower(strings.TrimSpace(name)))
-}
-
 // InheritedRoles are the human roles bridged from tenancy_access into each
 // namespace that binds them (BuildRoleInheritanceTuples): the
 // TenancyAccessRoles except service. A role only a service declares has no
@@ -393,12 +380,12 @@ func IsFullAccess(perms []string) bool {
 
 // AssignableRoles lists, sorted, the role names a partition member may hold:
 // owner, admin and member, plus every role a registered namespace binds,
-// except service (service accounts only).
+// except the reserved names (service is for service accounts only).
 func AssignableRoles(namespaces []*models.ServiceNamespace) []string {
 	names := []string{RoleOwner, RoleAdmin, RoleMember}
 	for _, ns := range namespaces {
 		for role := range ns.RoleBindings {
-			if role != RoleService && !slices.Contains(names, role) {
+			if !IsReservedRoleName(role) && !slices.Contains(names, role) {
 				names = append(names, role)
 			}
 		}

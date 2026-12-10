@@ -16,6 +16,7 @@ package repository_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/antinvestor/service-authentication/apps/default/service/models"
 	"github.com/antinvestor/service-authentication/apps/default/tests"
@@ -221,6 +222,110 @@ func (s *LoginEventRepositoryTestSuite) TestUpdateFields() {
 		s.Require().NotNil(found)
 		s.Equal("updated-profile", found.ProfileID)
 		s.Equal("verification-1", found.VerificationID)
+	})
+}
+
+func (s *LoginEventRepositoryTestSuite) TestClaimWorkspaceSelection_OnlyFirstClaimWins() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, _, deps := s.CreateService(t, dep)
+		repo := deps.LoginEventRepo
+
+		event := &models.LoginEvent{
+			BaseModel: data.BaseModel{ID: util.IDString()},
+			ClientID:  "client-claim",
+			ProfileID: "profile-claim",
+		}
+		s.Require().NoError(repo.Create(ctx, event))
+
+		first, err := repo.ClaimWorkspaceSelection(ctx, event.ID, time.Now())
+		s.Require().NoError(err)
+		s.True(first, "the first claim consumes the event")
+
+		second, err := repo.ClaimWorkspaceSelection(ctx, event.ID, time.Now())
+		s.Require().NoError(err)
+		s.False(second, "a consumed event cannot be claimed again")
+
+		missing, err := repo.ClaimWorkspaceSelection(ctx, util.IDString(), time.Now())
+		s.Require().NoError(err)
+		s.False(missing, "an unknown event cannot be claimed")
+
+		found, err := repo.GetByID(ctx, event.ID)
+		s.Require().NoError(err)
+		s.Require().NotNil(found.WorkspaceSelectedAt)
+		s.Equal(event.Version, found.Version, "claiming must not disturb optimistic versioning")
+	})
+}
+
+func (s *LoginEventRepositoryTestSuite) TestClaimFedCMCompletion_OnlyFirstClaimWins() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, _, deps := s.CreateService(t, dep)
+		repo := deps.LoginEventRepo
+
+		// The /s/login page only caches its login event; the first claim
+		// persists it.
+		cachedOnly := &models.LoginEvent{
+			BaseModel: data.BaseModel{ID: util.IDString()},
+			ClientID:  "client-fedcm",
+			SessionID: "session-fedcm",
+		}
+		first, err := repo.ClaimFedCMCompletion(ctx, cachedOnly, util.IDString(), time.Now())
+		s.Require().NoError(err)
+		s.True(first, "the first claim persists and consumes a cache-only event")
+
+		second, err := repo.ClaimFedCMCompletion(ctx, &models.LoginEvent{
+			BaseModel: data.BaseModel{ID: cachedOnly.ID},
+			ClientID:  "client-fedcm",
+		}, util.IDString(), time.Now())
+		s.Require().NoError(err)
+		s.False(second, "a consumed event cannot be claimed again")
+
+		stored, err := repo.GetByID(ctx, cachedOnly.ID)
+		s.Require().NoError(err)
+		s.Require().NotNil(stored)
+		s.Require().NotNil(stored.FedCMCompletedAt)
+		s.Equal("session-fedcm", stored.SessionID)
+
+		persisted := &models.LoginEvent{
+			BaseModel: data.BaseModel{ID: util.IDString()},
+			ClientID:  "client-fedcm",
+		}
+		s.Require().NoError(repo.Create(ctx, persisted))
+		won, err := repo.ClaimFedCMCompletion(ctx, persisted, util.IDString(), time.Now())
+		s.Require().NoError(err)
+		s.True(won, "an unclaimed persisted event can be claimed")
+		again, err := repo.ClaimFedCMCompletion(ctx, persisted, util.IDString(), time.Now())
+		s.Require().NoError(err)
+		s.False(again)
+	})
+}
+
+func (s *LoginEventRepositoryTestSuite) TestClaimFedCMCompletion_ATokenCompletesOneEvent() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, _, deps := s.CreateService(t, dep)
+		repo := deps.LoginEventRepo
+		tokenRef := "token-" + util.IDString()
+
+		first := &models.LoginEvent{BaseModel: data.BaseModel{ID: util.IDString()}, ClientID: "client-token"}
+		won, err := repo.ClaimFedCMCompletion(ctx, first, tokenRef, time.Now())
+		s.Require().NoError(err)
+		s.True(won)
+
+		cachedOnly := &models.LoginEvent{BaseModel: data.BaseModel{ID: util.IDString()}, ClientID: "client-token"}
+		won, err = repo.ClaimFedCMCompletion(ctx, cachedOnly, tokenRef, time.Now())
+		s.Require().NoError(err)
+		s.False(won, "a used token cannot complete a cache-only event")
+		missing, err := repo.GetByID(ctx, cachedOnly.ID)
+		s.Require().NoError(err)
+		s.Nil(missing, "the refused claim persists nothing")
+
+		persisted := &models.LoginEvent{BaseModel: data.BaseModel{ID: util.IDString()}, ClientID: "client-token"}
+		s.Require().NoError(repo.Create(ctx, persisted))
+		won, err = repo.ClaimFedCMCompletion(ctx, persisted, tokenRef, time.Now())
+		s.Require().NoError(err)
+		s.False(won, "a used token cannot complete a persisted event")
+		stored, err := repo.GetByID(ctx, persisted.ID)
+		s.Require().NoError(err)
+		s.Nil(stored.FedCMCompletedAt, "the refused event stays unclaimed")
 	})
 }
 

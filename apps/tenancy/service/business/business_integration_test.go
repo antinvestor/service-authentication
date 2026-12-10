@@ -1166,14 +1166,16 @@ func (s *BusinessTestSuite) TestCreatePartitionRole() {
 	s.Equal("admin", role.Name)
 }
 
-// A partition role may not take a platform-reserved name: internal in a
-// user's roles claim would make Frame treat them as an internal caller.
-func (s *BusinessTestSuite) TestCreatePartitionRole_RejectsReservedNames() {
+// A partition role may not take a reserved name: internal in a user's roles
+// claim makes Frame treat them as an internal caller, and a service role
+// becomes tenancy_access#service.
+func (s *BusinessTestSuite) TestPartitionRole_RejectsReservedNames() {
 	tenant := s.createTestTenant("PRR")
 	partition := s.createTestPartition(tenant.GetID())
 	ctx := s.WithAuthClaims(s.SuiteCtx, tenant.GetID(), partition.GetID(), util.IDString())
 
-	for _, name := range []string{"internal", "Internal", " internal ", "system", "external"} {
+	reserved := []string{"internal", "Internal", " internal ", "service", "system", "external", "system_internal"}
+	for _, name := range reserved {
 		_, err := s.SuiteDeps.PartitionBusiness.CreatePartitionRole(ctx, &tenancyv1.CreatePartitionRoleRequest{
 			PartitionId: partition.GetID(),
 			Name:        name,
@@ -1187,12 +1189,17 @@ func (s *BusinessTestSuite) TestCreatePartitionRole_RejectsReservedNames() {
 		Name:        "reviewer",
 	})
 	s.Require().NoError(err)
-	_, err = s.SuiteDeps.PartitionBusiness.UpdatePartitionRole(ctx, &tenancyv1.UpdatePartitionRoleRequest{
-		Id:   role.GetId(),
-		Name: "internal",
-	})
-	s.Require().Error(err, "renaming to a reserved name")
-	s.Equal(connect.CodeInvalidArgument, connect.CodeOf(err))
+	for _, name := range reserved {
+		_, err = s.SuiteDeps.PartitionBusiness.UpdatePartitionRole(ctx, &tenancyv1.UpdatePartitionRoleRequest{
+			Id:   role.GetId(),
+			Name: name,
+		})
+		s.Require().Error(err, name)
+		s.Equal(connect.CodeInvalidArgument, connect.CodeOf(err), name)
+	}
+	stored, err := s.SuiteDeps.PartitionRoleRepo.GetByID(s.SuiteCtx, role.GetId())
+	s.Require().NoError(err)
+	s.Equal("reviewer", stored.Name, "a refused rename changes nothing")
 }
 
 func (s *BusinessTestSuite) TestListPartitionRoles() {

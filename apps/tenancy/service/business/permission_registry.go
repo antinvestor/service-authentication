@@ -260,10 +260,16 @@ func normalizePermissionManifest(manifest PermissionManifest) (PermissionManifes
 }
 
 // isPermissionManifestRole accepts any well-formed role a service declares,
-// so onboarding a service and its roles needs no tenancy release, except the
-// platform-reserved names.
+// so onboarding a service and its roles needs no tenancy release. The
+// reserved platform names (authz.IsReservedRoleName: internal, external,
+// system, system_*) are refused in any case, except service: a manifest's
+// service binding is what its service accounts' grants resolve from. Only
+// user role writes refuse service.
 func isPermissionManifestRole(role string) bool {
-	return permissionRoleRegexp.MatchString(role) && !authz.IsReservedRoleName(role)
+	if !permissionRoleRegexp.MatchString(role) {
+		return false
+	}
+	return role == authz.RoleService || !authz.IsReservedRoleName(role)
 }
 
 func normalizeStrings(values []string) []string {

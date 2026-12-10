@@ -123,8 +123,9 @@ func (a *AppleProvider) CompleteLogin(
 	name, _ := claims["name"].(string)
 
 	return &AuthenticatedUser{
-		Contact: email,
-		Name:    name,
-		Raw:     claims,
+		AuthTime: IDTokenAuthTime(claims),
+		Contact:  email,
+		Name:     name,
+		Raw:      claims,
 	}, nil
 }

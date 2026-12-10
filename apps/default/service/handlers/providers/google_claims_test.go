@@ -9,6 +9,7 @@
 package providers_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -168,4 +169,35 @@ func TestValidateGoogleClaims_NonStringClaimsCoercedToEmpty(t *testing.T) {
 	user, err := providers.ValidateGoogleClaims(claims, "")
 	require.NoError(t, err)
 	require.Empty(t, user.Contact, "non-string email must coerce to empty so downstream contact-resolution fails fast")
+}
+
+// TestValidateGoogleClaims_AuthTime: auth_time is read from the verified
+// claims only; a missing or malformed claim leaves AuthTime zero.
+func TestValidateGoogleClaims_AuthTime(t *testing.T) {
+	tests := []struct {
+		name  string
+		value any
+		want  int64
+	}{
+		{"numeric auth_time", float64(1796900000), 1796900000},
+		{"json.Number auth_time", json.Number("1796900001"), 1796900001},
+		{"missing auth_time", nil, 0},
+		{"string auth_time", "1796900000", 0},
+		{"zero auth_time", float64(0), 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := map[string]any{"email": "jane@example.com", "email_verified": true}
+			if tc.value != nil {
+				claims["auth_time"] = tc.value
+			}
+			user, err := providers.ValidateGoogleClaims(claims, "")
+			require.NoError(t, err)
+			if tc.want == 0 {
+				require.True(t, user.AuthTime.IsZero(), "AuthTime must be zero, got %v", user.AuthTime)
+				return
+			}
+			require.Equal(t, tc.want, user.AuthTime.Unix())
+		})
+	}
 }

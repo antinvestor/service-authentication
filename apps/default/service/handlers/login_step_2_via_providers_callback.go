@@ -17,6 +17,7 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -299,6 +300,11 @@ func (h *AuthServer) completeProviderLogin(
 	// Step 4: Store login attempt
 	log.Debug("storing login attempt")
 
+	// The acr is decided from the login request time the cached event still
+	// carries; storeLoginAttempt replaces its properties.
+	acr := providerLoginACR(loggedInUser.AuthTime, loginEvt.Properties)
+	attemptProps := providerAttemptProperties(loggedInUser.Raw, acr, loggedInUser.AuthTime)
+
 	loginEvent, err := h.storeLoginAttempt(
 		ctx,
 		loginEvt,
@@ -306,7 +312,7 @@ func (h *AuthServer) completeProviderLogin(
 		existingProfile.GetId(),
 		contactID,
 		"",
-		loggedInUser.Raw,
+		attemptProps,
 	)
 	if err != nil {
 		log.WithError(err).Error("failed to store login attempt in database")
@@ -353,7 +359,7 @@ func (h *AuthServer) completeProviderLogin(
 		"login_event_id": loginEvent.GetID(),
 	}
 
-	redirectURL, err := h.defaultHydraCli.AcceptLoginRequest(ctx, params, loginContext, provider, contactID)
+	redirectURL, err := h.defaultHydraCli.AcceptLoginRequest(ctx, params, loginContext, acr, provider, contactID)
 	if err != nil {
 		log.WithError(err).Error("hydra accept login request failed after provider authentication")
 		return "", fmt.Errorf("failed to complete OAuth2 login: %w", err)
@@ -361,10 +367,45 @@ func (h *AuthServer) completeProviderLogin(
 
 	log.WithFields(map[string]any{
 		"profile_id":  profileID,
+		"acr":         acr,
 		"duration_ms": time.Since(start).Milliseconds(),
 	}).Info("provider login completed successfully")
 
 	h.emitLoginCompleted(ctx, req, profileID, provider, loginEvt.ClientID)
 
 	return redirectURL, nil
+}
+
+// reservedLoginEventProperties are login-event properties this service sets
+// and reads (freshness, request time, workspace, roles, FedCM state). A
+// provider's claims never set them.
+var reservedLoginEventProperties = []string{
+	loginEventPropertyCredentialAt,
+	loginEventPropertyRequestedAt,
+	loginEventPropertyACR,
+	loginEventPropertyLoginSource,
+	loginEventPropertyReauthRequested,
+	loginEventPropertyReauthMaxAge,
+	loginEventPropertyFedCMNonce,
+	fedcmColdStartProperty,
+	loginEventPropertySelectedPartitionID,
+	loginEventPropertyContactType,
+	"roles",
+	"token_webhook",
+}
+
+// providerAttemptProperties builds a provider login attempt's properties: the
+// provider's claims without reserved keys, the acr the login is accepted with
+// and, for a provider_verified login, the credential time.
+func providerAttemptProperties(raw map[string]any, acr string, authTime time.Time) map[string]any {
+	props := make(map[string]any, len(raw)+2)
+	maps.Copy(props, raw)
+	for _, key := range reservedLoginEventProperties {
+		delete(props, key)
+	}
+	props[loginEventPropertyACR] = acr
+	if acr == acrProviderVerified {
+		props[loginEventPropertyCredentialAt] = authTime.Unix()
+	}
+	return props
 }

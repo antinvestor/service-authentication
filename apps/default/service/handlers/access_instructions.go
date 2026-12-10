@@ -17,6 +17,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"github.com/antinvestor/service-authentication/apps/default/service/hydra"
@@ -212,7 +214,13 @@ func (h *AuthServer) WorkspaceSelectorEndpoint(rw http.ResponseWriter, req *http
 		return fmt.Errorf("failed to load login event for workspace selection: %w", err)
 	}
 	if loginEvent == nil {
-		return fmt.Errorf("login event not found for workspace selection")
+		writeWorkspaceSelectionRefused(rw)
+		return nil
+	}
+	submittedChallenge := strings.TrimSpace(req.FormValue("login_challenge"))
+	if verifyWorkspaceSelectionBinding(req.Context(), loginEvent, submittedChallenge, time.Now()) != nil {
+		writeWorkspaceSelectionRefused(rw)
+		return nil
 	}
 
 	workspaces, requestedPartition, err := h.workspaceSelectionOptions(req.Context(), loginEvent)
@@ -234,7 +242,13 @@ func (h *AuthServer) WorkspaceSelectorSubmitEndpoint(rw http.ResponseWriter, req
 		return fmt.Errorf("failed to load login event for workspace submission: %w", err)
 	}
 	if loginEvent == nil {
-		return fmt.Errorf("login event not found for workspace submission")
+		writeWorkspaceSelectionRefused(rw)
+		return nil
+	}
+	submittedChallenge := strings.TrimSpace(req.FormValue("login_challenge"))
+	if verifyWorkspaceSelectionBinding(req.Context(), loginEvent, submittedChallenge, time.Now()) != nil {
+		writeWorkspaceSelectionRefused(rw)
+		return nil
 	}
 
 	workspaces, requestedPartition, err := h.workspaceSelectionOptions(req.Context(), loginEvent)
@@ -258,6 +272,18 @@ func (h *AuthServer) WorkspaceSelectorSubmitEndpoint(rw http.ResponseWriter, req
 		return h.renderWorkspaceSelectorPage(rw, req, loginEvent, workspaces, requestedPartition, "The selected workspace is no longer available.")
 	}
 
+	// Judged before the claim: the claim itself marks the event consumed.
+	now := time.Now()
+	freshACR, resumeIsFresh := resumeFreshACR(req.Context(), loginEvent, submittedChallenge, now)
+
+	if claimErr := h.claimWorkspaceSelection(req.Context(), loginEvent, now); claimErr != nil {
+		if errors.Is(claimErr, errWorkspaceSelectionRefused) {
+			writeWorkspaceSelectionRefused(rw)
+			return nil
+		}
+		return claimErr
+	}
+
 	setSelectedPartitionID(loginEvent, selectedPartitionID)
 	_, updateErr := h.loginEventRepo.Update(req.Context(), loginEvent, "properties")
 	if updateErr != nil {
@@ -277,26 +303,16 @@ func (h *AuthServer) WorkspaceSelectorSubmitEndpoint(rw http.ResponseWriter, req
 		return nil
 	}
 
-	loginChallenge := strings.TrimSpace(req.FormValue("login_challenge"))
-	if loginChallenge == "" {
-		loginChallenge = strings.TrimSpace(loginEvent.LoginChallengeID)
-	}
+	// Always the event's own challenge: the submitted one was verified equal
+	// to it, and an event can only resume the login that created it.
+	loginChallenge := strings.TrimSpace(loginEvent.LoginChallengeID)
 	if loginChallenge == "" {
 		return fmt.Errorf("login_challenge is required to resume login")
 	}
 
-	acr := "workspace_select"
-	switch loginEventAuthSource(loginEvent) {
-	case string(models.LoginSourceDirect):
-		acr = "2_factor"
-	case string(models.LoginSourceSessionRefresh):
-		acr = "session_refresh"
-	case "":
-		if loginEvent.VerificationID != "" {
-			acr = "2_factor"
-		}
-	default:
-		acr = loginEventAuthSource(loginEvent)
+	acr := resumeLoginACR(loginEvent)
+	if resumeIsFresh {
+		acr = freshACR
 	}
 
 	params := &hydra.AcceptLoginRequestParams{
@@ -432,4 +448,91 @@ func supportContactHref(key, value string) template.URL {
 	default:
 		return ""
 	}
+}
+
+// acrWorkspaceResume is the acr of a login resumed after workspace selection.
+const acrWorkspaceResume = "workspace_select"
+
+// resumeLoginACR is the acr a login resumed after workspace selection is
+// accepted with. A resume is never a fresh login: Hydra stamps the resume's
+// accept time as authenticated_at, but the person authenticated earlier (and
+// the forwarded auth source is arbitrary), so the acr is never one that
+// carries auth_time (see freshLoginACRs). It keeps what is useful to record:
+// a provider login stays a provider login, unverified.
+func resumeLoginACR(loginEvent *models.LoginEvent) string {
+	if loginEvent == nil {
+		return acrWorkspaceResume
+	}
+	if stored, _ := loginEvent.Properties[loginEventPropertyACR].(string); stored == acrProviderVerified ||
+		stored == acrProviderUnverified {
+		return acrProviderUnverified
+	}
+	acr := loginEventAuthSource(loginEvent)
+	if acr == "" || freshLoginACRs[acr] || acr == string(models.LoginSourceDirect) {
+		return acrWorkspaceResume
+	}
+	return acr
+}
+
+// resumeFreshnessWindow bounds how long after the credential a workspace
+// resume may keep the login fresh: a fresh login left on the workspace
+// screen must not grant freshness later.
+const resumeFreshnessWindow = 300 * time.Second
+
+// resumeFreshACR reports the fresh acr a workspace resume may keep: the
+// original login's (2_factor for a verified code, provider_verified for a
+// verified-fresh provider login), and only when all of these hold —
+//  1. the submitted login challenge is the event's own;
+//  2. the request comes from the browser login-storage session that created
+//     the event;
+//  3. the event has not been consumed (checks 1–3 and expiry are
+//     verifyWorkspaceSelectionBinding's, with a challenge required);
+//  4. the credential was presented no earlier than the login request, less
+//     30 s of clock skew;
+//  5. the resume comes within resumeFreshnessWindow of the credential.
+//
+// It must be called before the selection is claimed.
+func resumeFreshACR(
+	ctx context.Context, loginEvent *models.LoginEvent, submittedChallenge string, now time.Time,
+) (string, bool) {
+	if loginEvent == nil {
+		return "", false
+	}
+	acr := originalFreshACR(loginEvent)
+	if acr == "" || strings.TrimSpace(submittedChallenge) == "" {
+		return "", false
+	}
+	if verifyWorkspaceSelectionBinding(ctx, loginEvent, submittedChallenge, now) != nil {
+		return "", false
+	}
+	credentialAt, okCredential := propertyUnixSeconds(loginEvent.Properties[loginEventPropertyCredentialAt])
+	requestedAt, okRequest := propertyUnixSeconds(loginEvent.Properties[loginEventPropertyRequestedAt])
+	if !okCredential || !okRequest || credentialAt <= 0 {
+		return "", false
+	}
+	credential := time.Unix(credentialAt, 0)
+	if credential.Before(time.Unix(requestedAt, 0).Add(-providerAuthTimeSkew)) {
+		return "", false
+	}
+	if now.After(credential.Add(resumeFreshnessWindow)) || credential.After(now.Add(providerAuthTimeSkew)) {
+		return "", false
+	}
+	return acr, true
+}
+
+// originalFreshACR is the fresh acr the login behind an event was accepted
+// with, or "" when it was not a fresh login.
+func originalFreshACR(loginEvent *models.LoginEvent) string {
+	if stored, _ := loginEvent.Properties[loginEventPropertyACR].(string); stored == acrProviderVerified {
+		return acrProviderVerified
+	}
+	switch loginEventAuthSource(loginEvent) {
+	case string(models.LoginSourceDirect):
+		return acrCredential
+	case "":
+		if loginEvent.VerificationID != "" {
+			return acrCredential
+		}
+	}
+	return ""
 }

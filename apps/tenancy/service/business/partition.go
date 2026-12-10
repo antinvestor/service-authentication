@@ -592,7 +592,8 @@ func ReQueuePartitionsForAuthorizationSync(ctx context.Context, partitionRepo re
 	}
 }
 
-// reservedRoleName refuses a partition role named after a platform role.
+// reservedRoleName refuses a partition role named after a platform role
+// (authz.IsReservedRoleName).
 func reservedRoleName(name string) error {
 	return connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("role name %q is reserved for the platform", name))
 }

@@ -125,8 +125,9 @@ func NewOAuth2TestClient(authServer *handlers.AuthServer) *OAuth2TestClient {
 	jar, _ := cookiejar.New(options)
 
 	httpClient := &http.Client{
-		Jar:     jar,
-		Timeout: 10 * time.Second,
+		Jar:       jar,
+		Transport: NewLoginStorageTransport(),
+		Timeout:   10 * time.Second,
 		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
 			util.Log(req.Context()).Info("Redirecting to : " + req.URL.String())
 			return http.ErrUseLastResponse
@@ -152,6 +153,9 @@ func (c *OAuth2TestClient) ClearSession() {
 	newJar, _ := cookiejar.New(options)
 	c.Client.Jar = newJar
 	c.cookieJar = newJar
+	if lt, ok := c.Client.Transport.(*LoginStorageTransport); ok {
+		lt.Reset()
+	}
 
 	// Also clear OAuth2 session state
 	c.currentState = ""
@@ -300,6 +304,14 @@ func generateCodeChallenge(verifier string) string {
 
 // InitiateLoginFlow starts an OAuth2 authorization code flow and returns the login challenge
 func (c *OAuth2TestClient) InitiateLoginFlow(ctx context.Context, client *OAuth2Client) (string, error) {
+	return c.InitiateLoginFlowWithParams(ctx, client, nil)
+}
+
+// InitiateLoginFlowWithParams is InitiateLoginFlow with extra authorization
+// request parameters (e.g. prompt=login, max_age=0).
+func (c *OAuth2TestClient) InitiateLoginFlowWithParams(
+	ctx context.Context, client *OAuth2Client, extra url.Values,
+) (string, error) {
 	// Build authorization URL
 	state := util.RandomAlphaNumericString(16)
 	nonce := util.RandomAlphaNumericString(16)
@@ -323,6 +335,9 @@ func (c *OAuth2TestClient) InitiateLoginFlow(ctx context.Context, client *OAuth2
 		"nonce":                 {nonce},
 		"code_challenge":        {codeChallenge},
 		"code_challenge_method": {"S256"},
+	}
+	for key, values := range extra {
+		params[key] = values
 	}
 
 	// Use the standard OAuth2 authorization endpoint
@@ -1046,8 +1061,11 @@ func (c *OAuth2TestClient) GetVerificationCodeByLoginEventID(ctx context.Context
 		extras, _ := structpb.NewStruct(map[string]any{"template_id": "9bsv0s23l8og00vgjq90"})
 
 		resp, err0 := notifCli.Search(ctx, &commonv1.SearchRequest{
+			// A suite shares one notification store: with a small page the
+			// newest verification falls off it once a suite has run more
+			// than a handful of logins.
 			Cursor: &commonv1.PageCursor{
-				Limit: 10,
+				Limit: 500,
 				Page:  "",
 			},
 			Extras: extras,

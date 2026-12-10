@@ -129,6 +129,41 @@ func TestNormalizePermissionManifest(t *testing.T) {
 			},
 		},
 		{
+			name: "reserved system_internal role",
+			manifest: PermissionManifest{
+				Namespace: "service_records", Permissions: []string{"record_view"},
+				RoleBindings: map[string][]string{"system_internal": {"record_view"}},
+			},
+		},
+		{
+			name: "reserved system_ext role",
+			manifest: PermissionManifest{
+				Namespace: "service_records", Permissions: []string{"record_view"},
+				RoleBindings: map[string][]string{"system_ext": {"record_view"}},
+			},
+		},
+		{
+			name: "reserved mixed-case internal",
+			manifest: PermissionManifest{
+				Namespace: "service_records", Permissions: []string{"record_view"},
+				RoleBindings: map[string][]string{"Internal": {"record_view"}},
+			},
+		},
+		{
+			name: "reserved upper system",
+			manifest: PermissionManifest{
+				Namespace: "service_records", Permissions: []string{"record_view"},
+				RoleBindings: map[string][]string{"SYSTEM": {"record_view"}},
+			},
+		},
+		{
+			name: "reserved spaced external",
+			manifest: PermissionManifest{
+				Namespace: "service_records", Permissions: []string{"record_view"},
+				RoleBindings: map[string][]string{" external ": {"record_view"}},
+			},
+		},
+		{
 			name: "reserved system role",
 			manifest: PermissionManifest{
 				Namespace: "service_records", Permissions: []string{"record_view"},
@@ -171,4 +206,30 @@ func TestNormalizePermissionManifest_AcceptsServiceDeclaredRoles(t *testing.T) {
 			require.Equal(t, []string{"record_review"}, got.RoleBindings[role])
 		})
 	}
+}
+
+// The manifest service-opportunities publishes (opps-admin-panel
+// apps/api/proto/opportunities/admin/v1/admin.proto): moderators hold
+// moderation_manage. A 400 here kept its setup Job failing.
+func TestNormalizePermissionManifest_OpportunitiesManifest(t *testing.T) {
+	t.Parallel()
+
+	manifest := PermissionManifest{
+		Namespace:   "service_opportunities",
+		Permissions: []string{"crawl_operate", "moderation_manage"},
+		RoleBindings: map[string][]string{
+			"owner":     {"crawl_operate", "moderation_manage"},
+			"admin":     {"crawl_operate", "moderation_manage"},
+			"moderator": {"moderation_manage"},
+		},
+	}
+	got, err := normalizePermissionManifest(manifest)
+	require.NoError(t, err)
+	require.Equal(t, []string{"moderation_manage"}, got.RoleBindings["moderator"])
+
+	// With the service binding a service account's grants resolve from.
+	manifest.RoleBindings["service"] = []string{"crawl_operate", "moderation_manage"}
+	got, err = normalizePermissionManifest(manifest)
+	require.NoError(t, err)
+	require.Equal(t, []string{"crawl_operate", "moderation_manage"}, got.RoleBindings["service"])
 }

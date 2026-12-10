@@ -61,6 +61,22 @@ func isRootAdminOrOwner(tenantID, partitionID string, roles []string) bool {
 	return false
 }
 
+// UserTokenRoles is a user's roles claim: roles without any reserved name,
+// plus the internal role for owners and admins of the root partition. That
+// rule is the only source of internal in a user token.
+func UserTokenRoles(tenantID, partitionID string, roles []string) []string {
+	out := make([]string, 0, len(roles)+1)
+	for _, role := range roles {
+		if !authz.IsReservedRoleName(role) {
+			out = append(out, role)
+		}
+	}
+	if isRootAdminOrOwner(tenantID, partitionID, out) {
+		out = append(out, SATypeInternal)
+	}
+	return out
+}
+
 // ShowConsentEndpoint handles the OAuth2 consent flow.
 // It retrieves consent challenge, processes device session, and grants consent.
 //
@@ -387,18 +403,7 @@ func (h *AuthServer) buildUserTokenClaims(
 
 	// Grant "internal" role to admin/owner users on the root tenant+partition.
 	// This enables cross-tenant impersonation via EnrichTenancyClaims headers.
-	if isRootAdminOrOwner(loginEvent.GetTenantID(), loginEvent.GetPartitionID(), roles) {
-		hasInternal := false
-		for _, r := range roles {
-			if strings.EqualFold(r, SATypeInternal) {
-				hasInternal = true
-				break
-			}
-		}
-		if !hasInternal {
-			roles = append(roles, SATypeInternal)
-		}
-	}
+	roles = UserTokenRoles(loginEvent.GetTenantID(), loginEvent.GetPartitionID(), roles)
 
 	// Persist resolved roles in login event properties so the webhook fallback can use them
 	// without calling the partition service (avoids circular dependency).
@@ -431,7 +436,7 @@ func BuildUserTokenClaims(loginEvent *models.LoginEvent, subjectID, deviceID str
 		return nil, ErrIncompleteTenancyPair
 	}
 
-	return map[string]any{
+	claims := map[string]any{
 		"tenant_id":         tenantID,
 		"partition_id":      partitionID,
 		"access_id":         loginEvent.GetAccessID(),
@@ -442,7 +447,11 @@ func BuildUserTokenClaims(loginEvent *models.LoginEvent, subjectID, deviceID str
 		"roles":             roles,
 		"device_id":         deviceID,
 		"profile_id":        subjectID,
-	}, nil
+	}
+	if credentialAt, ok := propertyUnixSeconds(loginEvent.Properties[loginEventPropertyCredentialAt]); ok && credentialAt > 0 {
+		claims[claimCredentialAt] = credentialAt
+	}
+	return claims, nil
 }
 
 // extractLoginEventID extracts the login event ID from the consent context.
