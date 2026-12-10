@@ -26,6 +26,7 @@ import (
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/antinvestor/common/audit"
 	aconfig "github.com/antinvestor/service-authentication/apps/tenancy/config"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
@@ -61,7 +62,8 @@ func (s *PlatformScopeTestSuite) SetupSuite() {
 	authContract, err := handlers.NewAuthContractServer(s.SuiteDeps.Server, cfg.GetOauth2AudienceBaseURL())
 	s.Require().NoError(err)
 	handler, err := handlers.NewHTTPHandler(s.SuiteCtx, s.auth,
-		s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx), s.SuiteDeps.Server, authContract)
+		s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx), s.SuiteDeps.Server, authContract,
+		audit.NewInterceptor("service_tenancy", nil))
 	s.Require().NoError(err)
 	s.server = httptest.NewServer(handler)
 }
