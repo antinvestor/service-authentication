@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
@@ -62,7 +63,7 @@ func (s *LoginPhoneAvailabilityTestSuite) TestNoPhoneChannelRefusesPhoneBeforeAn
 
 		phone := randomPhone()
 		// The profile service reads all of these as the phone number.
-		for _, input := range []string{phone, phone + " x1", "tel:" + phone} {
+		for _, input := range []string{phone, phone + " x1", "tel:" + phone, phone + "@-.co"} {
 			_, eventID := flow.loginPage(t, "")
 			location := flow.submit(t, eventID, input, "", nil)
 			u, err := url.Parse(location)
@@ -76,6 +77,13 @@ func (s *LoginPhoneAvailabilityTestSuite) TestNoPhoneChannelRefusesPhoneBeforeAn
 		_, lookupErr := flow.server.ProfileCli().GetByContact(util.SetTenancy(flow.ctx, nil), &profilev1.GetByContactRequest{Contact: phone})
 		require.Error(t, lookupErr)
 		require.True(t, frame.ErrorIsNotFound(lookupErr), "phone contact must not exist: %v", lookupErr)
+
+		// The FedCM cold-start form refuses it too.
+		fedcmHTML := postFedCMLogin(t, flow, phone+"@-.co")
+		require.Contains(t, fedcmHTML, phoneComingSoonNotice)
+		require.NotContains(t, fedcmHTML, "/s/fedcm/verify")
+		fedcmHTML = postFedCMLogin(t, flow, phone)
+		require.Contains(t, fedcmHTML, phoneComingSoonNotice)
 
 		// The page it lands on explains why, once.
 		refused, _ := flow.loginPage(t, "&error=phone_unavailable")
@@ -139,4 +147,23 @@ func postResend(t *testing.T, cli *http.Client, baseURL, eventID string) (int, s
 	raw, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	return resp.StatusCode, string(raw)
+}
+
+// postFedCMLogin posts the FedCM cold-start form and returns the page it
+// renders (a refusal re-renders the form; success redirects).
+func postFedCMLogin(t *testing.T, flow *turnstileFlow, contact string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), HandlerOperationTimeout)
+	defer cancel()
+	form := url.Values{"contact": {contact}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, flow.baseURL+"/s/fedcm/login", strings.NewReader(form.Encode()))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := flow.client.Client.Do(req)
+	require.NoError(t, err)
+	defer util.CloseAndLogOnError(ctx, resp.Body)
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	return string(raw)
 }

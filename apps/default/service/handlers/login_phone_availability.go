@@ -16,6 +16,7 @@ package handlers
 
 import (
 	"context"
+	"regexp"
 	"strings"
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
@@ -79,7 +80,28 @@ func refusesNonEmailContact(cfg *aconfig.AuthenticationConfig, partitionID, cont
 	if phoneLoginAvailableForLogin(cfg, partitionID) {
 		return false
 	}
-	return !utils.IsEmail(strings.TrimSpace(contact))
+	return !isDeliverableEmail(contact)
+}
+
+// emailDomainLabel is one DNS label: letters, digits and inner hyphens.
+var emailDomainLabel = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$`)
+
+// isDeliverableEmail is utils.IsEmail with a valid domain (no empty labels,
+// no label starting or ending with a hyphen). The profile service rejects
+// such domains as email and may read the input as a phone number instead
+// ("+254712345678@-.co").
+func isDeliverableEmail(contact string) bool {
+	contact = strings.TrimSpace(contact)
+	if !utils.IsEmail(contact) {
+		return false
+	}
+	domain := contact[strings.LastIndex(contact, "@")+1:]
+	for _, label := range strings.Split(domain, ".") {
+		if !emailDomainLabel.MatchString(label) {
+			return false
+		}
+	}
+	return true
 }
 
 // refusesContactWithoutPhoneChannel applies refusesNonEmailContact to a
@@ -115,12 +137,4 @@ func refusesPhoneResend(cfg *aconfig.AuthenticationConfig, loginEvt *models.Logi
 		return !phoneLoginAvailable(cfg, "")
 	}
 	return !phoneLoginAvailableForLogin(cfg, loginEvt.PartitionID)
-}
-
-// profileContactTypeOf maps a validated contact type to the profile service's.
-func profileContactTypeOf(ct utils.ContactType) profilev1.ContactType {
-	if ct == utils.ContactTypePhone {
-		return profilev1.ContactType_MSISDN
-	}
-	return profilev1.ContactType_EMAIL
 }

@@ -64,6 +64,7 @@ func TestRefusesNonEmailContact(t *testing.T) {
 		{name: "platform off refuses phone with extension", cfg: off, contact: "+254712345678 x1", want: true},
 		{name: "platform off refuses tel URI", cfg: off, contact: "tel:+254712345678", want: true},
 		{name: "platform off refuses full-width digits", cfg: off, contact: "+２５４７１２３４５６７８", want: true},
+		{name: "platform off refuses a phone dressed as an email", cfg: off, contact: "+254712345678@-.co", want: true},
 		{name: "platform on leaves junk to later validation", cfg: on, partition: "p-on", contact: "not-a-contact", want: false},
 		{name: "platform on accepts phone", cfg: on, partition: "p-on", contact: "+254712345678", want: false},
 		{name: "disabled partition refuses phone", cfg: on, partition: "p-off", contact: "+254712345678", want: true},
@@ -171,6 +172,28 @@ func TestRefusesPhoneResend(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.want, refusesPhoneResend(tt.cfg, tt.evt))
+		})
+	}
+}
+
+func TestIsDeliverableEmail(t *testing.T) {
+	tests := []struct {
+		in   string
+		want bool
+	}{
+		{"jane@example.com", true},
+		{" jane.doe+jobs@mail.example.co.ke ", true},
+		{"jane@ex-ample.com", true},
+		{"+254712345678@-.co", false},
+		{"jane@-example.com", false},
+		{"jane@example-.com", false},
+		{"jane@example..com", false},
+		{"+254712345678", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			require.Equal(t, tt.want, isDeliverableEmail(tt.in))
 		})
 	}
 }
