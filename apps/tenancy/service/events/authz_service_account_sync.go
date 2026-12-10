@@ -273,7 +273,7 @@ func (e *AuthzServiceAccountSyncEvent) Execute(ictx context.Context, payload any
 	// registered) must not hold back the account's other grants, nor take
 	// away what it already applied: its tuples stay exactly as they are until
 	// the owning service registers and the policy is re-queued.
-	desired = append(desired, keptTuples(applied, unresolved)...)
+	desired = append(desired, keptTuples(applied, desired, unresolved)...)
 
 	deletes, writes := diffAuthorizationTuples(applied, desired)
 	if len(deletes) > 0 {
@@ -537,17 +537,28 @@ func (e *AuthzServiceAccountSyncEvent) desiredTuples(
 
 // keptTuples returns fresh copies of the applied tuples in the namespaces of
 // unresolved grants, so the reconciliation neither deletes them nor drops
-// them from the recorded state.
+// them from the recorded state. A tuple already desired is not kept again:
+// a namespace can hold a grant that resolves next to one that does not
+// (a permission its service has not registered yet), and the recorded state
+// holds each tuple once.
 func keptTuples(
 	applied []*models.ServiceAccountAppliedTuple,
+	desired []*models.ServiceAccountAppliedTuple,
 	unresolved map[string]error,
 ) []*models.ServiceAccountAppliedTuple {
 	if len(unresolved) == 0 {
 		return nil
 	}
+	desiredKeys := make(map[string]struct{}, len(desired))
+	for _, tuple := range desired {
+		desiredKeys[appliedTupleKey(tuple)] = struct{}{}
+	}
 	kept := make([]*models.ServiceAccountAppliedTuple, 0)
 	for _, tuple := range applied {
 		if _, ok := unresolved[tuple.Namespace]; !ok {
+			continue
+		}
+		if _, ok := desiredKeys[appliedTupleKey(tuple)]; ok {
 			continue
 		}
 		kept = append(kept, &models.ServiceAccountAppliedTuple{

@@ -1138,3 +1138,10 @@ configuration.
 | dccsrgjfukkhc4qe87j0 | service_commerce SA permission service_billing.payment_record | apps/tenancy/migrations/0001/20261210_01_refund_layaway_grants.sql |
 | dccsrgjfukkhc4qe87jg | service_commerce SA permission service_billing.credit_note_issue | apps/tenancy/migrations/0001/20261210_01_refund_layaway_grants.sql |
 | dccsrgjfukkhc4qe87k0 | service_billing SA permission service_payment.payment_refund | apps/tenancy/migrations/0001/20261210_01_refund_layaway_grants.sql |
+
+## service_ats profile contacts: service-ats → service_profile at the root (2026-12-10)
+| xid | purpose | file |
+|-----|---------|------|
+| dcd4g9rfukkpsio67u50 | service_ats SA grant service_profile partition_only | apps/tenancy/migrations/0001/20261210_02_service_ats_profile_contacts.sql |
+| dcd4g9rfukkpsio67u5g | service_ats SA permission service_profile.contact_manage | apps/tenancy/migrations/0001/20261210_02_service_ats_profile_contacts.sql |
+| dcd4g9rfukkpsio67u60 | service_ats SA permission service_profile.profile_view | apps/tenancy/migrations/0001/20261210_02_service_ats_profile_contacts.sql |

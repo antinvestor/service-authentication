@@ -395,7 +395,9 @@ func (s *BusinessTestSuite) TestServiceATSNotificationMigration_ReplayIsIdempote
 // service_ats's grants after 20261129_04: everything it does in the Stawi CV
 // tenants is anchored on the Stawi CV Hire container's descendants (never the
 // container itself) or the Stawi CV user partition, never on the platform
-// root tree, and nothing grants access, roles or permissions.
+// root tree, and nothing grants access, roles or permissions. Its one root
+// grant (20261210_02) is service_profile partition_only on its home
+// partition: contacts for message recipients and the caller's own profile.
 func (s *BusinessTestSuite) TestMigrations_ServiceATSGrantsAreAnchoredInStawiCV() {
 	conn := s.adminConn()
 	type grantRow struct {
@@ -432,6 +434,7 @@ func (s *BusinessTestSuite) TestMigrations_ServiceATSGrantsAreAnchoredInStawiCV(
 		{"service_notification", "partition_descendants", devHire, "notification_send,template_view"},
 		{"service_notification", "partition_only", stawiCV, "notification_send,template_view"},
 		{"service_notification", "partition_only", devStawiCV, "notification_send,template_view"},
+		{"service_profile", "partition_only", "", "contact_manage,profile_view"},
 		{"service_profile", "partition_only", stawiCV, "profile_view"},
 		{"service_profile", "partition_only", devStawiCV, "profile_view"},
 		{"service_tenancy", "partition_descendants", hire, "partition_manage"},
