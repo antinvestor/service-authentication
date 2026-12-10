@@ -17,9 +17,9 @@
 -- Idempotent: ON CONFLICT DO NOTHING, and the policy is bumped only when the
 -- permission row was inserted.
 
-INSERT INTO oauth_client_recipients (id, tenant_id, partition_id, client_ref, resource_audience) VALUES ('dcd71hrfukktr9ecee9g', 'c2f4j7au6s7f91uqnojg', 'c2f4j7au6s7f91uqnokg', 'c2f4j7au6s7f91uqnorg', 'https://api.stawi.org/audit') ON CONFLICT (client_ref, resource_audience) DO NOTHING;
-INSERT INTO service_account_authorization_grants (id, tenant_id, partition_id, policy_id, namespace, scope)
-SELECT 'dcd71hrfukktr9eceea0', 'c2f4j7au6s7f91uqnojg', 'c2f4j7au6s7f91uqnokg', p.id, 'service_audit', 'partition_tree'
+INSERT INTO oauth_client_recipients (id, tenant_id, partition_id, client_ref, resource_audience, version) VALUES ('dcd71hrfukktr9ecee9g', 'c2f4j7au6s7f91uqnojg', 'c2f4j7au6s7f91uqnokg', 'c2f4j7au6s7f91uqnorg', 'https://api.stawi.org/audit', 1) ON CONFLICT (client_ref, resource_audience) DO NOTHING;
+INSERT INTO service_account_authorization_grants (id, tenant_id, partition_id, policy_id, namespace, scope, version)
+SELECT 'dcd71hrfukktr9eceea0', 'c2f4j7au6s7f91uqnojg', 'c2f4j7au6s7f91uqnokg', p.id, 'service_audit', 'partition_tree', 1
 FROM service_account_authorization_policies p
 JOIN service_accounts sa ON sa.id = p.service_account_id
 WHERE sa.client_id = 'service-tenancy'
