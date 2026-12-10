@@ -36,6 +36,8 @@ var notificationIntegrationFlow = []security.CheckRequest{
 	{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "contact_manage"},
 	{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "profile_view"},
 	{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
+	// 20261210_03_settings_secret_read_grants.sql: ResolveSecret.
+	{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_secret_read"},
 }
 
 var notificationIntegrationClients = []string{
@@ -50,7 +52,7 @@ var notificationIntegrationEscalations = map[string][]string{
 	"service_tenancy":      append([]string{"tenant_manage", "client_manage", "service_account_manage"}, tenancyEscalations...),
 	"service_notification": {"template_manage", "notification_release"},
 	"service_profile":      {"profile_create", "profile_merge", "profile_update"},
-	"service_setting":      {"setting_manage"},
+	"service_setting":      {"setting_manage", "setting_secret_manage"},
 }
 
 // notificationIntegrationAudiences are the audiences the integrations call;
@@ -90,8 +92,8 @@ func (s *BusinessTestSuite) TestNotificationIntegrationServiceAccountsLeastPrivi
 		s.Require().NoError(getErr, clientID)
 		profiles[clientID] = sa.ProfileID
 
-		// The migration ran with the suite: only the allow-list is left in
-		// the policy.
+		// The migrations ran with the suite: only the allow-list, and the
+		// setting_secret_read 20261210_03 adds, are left in the policy.
 		state, stateErr := deps.AuthorizationPolicyRepo.GetByServiceAccountID(ctx, sa.ID)
 		s.Require().NoError(stateErr)
 		granted := map[string][]string{}
@@ -102,7 +104,7 @@ func (s *BusinessTestSuite) TestNotificationIntegrationServiceAccountsLeastPrivi
 		s.Equal(map[string][]string{
 			"service_notification": {"notification_send", "notification_status_update"},
 			"service_profile":      {"contact_manage", "profile_view"},
-			"service_setting":      {"setting_view"},
+			"service_setting":      {"setting_secret_read", "setting_view"},
 		}, sortedGrants(granted), clientID)
 	}
 
@@ -138,9 +140,14 @@ func (s *BusinessTestSuite) TestNotificationIntegrationServiceAccountsLeastPrivi
 
 	generations := s.policyGenerations(ctx, notificationIntegrationClients)
 
-	// Re-running the migration and the reconciliation changes nothing.
-	s.runMigrations(ctx, []string{notificationIntegrationsMigration})
-	s.Equal(generations, s.policyGenerations(ctx, notificationIntegrationClients), "a re-run bumps no policy")
+	// Re-running the migrations and the reconciliation changes nothing, but
+	// for one generation of each bot: replayed, 20261203_01 withdraws the
+	// setting_secret_read 20261210_03 then restores.
+	s.runMigrations(ctx, []string{notificationIntegrationsMigration, settingsSecretReadMigration})
+	for _, clientID := range notificationIntegrationClients {
+		generations[clientID]++
+	}
+	s.Equal(generations, s.policyGenerations(ctx, notificationIntegrationClients), "a re-run bumps no other generation")
 	s.reconcileAccounts(ctx, reconciler, notificationIntegrationClients)
 	s.Equal(generations, s.policyGenerations(ctx, notificationIntegrationClients))
 	s.assertNotificationIntegrationsLocked(ctx, auth, profiles, otherPath)
