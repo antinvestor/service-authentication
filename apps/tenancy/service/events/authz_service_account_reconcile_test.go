@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/queue/push"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/stretchr/testify/require"
 )
 
@@ -191,4 +194,28 @@ func TestUnresolvedGrantDoesNotKeepATupleAlreadyDesired(t *testing.T) {
 	deletes, writes := diffAuthorizationTuples(applied, all)
 	require.Empty(t, deletes)
 	require.Empty(t, writes)
+}
+
+// Sorted desired tuples are compacted by sameRelationTuple: a tuple two
+// grants both want is recorded once.
+func TestSameRelationTupleCompactsDuplicateGrants(t *testing.T) {
+	t.Parallel()
+
+	tuple := func(object, relation string) security.RelationTuple {
+		return security.RelationTuple{
+			Object:   security.ObjectRef{Namespace: "service_profile", ID: object},
+			Relation: relation,
+			Subject:  security.SubjectRef{Namespace: "profile_user", ID: "bot"},
+		}
+	}
+	relations := []security.RelationTuple{
+		tuple("t/cv", "granted_profile_view"),
+		tuple("t/root", "granted_profile_view"),
+		tuple("t/cv", "granted_profile_view"),
+		tuple("t/cv", "granted_contact_manage"),
+	}
+	authz.SortRelationTuples(relations)
+	got := slices.CompactFunc(relations, sameRelationTuple)
+	require.Len(t, got, 3)
+	require.False(t, sameRelationTuple(tuple("t/cv", "granted_profile_view"), tuple("t/root", "granted_profile_view")))
 }

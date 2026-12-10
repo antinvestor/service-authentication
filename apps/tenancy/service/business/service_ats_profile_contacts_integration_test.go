@@ -115,6 +115,14 @@ func (s *BusinessTestSuite) assertATSProfileAccess(
 		s.False(s.allowed(ctx, auth, "service_profile", path, "profile_update", profileID),
 			"service-ats is refused service_profile/profile_update on %s", path)
 	}
+	// The root grant does not widen the Stawi CV partition grants
+	// (profile_view only).
+	for _, path := range []string{
+		"d7gi6lkpf2t67dlsqre0/d7gi6lkpf2t67dlsqreg", "d7gi6lkpf2t67dlsqrh0/d7gi6lkpf2t67dlsqrhg",
+	} {
+		s.False(s.allowed(ctx, auth, "service_profile", path, "contact_manage", profileID),
+			"service-ats is refused service_profile/contact_manage on %s", path)
+	}
 }
 
 // assertATSProfileGrantRows checks service-ats's service_profile grants: the

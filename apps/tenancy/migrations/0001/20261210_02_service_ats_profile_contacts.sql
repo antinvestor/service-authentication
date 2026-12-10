@@ -23,13 +23,19 @@
 --     still refuses to read anyone but the caller.
 --
 -- One grant: service_profile, partition_only on the policy's home partition
--- (the platform root), with exactly these two permissions. It reaches no
--- tenant partition. contact_manage is coarse (it also allows AddContact,
--- GetContacts, RemoveContact and the verification RPCs): that is the proto's
--- granularity. profile_update and the other service_profile permissions stay
--- withheld. The ATS
--- already has the https://api.stawi.org/profile audience, so the client is
--- not re-synced.
+-- (the platform root; the reconciler anchors an empty target on the
+-- account's own partition, the same root), with exactly these two
+-- permissions. Its Keto tuples reach no tenant partition. Both permissions
+-- are coarse, at the proto's granularity: contact_manage also allows
+-- AddContact, GetContacts, RemoveContact and the verification RPCs;
+-- profile_view also allows GetByContact, GetByHandle, Search,
+-- GetByIDAndPartition and PropertyHistory. The ATS calls as an internal
+-- service account, which service-profile does not tenancy-filter, so what
+-- those reads return is bounded by the ATS code (it reads only the caller's
+-- own profile and creates contacts only), not by the partition.
+-- profile_update and the other service_profile permissions stay withheld.
+-- The ATS already has the https://api.stawi.org/profile audience, so the
+-- client is not re-synced.
 --
 -- Only additions. A policy that gains a permission moves to a new pending
 -- generation; tenancy's setup Job (ReconcilePending) then writes the new
