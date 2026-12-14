@@ -42,6 +42,9 @@ const (
 	seededNotificationProfileID        = "d75qclkpf2t1uum8ij5g"
 	seededNotificationServiceAccountID = "c2f4j7au6s7f91uqnoug"
 	seededRootAdminRoleID              = "d7j42dspf2tfev9jfgt0"
+	// opportunities_api owns service_opportunities by record (20261130_02); opportunities_worker does not.
+	seededOpportunitiesAPIServiceAccountID    = "d86tt34pf2tddudk9q00"
+	seededOpportunitiesWorkerServiceAccountID = "d86tt34pf2tddudk9q60"
 )
 
 var rootPath = authz.RootTenantID + "/" + authz.RootPartitionID //nolint:gochecknoglobals // test constant
@@ -224,6 +227,56 @@ func (s *SetupBootstrapTestSuite) TestRegisterTenancyPermissionManifest_Requires
 
 		err = business.RegisterTenancyPermissionManifest(ctx, registry, business.TenancyPermissionDescriptors()...)
 		s.Require().ErrorIs(err, business.ErrPermissionManifestOwner)
+	})
+}
+
+// A namespace a migration registered with an explicit owner can be updated by
+// that recorded owner even though the account's name is not the namespace
+// (opportunities_api and service_opportunities), and by no other account.
+func (s *SetupBootstrapTestSuite) TestRegisterPermissionManifest_RecordedNamespaceOwner() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, depOpts *definition.DependencyOption) {
+		ctx, svc, deps := s.CreateService(t, depOpts)
+		registry := tests.SetupRegistryDeps(svc, deps.Server, authz.SerialisedAuthorizer(ctx, svc))
+		manifest := business.PermissionManifest{
+			Namespace:   "service_opportunities",
+			Domain:      "platform",
+			Permissions: []string{"crawl_operate"},
+			RoleBindings: map[string][]string{
+				authz.RoleOwner: {"crawl_operate"},
+				authz.RoleAdmin: {"crawl_operate"},
+			},
+		}
+
+		testCases := []struct {
+			name    string
+			owner   string
+			wantErr error
+		}{
+			{
+				name:    "another internal root account is refused",
+				owner:   seededOpportunitiesWorkerServiceAccountID,
+				wantErr: business.ErrPermissionManifestOwner,
+			},
+			{
+				name:  "the recorded owner registers",
+				owner: seededOpportunitiesAPIServiceAccountID,
+			},
+		}
+		for _, tc := range testCases {
+			s.Run(tc.name, func() {
+				_, err := business.RegisterPermissionManifest(ctx, registry, tc.owner, manifest)
+				if tc.wantErr != nil {
+					s.Require().ErrorIs(err, tc.wantErr)
+					return
+				}
+				s.Require().NoError(err)
+			})
+		}
+
+		namespace, err := deps.ServiceNamespaceRepo.GetByNamespace(ctx, "service_opportunities")
+		s.Require().NoError(err)
+		s.Equal(seededOpportunitiesAPIServiceAccountID, namespace.OwnerServiceAccountID,
+			"the recorded owner is unchanged")
 	})
 }
 
