@@ -18,8 +18,8 @@ require (
 	buf.build/gen/go/antinvestor/notification/protocolbuffers/go v1.36.12-20261130211919-586ddff1551f.2
 	buf.build/gen/go/antinvestor/profile/connectrpc/go/v2 v2.0.2-20261103174907-37a702425cb2.1
 	buf.build/gen/go/antinvestor/profile/protocolbuffers/go v1.36.12-20261103174907-37a702425cb2.2
-	buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2 v2.1.0-20261210103108-22ad44b22b06.1
-	buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go v1.36.12-20261210103108-22ad44b22b06.2
+	buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2 v2.1.0-20261210192230-57cf9ebb5537.1
+	buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go v1.36.12-20261210192230-57cf9ebb5537.2
 	connectrpc.com/connect/v2 v2.1.0
 	github.com/antinvestor/common/audit v0.1.1
 	github.com/antinvestor/common/freshlogin v0.1.0
