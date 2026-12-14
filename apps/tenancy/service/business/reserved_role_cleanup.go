@@ -231,6 +231,16 @@ func retireHolder(
 	}
 	path := access.TenantID + "/" + access.PartitionID
 	tuples := authz.BuildRoleTuples(path, access.ProfileID, role.Name, namespaces)
+	// The access sync wrote tenancy_access#<role> for every held role before
+	// it wrote only the roles that class defines; delete it whatever the name.
+	legacy := security.RelationTuple{
+		Object:   security.ObjectRef{Namespace: authz.NamespaceTenancyAccess, ID: path},
+		Relation: role.Name,
+		Subject:  security.SubjectRef{Namespace: authz.NamespaceProfile, ID: access.ProfileID},
+	}
+	if !slices.Contains(tuples, legacy) {
+		tuples = append(tuples, legacy)
+	}
 
 	// A service account holds tenancy_access#service of its own; keep it.
 	serviceAccounts, err := deps.ServiceAccountRepo.ListByProfileID(ctx, access.ProfileID)
