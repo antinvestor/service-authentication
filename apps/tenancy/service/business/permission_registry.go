@@ -93,7 +93,9 @@ func RegisterPermissionManifest(
 	if err != nil {
 		return nil, err
 	}
-	if err = validatePermissionManifestOwner(ctx, deps.ServiceAccountRepo, ownerServiceAccountID, normalised.Namespace); err != nil {
+	if err = validatePermissionManifestOwner(
+		ctx, deps.ServiceAccountRepo, deps.ServiceNamespaceRepo, ownerServiceAccountID, normalised.Namespace,
+	); err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
@@ -172,6 +174,7 @@ func requeueNamespacePolicies(ctx context.Context, deps PermissionRegistryDeps, 
 func validatePermissionManifestOwner(
 	ctx context.Context,
 	repo repository.ServiceAccountRepository,
+	namespaceRepo repository.ServiceNamespaceRepository,
 	ownerServiceAccountID string,
 	namespace string,
 ) error {
@@ -189,10 +192,21 @@ func validatePermissionManifestOwner(
 	// Ownership is name-or-client identity for the namespace. SA.Name is the
 	// canonical namespace id (e.g. service_profile). ClientID uses hyphens
 	// (service-profile); both must resolve to the same permission namespace.
-	if !serviceAccountOwnsNamespace(owner, namespace) {
-		return fmt.Errorf("%w: service account %q cannot own %q", ErrPermissionManifestOwner, owner.Name, namespace)
+	if serviceAccountOwnsNamespace(owner, namespace) {
+		return nil
 	}
-	return nil
+	// A namespace a migration registered names its owner explicitly
+	// (owner_service_account_id), e.g. service_opportunities owned by
+	// opportunities_api (20261130_02): that recorded owner may update it.
+	// RegisterOwned enforces the same owner on the upsert.
+	recorded, err := namespaceRepo.GetByNamespace(ctx, namespace)
+	switch {
+	case err == nil && recorded.OwnerServiceAccountID == owner.GetID():
+		return nil
+	case err != nil && !errors.Is(err, gorm.ErrRecordNotFound):
+		return fmt.Errorf("load permission namespace %q: %w", namespace, err)
+	}
+	return fmt.Errorf("%w: service account %q cannot own %q", ErrPermissionManifestOwner, owner.Name, namespace)
 }
 
 // serviceAccountOwnsNamespace reports whether the SA is the declared owner of

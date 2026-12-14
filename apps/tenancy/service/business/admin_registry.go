@@ -191,8 +191,11 @@ func RegisterAdminManifest(
 	}
 
 	// The caller must still be an active internal root account named for the
-	// service, and the one that registered the service's namespace.
-	if err := validatePermissionManifestOwner(ctx, deps.ServiceAccountRepo, ownerServiceAccountID, service); err != nil {
+	// service (or its namespace's recorded owner), and the one that registered
+	// the service's namespace.
+	if err := validatePermissionManifestOwner(
+		ctx, deps.ServiceAccountRepo, deps.ServiceNamespaceRepo, ownerServiceAccountID, service,
+	); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrAdminManifestOwner, err)
 	}
 	namespace, err := deps.ServiceNamespaceRepo.GetByNamespace(ctx, service)
