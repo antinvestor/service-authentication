@@ -32,3 +32,6 @@ export 'src/providers/partition_repository.dart';
 export 'src/providers/partition_providers.dart';
 export 'src/providers/tenant_context.dart';
 export 'src/providers/validators.dart';
+
+// Admin: partition access and sign-in configuration.
+export 'src/admin/partition_access_step.dart';
