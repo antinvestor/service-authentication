@@ -2,7 +2,7 @@ name: antinvestor_ui_tenancy
 description: >
   Tenancy management UI library for Antinvestor. Tenants, partitions, roles,
   access control, service accounts, and permission management.
-version: 0.6.0
+version: 0.7.0
 repository: https://github.com/antinvestor/service-authentication
 homepage: https://github.com/antinvestor/service-authentication/tree/main/ui/tenancy
 issue_tracker: https://github.com/antinvestor/service-authentication/issues
@@ -22,8 +22,8 @@ dependencies:
   # 0.5.0 ships the thesa-gated analytics pipeline (ServiceAnalyticsSpec,
   # ThesaAnalyticsDataSource). Not on pub.dev yet -- develop against the
   # local checkout via the gitignored pubspec_overrides.yaml.
-  antinvestor_ui_core: ^0.8.0
-  antinvestor_ui_profile: ^0.4.0
+  antinvestor_ui_core: ^0.9.0
+  antinvestor_ui_profile: ^0.5.0
   antinvestor_api_tenancy: ^3.0.0
   antinvestor_api_common: ^2.0.0
   antinvestor_api_profile: ^2.0.0
