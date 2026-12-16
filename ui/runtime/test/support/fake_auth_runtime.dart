@@ -102,6 +102,24 @@ class FakeAuthRuntime implements AuthRuntime {
   }
 
   @override
+  Future<ApiResponse> send(
+    String path, {
+    String method = 'GET',
+    Map<String, String>? headers,
+    Object? body,
+    Duration? timeout,
+  }) async => throw UnimplementedError('send not stubbed in FakeAuthRuntime');
+
+  @override
+  Future<AuthenticatedSocket> connect(
+    String path, {
+    Map<String, String>? headers,
+    Duration? pingInterval,
+    Duration? timeout,
+  }) async =>
+      throw UnimplementedError('connect not stubbed in FakeAuthRuntime');
+
+  @override
   Future<ApiResponse> upload(
     String path, {
     required String fieldName,

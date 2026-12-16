@@ -13,6 +13,7 @@ import 'package:antinvestor_auth_runtime/src/models/security_event.dart';
 import 'package:antinvestor_auth_runtime/src/models/token_set.dart';
 import 'package:antinvestor_auth_runtime/src/models/user_claims.dart';
 import 'package:antinvestor_auth_runtime/src/protocol/api_proxy.dart';
+import 'package:antinvestor_auth_runtime/src/protocol/authenticated_socket.dart';
 import 'package:antinvestor_auth_runtime/src/protocol/discovery.dart';
 import 'package:antinvestor_auth_runtime/src/protocol/dpop.dart';
 import 'package:antinvestor_auth_runtime/src/protocol/jwt.dart';
@@ -453,6 +454,48 @@ class TokenWorker implements TokenProvider {
       method: method,
       headers: headers,
       body: body,
+      timeout: timeout,
+    );
+  }
+
+  /// Authenticated call that returns every status; see [ApiProxy.send].
+  Future<ApiResponse> send({
+    required String path,
+    required String method,
+    Map<String, String>? headers,
+    Object? body,
+    Duration? timeout,
+  }) async {
+    _ensureAlive();
+    final ctx = await _ensureDpop();
+    return apiProxy.send(
+      config,
+      ctx,
+      this,
+      path: path,
+      method: method,
+      headers: headers,
+      body: body,
+      timeout: timeout,
+    );
+  }
+
+  /// Authenticated two-way connection; see [ApiProxy.connect].
+  Future<AuthenticatedSocket> connect({
+    required String path,
+    Map<String, String>? headers,
+    Duration? pingInterval,
+    Duration? timeout,
+  }) async {
+    _ensureAlive();
+    final ctx = await _ensureDpop();
+    return apiProxy.connect(
+      config,
+      ctx,
+      this,
+      path: path,
+      headers: headers,
+      pingInterval: pingInterval,
       timeout: timeout,
     );
   }

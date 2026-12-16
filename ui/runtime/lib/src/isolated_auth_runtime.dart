@@ -9,6 +9,7 @@ import 'package:antinvestor_auth_runtime/src/models/api_response.dart';
 import 'package:antinvestor_auth_runtime/src/models/auth_state.dart';
 import 'package:antinvestor_auth_runtime/src/models/security_event.dart';
 import 'package:antinvestor_auth_runtime/src/models/user_claims.dart';
+import 'package:antinvestor_auth_runtime/src/protocol/authenticated_socket.dart';
 import 'package:antinvestor_auth_runtime/src/worker/messages.dart';
 import 'package:antinvestor_auth_runtime/src/worker/token_isolate.dart';
 
@@ -84,6 +85,29 @@ class IsolatedAuthRuntime implements AuthRuntime {
   }) async {
     _ensureAlive();
     throw UnimplementedError('fetch via isolate is scheduled for F-J');
+  }
+
+  @override
+  Future<ApiResponse> send(
+    String path, {
+    String method = 'GET',
+    Map<String, String>? headers,
+    Object? body,
+    Duration? timeout,
+  }) async {
+    _ensureAlive();
+    throw UnimplementedError('send via isolate is scheduled for F-J');
+  }
+
+  @override
+  Future<AuthenticatedSocket> connect(
+    String path, {
+    Map<String, String>? headers,
+    Duration? pingInterval,
+    Duration? timeout,
+  }) async {
+    _ensureAlive();
+    throw UnimplementedError('connect via isolate is scheduled for F-J');
   }
 
   @override
