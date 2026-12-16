@@ -17,6 +17,7 @@ import 'package:antinvestor_auth_runtime/src/models/security_event.dart';
 import 'package:antinvestor_auth_runtime/src/models/user_claims.dart';
 import 'package:antinvestor_auth_runtime/src/oauth/oauth_flow.dart';
 import 'package:antinvestor_auth_runtime/src/protocol/api_proxy.dart';
+import 'package:antinvestor_auth_runtime/src/protocol/authenticated_socket.dart';
 import 'package:antinvestor_auth_runtime/src/protocol/token_exchange.dart';
 import 'package:antinvestor_auth_runtime/src/runtime/refresh_lock.dart';
 import 'package:antinvestor_auth_runtime/src/storage/secure_token_store.dart';
@@ -163,6 +164,34 @@ class _LazyIsolatedAuthRuntime implements AuthRuntime {
     method: method,
     headers: headers,
     body: body,
+    timeout: timeout,
+  );
+
+  @override
+  Future<ApiResponse> send(
+    String path, {
+    String method = 'GET',
+    Map<String, String>? headers,
+    Object? body,
+    Duration? timeout,
+  }) async => (await _ready).send(
+    path,
+    method: method,
+    headers: headers,
+    body: body,
+    timeout: timeout,
+  );
+
+  @override
+  Future<AuthenticatedSocket> connect(
+    String path, {
+    Map<String, String>? headers,
+    Duration? pingInterval,
+    Duration? timeout,
+  }) async => (await _ready).connect(
+    path,
+    headers: headers,
+    pingInterval: pingInterval,
     timeout: timeout,
   );
 

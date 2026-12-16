@@ -4,6 +4,7 @@ import 'package:antinvestor_auth_runtime/src/models/api_response.dart';
 import 'package:antinvestor_auth_runtime/src/models/auth_state.dart';
 import 'package:antinvestor_auth_runtime/src/models/security_event.dart';
 import 'package:antinvestor_auth_runtime/src/models/user_claims.dart';
+import 'package:antinvestor_auth_runtime/src/protocol/authenticated_socket.dart';
 
 /// Public, isolate-agnostic contract consumed by Flutter apps.
 ///
@@ -35,6 +36,31 @@ abstract class AuthRuntime {
     String method = 'GET',
     Map<String, String>? headers,
     Object? body,
+    Duration? timeout,
+  });
+
+  /// Like [fetch], but returns the response whatever its status instead of
+  /// throwing on 4xx and 5xx. For protocols such as Connect RPC that carry
+  /// their own error in the body.
+  Future<ApiResponse> send(
+    String path, {
+    String method = 'GET',
+    Map<String, String>? headers,
+    Object? body,
+    Duration? timeout,
+  });
+
+  /// Opens a two-way binary connection (WebSocket) with the session's
+  /// credentials on the handshake. [fetch] and [send] are request/response
+  /// only; this is the path for live streams.
+  ///
+  /// [pingInterval] keeps the connection alive through proxies that drop
+  /// idle ones, and detects a dead peer. Throws [UnsupportedError] on the
+  /// web, where a handshake cannot carry the header.
+  Future<AuthenticatedSocket> connect(
+    String path, {
+    Map<String, String>? headers,
+    Duration? pingInterval,
     Duration? timeout,
   });
 
@@ -112,4 +138,4 @@ abstract class AuthRuntime {
 /// Version of the runtime. Callers include this in telemetry / bug
 /// reports. Kept as a bare constant for now; wired through
 /// `--dart-define=AUTH_RUNTIME_VERSION=...` in a follow-up task.
-const String authRuntimeVersion = '0.4.4';
+const String authRuntimeVersion = '0.5.0';

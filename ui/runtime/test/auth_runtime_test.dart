@@ -427,7 +427,7 @@ void main() {
   test('version exposes authRuntimeVersion constant', () async {
     final rt = _Harness().build();
     expect(rt.version, authRuntimeVersion);
-    expect(rt.version, '0.4.4');
+    expect(rt.version, '0.5.0');
     await rt.dispose();
   });
 

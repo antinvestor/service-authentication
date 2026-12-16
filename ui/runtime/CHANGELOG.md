@@ -3,6 +3,20 @@
 All notable changes to `antinvestor_auth_runtime` are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.5.0 — 2026-12-17
+
+### Added
+- `AuthRuntime.connect` opens an authenticated two-way binary connection
+  (WebSocket) and returns an `AuthenticatedSocket`. The token is attached
+  inside the runtime, refreshed, and retried once when the handshake is
+  refused with 401. Not available on the web.
+- `AuthRuntime.send` is `fetch` without the throw on 4xx and 5xx, for
+  protocols such as Connect RPC that carry their own error in the body.
+
+### Breaking
+- Classes that implement `AuthRuntime` (test fakes) must add `connect` and
+  `send`.
+
 ## 0.4.4 — 2026-06-22
 
 ### Fixed
