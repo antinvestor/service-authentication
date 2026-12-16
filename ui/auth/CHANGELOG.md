@@ -1,3 +1,7 @@
+## 0.3.0
+
+- Move to `antinvestor_ui_core` 0.8.0.
+
 ## 0.2.0
 
 - **Breaking:** moves to connect-dart 2 and the protobuf 6 runtime
