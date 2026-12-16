@@ -1,3 +1,8 @@
+## 0.7.0
+
+- Add the partition access and sign-in configuration pack (`PartitionAccessStep`): roles, owner, default role and OAuth client redirects, verified through `PartitionConfigWizard`.
+- Move to `antinvestor_ui_core` 0.9.0 and `antinvestor_ui_profile` 0.5.0.
+
 ## 0.5.0
 
 - **Breaking:** moves to connect-dart 2 and the protobuf 6 runtime
