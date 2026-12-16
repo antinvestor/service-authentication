@@ -11,6 +11,7 @@ import 'package:antinvestor_auth_runtime/src/models/auth_state.dart';
 import 'package:antinvestor_auth_runtime/src/models/security_event.dart';
 import 'package:antinvestor_auth_runtime/src/models/user_claims.dart';
 import 'package:antinvestor_auth_runtime/src/oauth/oauth_flow.dart';
+import 'package:antinvestor_auth_runtime/src/protocol/authenticated_socket.dart';
 import 'package:antinvestor_auth_runtime/src/worker/token_worker.dart';
 
 /// Main-thread [AuthRuntime] — the default `createAuthRuntime` shape.
@@ -192,6 +193,44 @@ class AuthRuntimeImpl implements AuthRuntime {
       method: method,
       headers: headers,
       body: body,
+      timeout: timeout,
+    );
+  }
+
+  @override
+  Future<ApiResponse> send(
+    String path, {
+    String method = 'GET',
+    Map<String, String>? headers,
+    Object? body,
+    Duration? timeout,
+  }) async {
+    _ensureAlive();
+    // A call made while the stored session is still loading waits for it
+    // instead of failing as signed out.
+    await init();
+    return worker.send(
+      path: path,
+      method: method,
+      headers: headers,
+      body: body,
+      timeout: timeout,
+    );
+  }
+
+  @override
+  Future<AuthenticatedSocket> connect(
+    String path, {
+    Map<String, String>? headers,
+    Duration? pingInterval,
+    Duration? timeout,
+  }) async {
+    _ensureAlive();
+    await init();
+    return worker.connect(
+      path: path,
+      headers: headers,
+      pingInterval: pingInterval,
       timeout: timeout,
     );
   }
