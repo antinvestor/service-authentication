@@ -705,6 +705,8 @@ configuration.
 | db5koukpf2t892ghj1v0 | Stawi chat app (prod) recipient https://api.stawi.org/stawi-finance | apps/tenancy/migrations/0001/20261011_01_chat_app_stawi_audiences.sql |
 | db5koukpf2t892ghj1vg | Stawi chat app (dev) recipient https://api.stawi.org/stawi-settlement | apps/tenancy/migrations/0001/20261011_01_chat_app_stawi_audiences.sql |
 | db5koukpf2t892ghj200 | Stawi chat app (dev) recipient https://api.stawi.org/stawi-finance | apps/tenancy/migrations/0001/20261011_01_chat_app_stawi_audiences.sql |
+| dchh78spf2t2eitsng10 | Stawi chat app (prod) recipient https://api.stawi.org/chat-drone | apps/tenancy/migrations/0001/20261217_01_chat_app_chat_audience.sql |
+| dchh78spf2t2etjg46q0 | Stawi chat app (dev) recipient https://api.stawi.org/chat-drone | apps/tenancy/migrations/0001/20261217_01_chat_app_chat_audience.sql |
 
 ## service_settlement → genesis session proof verify (2026-10-11)
 | xid | purpose | file |
