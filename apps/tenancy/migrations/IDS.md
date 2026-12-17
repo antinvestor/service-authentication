@@ -23,6 +23,8 @@ configuration.
 ## Tenants
 | xid | name | file |
 |-----|------|------|
+| dchut1spf2t1vemum140 | Daymark Development | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
+| dchut14pf2t1tsu24so0 | Daymark | apps/tenancy/migrations/0001/20261217_partition_daymark.sql |
 | d8gueekpf2tfslum7lmg | Thesa Development | apps/tenancy/migrations/0001/20260704_01_greenfield_seed.sql |
 | c2f4j7au6s7f91uqnojg | Thesa | apps/tenancy/migrations/0001/20260704_01_greenfield_seed.sql |
 | 9bsv0s0hijjg02z5lbjg | Stawi | apps/tenancy/migrations/0001/20260704_01_greenfield_seed.sql |
@@ -37,6 +39,8 @@ configuration.
 ## Partitions
 | xid | tenant | parent | file |
 |-----|--------|--------|------|
+| dchut1spf2t1vemum14g | dchut1spf2t1vemum140 | c2f4j7au6s7f91uqnokg | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
+| dchut14pf2t1tsu24sog | dchut14pf2t1tsu24so0 | c2f4j7au6s7f91uqnokg | apps/tenancy/migrations/0001/20261217_partition_daymark.sql |
 | d8gueekpf2tfslum7ln0 | d8gueekpf2tfslum7lmg | d8gueekpf2tfslum7ln0 | apps/tenancy/migrations/0001/20260704_01_greenfield_seed.sql |
 | c2f4j7au6s7f91uqnokg | c2f4j7au6s7f91uqnojg | c2f4j7au6s7f91uqnokg | apps/tenancy/migrations/0001/20260704_01_greenfield_seed.sql |
 | d7b4qekpf2tshigkrv60 | c2f4j7au6s7f91uqnojg | c2f4j7au6s7f91uqnokg | apps/tenancy/migrations/0001/20260704_01_greenfield_seed.sql |
@@ -53,6 +57,8 @@ configuration.
 ## Clients (OAuth2)
 | xid | client_id (xid) | partition | file |
 |-----|-----------------|-----------|------|
+| dchut1spf2t1vemum16g | dchut1spf2t1vemum170 | dchut1spf2t1vemum14g | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
+| dchut14pf2t1tsu24sqg | dchut14pf2t1tsu24sr0 | dchut14pf2t1tsu24sog | apps/tenancy/migrations/0001/20261217_partition_daymark.sql |
 | dc90q2bfukkn4jaqk0pg | stawi-dev-billing-sandbox | (SA: stawi_dev_billing_sandbox) | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
 | dc8pksrfukkkrchk8kh0 | service-payment-paysafe | (SA: service_payment_paysafe) | apps/tenancy/migrations/0001/20261204_05_service_payment_paysafe.sql |
 | dc689rjfukkntmrkk3ag | service-payment-fincra | (SA: service_payment_fincra) | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
@@ -178,6 +184,12 @@ configuration.
 ## Partition roles
 | xid | role | partition | file |
 |-----|------|-----------|------|
+| dchut1spf2t1vemum160 | member | dchut1spf2t1vemum14g | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
+| dchut1spf2t1vemum15g | admin  | dchut1spf2t1vemum14g | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
+| dchut1spf2t1vemum150 | owner  | dchut1spf2t1vemum14g | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
+| dchut14pf2t1tsu24sq0 | member | dchut14pf2t1tsu24sog | apps/tenancy/migrations/0001/20261217_partition_daymark.sql |
+| dchut14pf2t1tsu24spg | admin  | dchut14pf2t1tsu24sog | apps/tenancy/migrations/0001/20261217_partition_daymark.sql |
+| dchut14pf2t1tsu24sp0 | owner  | dchut14pf2t1tsu24sog | apps/tenancy/migrations/0001/20261217_partition_daymark.sql |
 | d8gueekpf2tfslum7log | member | d8gueekpf2tfslum7ln0 | apps/tenancy/migrations/0001/20260704_01_greenfield_seed.sql |
 | d8gueekpf2tfslum7lo0 | admin  | d8gueekpf2tfslum7ln0 | apps/tenancy/migrations/0001/20260704_01_greenfield_seed.sql |
 | d8gueekpf2tfslum7lng | owner  | d8gueekpf2tfslum7ln0 | apps/tenancy/migrations/0001/20260704_01_greenfield_seed.sql |
@@ -1162,3 +1174,9 @@ configuration.
 | dcd71hrfukktr9ecee9g | service_tenancy SA recipient https://api.stawi.org/audit | apps/tenancy/migrations/0001/20261210_04_tenancy_audit_producer.sql |
 | dcd71hrfukktr9eceea0 | service_tenancy SA grant service_audit partition_tree | apps/tenancy/migrations/0001/20261210_04_tenancy_audit_producer.sql |
 | dcd71hrfukktr9eceeag | service_tenancy SA permission service_audit audit_create | apps/tenancy/migrations/0001/20261210_04_tenancy_audit_producer.sql |
+
+## Daymark public clients (2026-12-17)
+| xid | what | file |
+|-----|------|------|
+| dchut1spf2t1v36tt6v0 | Daymark prod /profile audience | apps/tenancy/migrations/0001/20261217_partition_daymark.sql |
+| dchut1spf2t2042lp1j0 | Daymark dev /profile audience | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
