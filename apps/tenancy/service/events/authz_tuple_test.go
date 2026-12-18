@@ -93,28 +93,28 @@ func (s *AuthzTupleTestSuite) TestPayloadToTuples() {
 // --- TupleWriteEvent ---
 
 func (s *AuthzTupleTestSuite) TestTupleWriteEvent_Name() {
-	e := NewTupleWriteEventHandler(nil)
+	e := NewTupleWriteEventHandler(nil, nil)
 	s.Equal(EventKeyAuthzTupleWrite, e.Name())
 }
 
 func (s *AuthzTupleTestSuite) TestTupleWriteEvent_PayloadType() {
-	e := NewTupleWriteEventHandler(nil)
+	e := NewTupleWriteEventHandler(nil, nil)
 	s.IsType(&TuplePayload{}, e.PayloadType())
 }
 
 func (s *AuthzTupleTestSuite) TestTupleWriteEvent_Validate_Valid() {
-	e := NewTupleWriteEventHandler(nil)
+	e := NewTupleWriteEventHandler(nil, nil)
 	p := &TuplePayload{Tuples: []TupleData{{ObjectNamespace: "ns"}}}
 	s.NoError(e.Validate(context.Background(), p))
 }
 
 func (s *AuthzTupleTestSuite) TestTupleWriteEvent_Validate_Empty() {
-	e := NewTupleWriteEventHandler(nil)
+	e := NewTupleWriteEventHandler(nil, nil)
 	s.Error(e.Validate(context.Background(), &TuplePayload{}))
 }
 
 func (s *AuthzTupleTestSuite) TestTupleWriteEvent_Validate_WrongType() {
-	e := NewTupleWriteEventHandler(nil)
+	e := NewTupleWriteEventHandler(nil, nil)
 	s.Error(e.Validate(context.Background(), "wrong"))
 }
 

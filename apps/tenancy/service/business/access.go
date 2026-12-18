@@ -279,17 +279,6 @@ func (ab *accessBusiness) CreateAccess(
 		return access.ToAPI(partition.ToAPI())
 	}
 
-	// Emit event to write tenancy_access#member tuple asynchronously.
-	// Path is always tenant_id/partition_id as a pair.
-	tenancyPath := fmt.Sprintf("%s/%s", partition.TenantID, partition.GetID())
-	if ab.eventsMan != nil {
-		accessTuple := authz.BuildAccessTuple(tenancyPath, profileID)
-		payload := events.TuplesToPayload([]security.RelationTuple{accessTuple})
-		if emitErr := ab.eventsMan.Emit(ctx, events.EventKeyAuthzTupleWrite, payload); emitErr != nil {
-			util.Log(ctx).WithError(emitErr).Warn("failed to emit tenancy_access tuple write event")
-		}
-	}
-
 	// Auto-assign default partition roles
 	defaultRoles, defaultErr := ab.partitionRoleRepo.GetDefaultByPartitionID(ctx, partition.GetID())
 	if defaultErr != nil {
@@ -301,15 +290,9 @@ func (ab *accessBusiness) CreateAccess(
 				logger.WithError(addErr).Warn("failed to create default access role")
 				continue
 			}
-			if ab.eventsMan != nil {
-				tuples := authz.BuildRoleTuples(tenancyPath, profileID, role.Name, ab.registeredNamespaces(ctx))
-				payload := events.TuplesToPayload(tuples)
-				if emitErr := ab.eventsMan.Emit(ctx, events.EventKeyAuthzTupleWrite, payload); emitErr != nil {
-					logger.WithError(emitErr).Warn("failed to emit default role tuple write")
-				}
-			}
 		}
 	}
+	emitAccessSync(ctx, ab.eventsMan, access.GetID())
 
 	logger.WithField("access_id", access.GetID()).Debug("access created")
 	partitionObject := partition.ToAPI()
@@ -421,7 +404,7 @@ func (ab *accessBusiness) CreateAccessRole(
 }
 
 // CreateAccessRoleGuarded adds the role in a role write (returning the live
-// row when the access already holds it) and writes its tuples.
+// row when the access already holds it) and syncs the access to Keto.
 func (ab *accessBusiness) CreateAccessRoleGuarded(
 	ctx context.Context,
 	request *tenancyv1.CreateAccessRoleRequest,
@@ -447,31 +430,25 @@ func (ab *accessBusiness) CreateAccessRoleGuarded(
 		return nil, err
 	}
 
-	// Emit event to write Keto tuples asynchronously.
-	// Tuples are written to both service_tenancy and tenancy_access.
-	// OPL role-inheritance tuples (written during partition sync) propagate
-	// the role from tenancy_access to registered namespaces that support it.
-	if ab.eventsMan != nil {
-		roleName := partitionRoles[0].Name
-		tenancyPath := fmt.Sprintf("%s/%s", access.TenantID, access.PartitionID)
-		tuples := authz.BuildRoleTuples(tenancyPath, access.ProfileID, roleName, ab.registeredNamespaces(ctx))
-
-		// Root partition owner/admin users receive the "internal" JWT role
-		// at login. Frame's TenancyAccessChecker checks the "service"
-		// relation for internal callers, so they need this tuple.
-		if authz.IsRootPartition(access.PartitionID) &&
-			(roleName == authz.RoleOwner || roleName == authz.RoleAdmin) {
-			tuples = append(tuples, authz.BuildServiceAccessTuple(tenancyPath, access.ProfileID))
-		}
-
-		payload := events.TuplesToPayload(tuples)
-		if emitErr := ab.eventsMan.Emit(ctx, events.EventKeyAuthzTupleWrite, payload); emitErr != nil {
-			util.Log(ctx).WithError(emitErr).Warn("failed to emit authorization tuple write event")
-		}
-	}
+	emitAccessSync(ctx, ab.eventsMan, access.GetID())
 
 	partitionRoleObj := toAPIPartitionRole(partitionRoles[0])
 	return accessRole.ToAPI(partitionRoleObj), nil
+}
+
+// emitAccessSync queues the access's Keto sync, which writes the tuples of the
+// roles it holds and deletes those of the roles it does not. Grants queue this
+// rather than the tuples to write: an event can be delivered minutes late, and
+// a sync then applies the rows as they are by that time, so it never gives
+// back what has been taken away since. A nil eventsMan (the setup Job, which
+// syncs itself) queues nothing.
+func emitAccessSync(ctx context.Context, eventsMan fevents.Manager, accessID string) {
+	if eventsMan == nil {
+		return
+	}
+	if err := eventsMan.Emit(ctx, events.EventKeyAuthzAccessSync, data.JSONMap{"id": accessID}); err != nil {
+		util.Log(ctx).WithError(err).WithField("access_id", accessID).Warn("failed to emit access authz sync")
+	}
 }
 
 // ReQueueAccessesForSync re-queues all access records for authorization tuple sync.

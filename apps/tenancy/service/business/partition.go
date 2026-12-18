@@ -558,9 +558,7 @@ func (pb *partitionBusiness) RemovePartitionRole(
 				util.Log(ctx).WithError(emitErr).WithField("access_id", holder.GetID()).Warn("failed to emit removed role tuple delete")
 			}
 		}
-		if emitErr := pb.eventsMan.Emit(ctx, events.EventKeyAuthzAccessSync, data.JSONMap{"id": holder.GetID()}); emitErr != nil {
-			util.Log(ctx).WithError(emitErr).WithField("access_id", holder.GetID()).Warn("failed to emit access authz sync")
-		}
+		emitAccessSync(ctx, pb.eventsMan, holder.GetID())
 	}
 	return nil
 }

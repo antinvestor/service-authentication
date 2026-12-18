@@ -17,6 +17,7 @@ package handlers_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -434,18 +435,23 @@ type inlineEvents struct {
 	// the access is deleted (the sync then finds no access and skips).
 	dropSyncs bool
 	rejected  []string
-	// holdDeletes keeps tuple deletes back until deliver, standing in for a
-	// queue that delivers them late.
-	holdDeletes bool
-	held        []any
+	// hold, when set, picks the events kept back until deliver, standing in
+	// for a queue that delivers them late.
+	hold func(name string) bool
+	held []heldEvent
 }
 
-// deliver runs the held tuple deletes.
+type heldEvent struct {
+	name    string
+	payload any
+}
+
+// deliver runs the held events, in the order they were emitted.
 func (m *inlineEvents) deliver(ctx context.Context) error {
 	held := m.held
-	m.holdDeletes, m.held = false, nil
-	for _, payload := range held {
-		if err := m.Emit(ctx, events.EventKeyAuthzTupleDelete, payload); err != nil {
+	m.hold, m.held = nil, nil
+	for _, event := range held {
+		if err := m.Emit(ctx, event.name, event.payload); err != nil {
 			return err
 		}
 	}
@@ -456,8 +462,8 @@ func (m *inlineEvents) Emit(ctx context.Context, name string, payload any) error
 	if m.dropSyncs && name == events.EventKeyAuthzAccessSync {
 		return nil
 	}
-	if m.holdDeletes && name == events.EventKeyAuthzTupleDelete {
-		m.held = append(m.held, payload)
+	if m.hold != nil && m.hold(name) {
+		m.held = append(m.held, heldEvent{name: name, payload: payload})
 		return nil
 	}
 	handler, ok := m.handlers[name]
@@ -487,7 +493,7 @@ func (s *MemberManagementTestSuite) newInlineEvents() *inlineEvents {
 	accessSync := events.NewAuthzAccessSync(srv.AccessRepo, srv.AccessRoleRepo, srv.PartitionRoleRepo,
 		srv.ServiceNamespaceRepo, auth)
 	for _, handler := range []fevents.EventI{
-		events.NewTupleWriteEventHandler(auth),
+		events.NewTupleWriteEventHandler(auth, accessSync),
 		events.NewTupleDeleteEventHandler(auth, accessSync),
 		accessSync,
 	} {
@@ -500,9 +506,8 @@ func (s *MemberManagementTestSuite) newInlineEvents() *inlineEvents {
 func (s *MemberManagementTestSuite) inlineMembers(eventsMan fevents.Manager) business.MemberBusiness {
 	srv := s.srv()
 	return business.NewMemberBusiness(business.MemberDeps{
-		EventsManager: eventsMan,
-		Access: business.NewAccessBusiness(s.SuiteSvc, eventsMan, srv.AccessRepo, srv.AccessRoleRepo,
-			srv.PartitionRepo, srv.PartitionRoleRepo, srv.ServiceNamespaceRepo),
+		EventsManager:        eventsMan,
+		Access:               s.inlineAccesses(eventsMan),
 		AccessRepo:           srv.AccessRepo,
 		AccessRoleRepo:       srv.AccessRoleRepo,
 		PartitionRepo:        srv.PartitionRepo,
@@ -510,6 +515,12 @@ func (s *MemberManagementTestSuite) inlineMembers(eventsMan fevents.Manager) bus
 		ServiceNamespaceRepo: srv.ServiceNamespaceRepo,
 		Profiles:             s.SuiteDeps.Profiles,
 	})
+}
+
+func (s *MemberManagementTestSuite) inlineAccesses(eventsMan fevents.Manager) business.AccessBusiness {
+	srv := s.srv()
+	return business.NewAccessBusiness(s.SuiteSvc, eventsMan, srv.AccessRepo, srv.AccessRoleRepo,
+		srv.PartitionRepo, srv.PartitionRoleRepo, srv.ServiceNamespaceRepo)
 }
 
 // inlineMember gives a new person the roles on partition through members;
@@ -1436,7 +1447,7 @@ func (s *MemberManagementTestSuite) TestLateTupleDelete_KeepsWhatWasGivenAgain()
 			contact := fmt.Sprintf("back-%s@example.test", util.IDString())
 			first := s.inlineInvite(members, partition, contact, authz.RoleAdmin)
 
-			eventsMan.holdDeletes = true
+			eventsMan.hold = func(name string) bool { return name == events.EventKeyAuthzTupleDelete }
 			takeAndGiveAgain(members, eventsMan, partition, contact, first.GetId())
 			s.Require().Len(eventsMan.held, 1)
 			s.Require().NoError(eventsMan.deliver(s.SuiteCtx))
@@ -1461,6 +1472,157 @@ func (s *MemberManagementTestSuite) TestTupleDelete_QueuedByAnOlderRelease() {
 
 	s.False(s.holds(partition, target.GetProfileId(), authz.RoleAdmin))
 	s.True(s.holds(partition, target.GetProfileId(), authz.RoleMember))
+}
+
+// Keto follows the rows however late the events of CreateAccess and
+// CreateAccessRole are delivered: what has been taken away since stays away.
+func (s *MemberManagementTestSuite) TestLateAccessEvents_FollowTheRows() {
+	type fixture struct {
+		partition *models.Partition
+		accesses  business.AccessBusiness
+		events    *inlineEvents
+		profileID string
+	}
+	create := func(f fixture) string {
+		access, err := f.accesses.CreateAccess(s.platformOperator(), &tenancyv1.CreateAccessRequest{
+			PartitionId: f.partition.GetID(), ProfileId: f.profileID})
+		s.Require().NoError(err)
+		return access.GetId()
+	}
+	remove := func(f fixture, accessID string) {
+		s.Require().NoError(f.accesses.RemoveAccess(s.platformOperator(), &tenancyv1.RemoveAccessRequest{Id: accessID}))
+	}
+	partitionRole := func(f fixture, name string, isDefault bool) string {
+		role := &models.PartitionRole{Name: name, IsDefault: isDefault,
+			BaseModel: data.BaseModel{TenantID: f.partition.TenantID, PartitionID: f.partition.GetID()}}
+		s.Require().NoError(s.SuiteDeps.PartitionRoleRepo.Create(s.skip(), role))
+		return role.GetID()
+	}
+	addRole := func(f fixture, accessID, roleID string) string {
+		role, err := f.accesses.CreateAccessRole(s.platformOperator(), &tenancyv1.CreateAccessRoleRequest{
+			AccessId: accessID, PartitionRoleId: roleID})
+		s.Require().NoError(err)
+		return role.GetId()
+	}
+	late := func(f fixture, write, undo func()) {
+		f.events.hold = func(string) bool { return true }
+		write()
+		s.Require().NotEmpty(f.events.held)
+		f.events.hold = nil
+		undo()
+		s.Require().NoError(f.events.deliver(s.SuiteCtx))
+	}
+
+	for name, tc := range map[string]struct {
+		run           func(f fixture)
+		member, admin bool
+	}{
+		"access created, then removed": {run: func(f fixture) {
+			var accessID string
+			late(f, func() { accessID = create(f) }, func() { remove(f, accessID) })
+		}},
+		"access created with a default role, then removed": {run: func(f fixture) {
+			partitionRole(f, authz.RoleAdmin, true)
+			var accessID string
+			late(f, func() { accessID = create(f) }, func() { remove(f, accessID) })
+		}},
+		"role added, then the access removed": {run: func(f fixture) {
+			accessID, roleID := create(f), partitionRole(f, authz.RoleAdmin, false)
+			late(f, func() { addRole(f, accessID, roleID) }, func() { remove(f, accessID) })
+		}},
+		"role added, then the role removed": {member: true, run: func(f fixture) {
+			accessID, roleID := create(f), partitionRole(f, authz.RoleAdmin, false)
+			var accessRoleID string
+			late(f, func() { accessRoleID = addRole(f, accessID, roleID) }, func() {
+				s.Require().NoError(f.accesses.RemoveAccessRole(s.platformOperator(),
+					&tenancyv1.RemoveAccessRoleRequest{Id: accessRoleID}))
+			})
+		}},
+		"nothing taken away": {member: true, admin: true, run: func(f fixture) {
+			partitionRole(f, authz.RoleAdmin, true)
+			late(f, func() { create(f) }, func() {})
+		}},
+	} {
+		s.Run(name, func() {
+			eventsMan := s.newInlineEvents()
+			f := fixture{partition: s.newPartition(), accesses: s.inlineAccesses(eventsMan), events: eventsMan, profileID: util.IDString()}
+			tc.run(f)
+			s.Equal(tc.member, s.holds(f.partition, f.profileID, authz.RoleMember), "data access")
+			s.Equal(tc.admin, s.holds(f.partition, f.profileID, authz.RoleAdmin), "admin role")
+		})
+	}
+}
+
+// Tuple writes queued by an older release for an access follow the rows too:
+// the live access is synced, and with none nothing is written. Direct
+// permission grants in the same event are still written as queued.
+func (s *MemberManagementTestSuite) TestTupleWrite_QueuedByAnOlderReleaseFollowsTheRows() {
+	for name, tc := range map[string]struct {
+		roles  []string // the live access's roles; none for no access
+		member bool
+		admin  bool
+	}{
+		"access removed since": {},
+		"role removed since":   {roles: []string{authz.RoleMember}, member: true},
+		"still held":           {roles: []string{authz.RoleAdmin}, member: true, admin: true},
+	} {
+		s.Run(name, func() {
+			partition := s.newPartition()
+			eventsMan := s.newInlineEvents()
+			members := s.inlineMembers(eventsMan)
+			contact := fmt.Sprintf("older-%s@example.test", util.IDString())
+			profileID := s.SuiteDeps.Profiles.AddContact(contact)
+			if len(tc.roles) > 0 {
+				eventsMan.hold = func(string) bool { return true } // not synced yet
+				s.inlineInvite(members, partition, contact, tc.roles...)
+				eventsMan.hold = nil
+			}
+
+			raw, err := json.Marshal(map[string]any{"tuples": []map[string]string{
+				{"object_namespace": "tenancy_access", "relation": "member"},
+				{"object_namespace": "tenancy_access", "relation": "admin"},
+				{"object_namespace": "service_tenancy", "relation": "granted_page_view"},
+			}})
+			s.Require().NoError(err)
+			var payload events.TuplePayload
+			s.Require().NoError(json.Unmarshal(raw, &payload))
+			for i := range payload.Tuples {
+				payload.Tuples[i].ObjectID = partition.TenantID + "/" + partition.GetID()
+				payload.Tuples[i].SubjectNamespace = "profile_user"
+				payload.Tuples[i].SubjectID = profileID
+			}
+			s.Require().NoError(eventsMan.Emit(s.SuiteCtx, events.EventKeyAuthzTupleWrite, &payload))
+
+			s.Equal(tc.member, s.holds(partition, profileID, authz.RoleMember), "data access")
+			s.Equal(tc.admin, s.holds(partition, profileID, authz.RoleAdmin), "admin role")
+			granted, err := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx).Check(s.SuiteCtx, security.CheckRequest{
+				Object:     security.ObjectRef{Namespace: authz.NamespaceTenancy, ID: partition.TenantID + "/" + partition.GetID()},
+				Permission: "granted_page_view",
+				Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: profileID},
+			})
+			s.Require().NoError(err)
+			s.True(granted.Allowed, "the direct grant is written")
+		})
+	}
+}
+
+type unreadableRoles struct {
+	repository.AccessRoleRepository
+}
+
+func (unreadableRoles) LiveRoleNames(context.Context, string) ([]string, error) {
+	return nil, errors.New("roles unavailable")
+}
+
+// Grants rely on the sync event alone, so one that could not read the roles
+// fails and is delivered again.
+func (s *MemberManagementTestSuite) TestAccessSyncEvent_FailsWhenRolesAreUnreadable() {
+	target := s.inlineMember(s.inlineMembers(s.newInlineEvents()), s.newPartition(), authz.RoleMember)
+	srv := s.srv()
+	sync := events.NewAuthzAccessSync(srv.AccessRepo, unreadableRoles{srv.AccessRoleRepo}, srv.PartitionRoleRepo,
+		srv.ServiceNamespaceRepo, s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx))
+
+	s.Require().ErrorIs(sync.Execute(s.SuiteCtx, &map[string]any{"id": target.GetId()}), events.ErrAccessRolesNotSynced)
 }
 
 func (s *MemberManagementTestSuite) partitionRoleID(partitionID, name string) string {

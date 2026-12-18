@@ -262,19 +262,6 @@ func memberError(err error) error {
 	return err
 }
 
-// emitAccessSync queues the access's Keto sync, which writes the tuples of
-// the roles it holds and deletes those of the roles it does not: one
-// idempotent event, so concurrent changes converge on the latest rows.
-func (mb *memberBusiness) emitAccessSync(ctx context.Context, access *models.Access) {
-	if mb.deps.EventsManager == nil {
-		return
-	}
-	if err := mb.deps.EventsManager.Emit(ctx, events.EventKeyAuthzAccessSync,
-		data.JSONMap{"id": access.GetID()}); err != nil {
-		util.Log(ctx).WithError(err).WithField("access_id", access.GetID()).Warn("failed to emit access authz sync")
-	}
-}
-
 // dropRootServiceTuple deletes the root service tuple of an access left with
 // neither owner nor admin on the root partition. The access sync never
 // deletes it (service accounts hold it without access roles). A sync running
@@ -439,7 +426,7 @@ func (mb *memberBusiness) replaceRoles(
 		return nil, err
 	}
 
-	mb.emitAccessSync(ctx, access)
+	emitAccessSync(ctx, mb.deps.EventsManager, access.GetID())
 	mb.dropRootServiceTuple(ctx, access, desired)
 
 	obj, err := access.ToAPI(partition.ToAPI())

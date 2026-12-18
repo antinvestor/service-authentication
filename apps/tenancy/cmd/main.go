@@ -217,7 +217,7 @@ func main() {
 			),
 			policySync,
 			accessSync,
-			events.NewTupleWriteEventHandler(auth),
+			events.NewTupleWriteEventHandler(auth, accessSync),
 			events.NewTupleDeleteEventHandler(auth, accessSync),
 			events.NewPartitionUpdatedEventHandler(),
 			business.NewServiceAccountProfileAuditEventHandler(

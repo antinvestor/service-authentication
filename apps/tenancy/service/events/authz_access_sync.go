@@ -102,13 +102,9 @@ func (e *AuthzAccessSyncEvent) Execute(ictx context.Context, payload any) error 
 	}
 
 	jsonPayload := data.JSONMap(*d)
-	err := e.SyncAccess(ictx, jsonPayload.GetString("id"))
-	if errors.Is(err, ErrAccessRolesNotSynced) {
-		// The member tuple is written; the next bulk sync retries the roles.
-		util.Log(ictx).WithError(err).Warn("access synced without its role tuples")
-		return nil
-	}
-	return err
+	// Roles that could not be loaded (ErrAccessRolesNotSynced) fail the event
+	// like any other error: grants rely on it, so it must be delivered again.
+	return e.SyncAccess(ictx, jsonPayload.GetString("id"))
 }
 
 // SyncAccess writes every Keto tuple the access record and its roles imply.

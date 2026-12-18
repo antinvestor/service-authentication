@@ -368,7 +368,7 @@ func (bs *BaseTestSuite) createServiceInternal(
 		events.NewAuthzPartitionSyncEventHandler(implementation.PartitionRepo, implementation.ServiceNamespaceRepo, implementation.AuthorizationPolicyRepo, svc.EventsManager(), auth),
 		events.NewAuthzServiceAccountSyncEventHandler(implementation.ServiceAccountRepo, implementation.PartitionRepo, implementation.AuthorizationPolicyRepo, implementation.ServiceNamespaceRepo, implementation.AuthContractRepo, svc.EventsManager(), auth),
 		accessSync,
-		events.NewTupleWriteEventHandler(auth),
+		events.NewTupleWriteEventHandler(auth, accessSync),
 		events.NewTupleDeleteEventHandler(auth, accessSync),
 		events.NewPartitionUpdatedEventHandler(),
 		business.NewServiceAccountProfileAuditEventHandler(implementation.ServiceAccountRepo, implementation.ClientRepo,

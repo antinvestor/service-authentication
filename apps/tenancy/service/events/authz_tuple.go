@@ -18,6 +18,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 
@@ -97,12 +101,16 @@ func payloadToTuples(p *TuplePayload) []security.RelationTuple {
 
 // --- TupleWriteEvent ---
 
+// TupleWriteEvent writes tuples as they are queued, for grants with no row
+// behind them (GrantPermission). A person's access has rows, and its tuples
+// follow them through the access sync; see Execute.
 type TupleWriteEvent struct {
 	authorizer security.Authorizer
+	accessSync *AuthzAccessSyncEvent
 }
 
-func NewTupleWriteEventHandler(auth security.Authorizer) events.EventI {
-	return &TupleWriteEvent{authorizer: auth}
+func NewTupleWriteEventHandler(auth security.Authorizer, accessSync *AuthzAccessSyncEvent) events.EventI {
+	return &TupleWriteEvent{authorizer: auth, accessSync: accessSync}
 }
 
 func (e *TupleWriteEvent) Name() string {
@@ -130,11 +138,48 @@ func (e *TupleWriteEvent) Execute(ctx context.Context, payload any) error {
 		return fmt.Errorf("invalid payload type, expected *TuplePayload got %T", payload)
 	}
 
-	tuples := payloadToTuples(p)
+	// Releases before access syncs replaced these writes queued the tuples of
+	// an access and its roles here. Such an event may outlive what it grants,
+	// so its tuples are not written: the access the person has by now is
+	// synced instead, and with none there is nothing to write.
+	var tuples []security.RelationTuple
+	var accesses []AccessKey
+	for _, tuple := range payloadToTuples(p) {
+		key, ok := accessKeyOf(tuple)
+		if !ok {
+			tuples = append(tuples, tuple)
+		} else if !slices.Contains(accesses, key) {
+			accesses = append(accesses, key)
+		}
+	}
 
-	util.Log(ctx).WithField("count", len(tuples)).Debug("writing authorization tuples")
+	util.Log(ctx).WithFields(map[string]any{"count": len(tuples), "accesses": len(accesses)}).
+		Debug("writing authorization tuples")
 
-	return writeTupleChunks(ctx, e.Name(), tuples, e.authorizer.WriteTuples)
+	if err := writeTupleChunks(ctx, e.Name(), tuples, e.authorizer.WriteTuples); err != nil {
+		return err
+	}
+	if len(accesses) > 0 && e.accessSync == nil {
+		return errors.New("tuple write holds access tuples, but no access sync is configured")
+	}
+	for _, key := range accesses {
+		if err := e.accessSync.SyncLiveAccess(ctx, key.PartitionID, key.ProfileID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// accessKeyOf returns whose access a tuple belongs to when it is one an access
+// row or its roles imply: a relation of a profile on a tenant/partition. A
+// direct permission grant (granted_*) has no row and is not one.
+func accessKeyOf(tuple security.RelationTuple) (AccessKey, bool) {
+	_, partitionID, ok := strings.Cut(tuple.Object.ID, "/")
+	if !ok || partitionID == "" || tuple.Subject.Namespace != authz.NamespaceProfile || tuple.Subject.Relation != "" ||
+		strings.HasPrefix(tuple.Relation, authz.GrantedRelation("")) {
+		return AccessKey{}, false
+	}
+	return AccessKey{PartitionID: partitionID, ProfileID: tuple.Subject.ID}, true
 }
 
 // --- TupleDeleteEvent ---
