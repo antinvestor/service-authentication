@@ -16,11 +16,13 @@ package repository
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/frame/v3/workerpool"
+	"gorm.io/gorm"
 )
 
 type accessRepository struct {
@@ -57,6 +59,19 @@ func (ar *accessRepository) CountByPartitionID(ctx context.Context, partitionID 
 	var count int64
 	err := ar.Pool().DB(ctx, true).Model(&models.Access{}).Where("partition_id = ?", partitionID).Count(&count).Error
 	return count, err
+}
+
+func (ar *accessRepository) RolesVersion(ctx context.Context, accessID string) (int64, error) {
+	var rows []int64
+	err := ar.Pool().DB(ctx, false).Table("accesses").
+		Where("id = ? AND deleted_at IS NULL", accessID).Pluck("roles_version", &rows).Error
+	if err != nil {
+		return 0, err
+	}
+	if len(rows) == 0 {
+		return 0, fmt.Errorf("access %s: %w", accessID, gorm.ErrRecordNotFound)
+	}
+	return rows[0], nil
 }
 
 func NewAccessRepository(ctx context.Context, dbPool pool.Pool, workMan workerpool.Manager) AccessRepository {

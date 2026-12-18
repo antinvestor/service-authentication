@@ -16,12 +16,15 @@ package repository
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/pitabwire/frame/v3/datastore"
 	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/frame/v3/workerpool"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -87,6 +90,64 @@ func (pr *partitionRoleRepository) CreateOrGet(
 		return nil, err
 	}
 	return existing, nil
+}
+
+func (pr *partitionRoleRepository) RetireGrants(
+	ctx context.Context, partitionRoleID string, retireRole bool,
+) ([]*models.Access, error) {
+	var holders []*models.Access
+	err := pr.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
+		locked := map[string]bool{}
+		var rows []mergeRow
+		for pass := 0; ; pass++ {
+			var err error
+			rows, err = loadMergeRows(tx, []string{partitionRoleID})
+			if err != nil {
+				return err
+			}
+			var unlocked []string
+			for _, row := range rows {
+				if !locked[row.AccessID] && !slices.Contains(unlocked, row.AccessID) {
+					unlocked = append(unlocked, row.AccessID)
+				}
+			}
+			if len(unlocked) == 0 {
+				break
+			}
+			if pass == maxMergeLockPasses {
+				return fmt.Errorf("grants of partition role %s kept changing", partitionRoleID)
+			}
+			slices.Sort(unlocked)
+			for _, accessID := range unlocked {
+				if err = bumpRolesVersion(tx, []string{accessID}); err != nil {
+					return err
+				}
+				locked[accessID] = true
+			}
+		}
+		ids := make([]string, 0, len(rows))
+		accessIDs := make([]string, 0, len(locked))
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		for accessID := range locked {
+			accessIDs = append(accessIDs, accessID)
+		}
+		slices.Sort(accessIDs)
+		if err := retireRows(tx, "access_roles", ids); err != nil {
+			return err
+		}
+		if retireRole {
+			if err := retireRows(tx, "partition_roles", []string{partitionRoleID}); err != nil {
+				return err
+			}
+		}
+		if len(accessIDs) == 0 {
+			return nil
+		}
+		return tx.Where("id IN ?", accessIDs).Order("id").Find(&holders).Error
+	})
+	return holders, err
 }
 
 func NewPartitionRoleRepository(ctx context.Context, dbPool pool.Pool, workMan workerpool.Manager) PartitionRoleRepository {

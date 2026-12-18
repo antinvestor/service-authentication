@@ -35,6 +35,7 @@ import (
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
+	"gorm.io/gorm"
 )
 
 type PartitionBusiness interface {
@@ -514,15 +515,41 @@ func (pb *partitionBusiness) ListPartitionRoles(
 	}, nil
 }
 
+// RemovePartitionRole takes the role away from every access holding it and
+// retires it, in one transaction that bumps each holder's roles_version
+// first, so a sync already in flight for a holder runs again instead of
+// rewriting the role's tuples. Then each holder's tuples for the role are
+// deleted and the holder is re-synced.
 func (pb *partitionBusiness) RemovePartitionRole(
 	ctx context.Context,
 	request *tenancyv1.RemovePartitionRoleRequest,
 ) error {
-	err := pb.partitionRoleRepo.Delete(ctx, request.GetId())
+	roles, err := pb.partitionRoleRepo.GetRolesByID(ctx, request.GetId())
 	if err != nil {
 		return err
 	}
-
+	if len(roles) == 0 {
+		return fmt.Errorf("partition role %q: %w", request.GetId(), gorm.ErrRecordNotFound)
+	}
+	holders, err := pb.partitionRoleRepo.RetireGrants(ctx, request.GetId(), true)
+	if err != nil {
+		return err
+	}
+	if pb.eventsMan == nil {
+		return nil
+	}
+	for _, holder := range holders {
+		path := fmt.Sprintf("%s/%s", holder.TenantID, holder.PartitionID)
+		// tenancy_access#<role> is written for every role; the namespace
+		// tuples of a role a namespace binds are deleted by the access sync.
+		tuples := authz.BuildRoleTuples(path, holder.ProfileID, roles[0].Name, nil)
+		if emitErr := pb.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); emitErr != nil {
+			util.Log(ctx).WithError(emitErr).WithField("access_id", holder.GetID()).Warn("failed to emit removed role tuple delete")
+		}
+		if emitErr := pb.eventsMan.Emit(ctx, events.EventKeyAuthzAccessSync, data.JSONMap{"id": holder.GetID()}); emitErr != nil {
+			util.Log(ctx).WithError(emitErr).WithField("access_id", holder.GetID()).Warn("failed to emit access authz sync")
+		}
+	}
 	return nil
 }
 

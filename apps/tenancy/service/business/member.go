@@ -217,112 +217,49 @@ func (mb *memberBusiness) CreateAccessRole(
 	if access, accessErr := mb.deps.AccessRepo.GetByID(ctx, req.GetAccessId()); accessErr == nil {
 		audit.WithTarget(ctx, access.ProfileID)
 	}
-	return mb.deps.Access.CreateAccessRole(ctx, req)
+	obj, err := mb.deps.Access.CreateAccessRoleGuarded(ctx, req, ownerGuard(ctx, authority))
+	return obj, memberError(err)
 }
 
 func (mb *memberBusiness) RemoveAccessRole(
 	ctx context.Context, req *tenancyv1.RemoveAccessRoleRequest, authority MemberAuthority,
 ) error {
-	accessRole, err := mb.deps.AccessRoleRepo.GetByID(ctx, req.GetId())
-	if err != nil {
-		return err
+	if accessRole, err := mb.deps.AccessRoleRepo.GetByID(ctx, req.GetId()); err == nil {
+		if access, accessErr := mb.deps.AccessRepo.GetByID(ctx, accessRole.AccessID); accessErr == nil {
+			audit.WithTarget(ctx, access.ProfileID)
+		}
 	}
-	access, err := mb.deps.AccessRepo.GetByID(ctx, accessRole.AccessID)
-	if err != nil {
-		return err
-	}
-	audit.WithTarget(ctx, access.ProfileID)
-	roles, err := mb.deps.PartitionRoleRepo.GetRolesByID(ctx, accessRole.PartitionRoleID)
-	if err != nil {
-		return err
-	}
-	if len(roles) != 1 || roles[0].Name != authz.RoleOwner {
-		return mb.deps.Access.RemoveAccessRole(ctx, req)
-	}
-	if err = mb.retireOwnerRoles(ctx, access, []string{accessRole.GetID()}, authority); err != nil {
-		return err
-	}
-	mb.emitAccessSync(ctx, access)
-	kept, err := mb.deps.AccessRoleRepo.RoleNamesByAccessIDs(ctx, []string{access.GetID()})
-	if err != nil {
-		return fmt.Errorf("load remaining access roles: %w", err)
-	}
-	mb.dropRootServiceTuple(ctx, access, kept[access.GetID()])
-	return nil
+	return memberError(mb.deps.Access.RemoveAccessRoleGuarded(ctx, req, ownerGuard(ctx, authority)))
 }
 
 func (mb *memberBusiness) RemoveAccess(
 	ctx context.Context, req *tenancyv1.RemoveAccessRequest, authority MemberAuthority,
 ) error {
-	access, err := mb.deps.AccessRepo.GetByID(ctx, req.GetId())
-	if err != nil {
-		return err
+	if access, err := mb.deps.AccessRepo.GetByID(ctx, req.GetId()); err == nil {
+		audit.WithTarget(ctx, access.ProfileID)
 	}
-	audit.WithTarget(ctx, access.ProfileID)
-	ownerRoleIDs, err := mb.ownerAccessRoleIDs(ctx, access)
-	if err != nil {
-		return err
-	}
-	if len(ownerRoleIDs) > 0 {
-		// The owner role goes first, under the last-owner guard; the rest of
-		// the access is then removed as usual.
-		if err = mb.retireOwnerRoles(ctx, access, ownerRoleIDs, authority); err != nil {
-			return err
-		}
-		// The access is about to go, so a queued sync would find nothing and
-		// skip, and RemoveAccess no longer sees the retired owner rows: delete
-		// the owner tuples here.
-		if err = mb.deleteRoleTuples(ctx, access, authz.RoleOwner); err != nil {
-			return err
-		}
-	}
-	return mb.deps.Access.RemoveAccess(ctx, req)
+	return memberError(mb.deps.Access.RemoveAccessGuarded(ctx, req, ownerGuard(ctx, authority)))
 }
 
-// retireOwnerRoles takes the owner role (the given access-role rows) from
-// access. The caller must manage owners, and another owner must remain; the
-// repository checks that on the primary inside the write, serialised against
-// every other owner removal in the partition.
-func (mb *memberBusiness) retireOwnerRoles(
-	ctx context.Context, access *models.Access, accessRoleIDs []string, authority MemberAuthority,
-) error {
-	if err := authorizeOwnerChange(ctx, authority); err != nil {
-		return err
+// ownerGuard refuses, inside the role write, granting or taking the owner
+// role (including removing an access that holds it) unless the caller
+// manages owners and has signed in freshly (authorizeOwnerChange).
+func ownerGuard(ctx context.Context, authority MemberAuthority) repository.RoleGuard {
+	return func(held []string, role string) error {
+		touchesOwner := role == authz.RoleOwner || (role == "" && slices.Contains(held, authz.RoleOwner))
+		if touchesOwner {
+			return authorizeOwnerChange(ctx, authority)
+		}
+		return nil
 	}
-	err := mb.deps.AccessRoleRepo.RetireOwnerRoles(ctx, access.PartitionID, access.GetID(), accessRoleIDs)
+}
+
+// memberError maps the last-owner refusal of the repository.
+func memberError(err error) error {
 	if errors.Is(err, repository.ErrLastOwner) {
 		return lastOwner()
 	}
-	if err != nil {
-		return fmt.Errorf("retire owner role: %w", err)
-	}
-	return nil
-}
-
-func (mb *memberBusiness) ownerAccessRoleIDs(ctx context.Context, access *models.Access) ([]string, error) {
-	accessRoles, err := mb.deps.AccessRoleRepo.GetByAccessID(ctx, access.GetID())
-	if err != nil {
-		return nil, fmt.Errorf("load access roles: %w", err)
-	}
-	roleIDs := make([]string, 0, len(accessRoles))
-	for _, accessRole := range accessRoles {
-		roleIDs = append(roleIDs, accessRole.PartitionRoleID)
-	}
-	roles, err := mb.deps.PartitionRoleRepo.GetRolesByID(ctx, roleIDs...)
-	if err != nil {
-		return nil, fmt.Errorf("load partition roles: %w", err)
-	}
-	owner := map[string]bool{}
-	for _, role := range roles {
-		owner[role.GetID()] = role.Name == authz.RoleOwner
-	}
-	var ids []string
-	for _, accessRole := range accessRoles {
-		if owner[accessRole.PartitionRoleID] {
-			ids = append(ids, accessRole.GetID())
-		}
-	}
-	return ids, nil
+	return err
 }
 
 // emitAccessSync queues the access's Keto sync, which writes the tuples of
@@ -336,25 +273,6 @@ func (mb *memberBusiness) emitAccessSync(ctx context.Context, access *models.Acc
 		data.JSONMap{"id": access.GetID()}); err != nil {
 		util.Log(ctx).WithError(err).WithField("access_id", access.GetID()).Warn("failed to emit access authz sync")
 	}
-}
-
-// deleteRoleTuples emits the deletion of role's tuples on access, never the
-// tenancy_access#member data-access tuple.
-func (mb *memberBusiness) deleteRoleTuples(ctx context.Context, access *models.Access, role string) error {
-	if mb.deps.EventsManager == nil {
-		return nil
-	}
-	namespaces, err := mb.deps.ServiceNamespaceRepo.ListAll(ctx)
-	if err != nil {
-		return fmt.Errorf("list service namespaces: %w", err)
-	}
-	// kept holds owner's peers so the root service tuple is left to
-	// RemoveAccess, which deletes it with the access.
-	tuples := RemovedRoleTuples(access, []string{role}, []string{authz.RoleAdmin}, namespaces)
-	if err = mb.deps.EventsManager.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); err != nil {
-		return fmt.Errorf("emit %s tuple delete: %w", role, err)
-	}
-	return nil
 }
 
 // dropRootServiceTuple deletes the root service tuple of an access left with
@@ -508,7 +426,7 @@ func (mb *memberBusiness) replaceRoles(
 		roleIDs[name] = role.GetID()
 	}
 
-	_, err := mb.deps.AccessRoleRepo.ReplaceRoles(ctx, access, roleIDs, func(held []string) error {
+	err := mb.deps.AccessRoleRepo.ReplaceRoles(ctx, access, roleIDs, func(held []string) error {
 		if DiffRoles(held, desired).OwnerChanged() {
 			return authorizeOwnerChange(ctx, authority)
 		}
@@ -562,6 +480,9 @@ func RemovedRoleTuples(
 	privilegedRemoved := false
 	base := authz.BuildAccessTuple(path, access.ProfileID)
 	for _, role := range removed {
+		if role == "" {
+			continue // a row whose partition role was deleted has no tuples
+		}
 		for _, tuple := range authz.BuildRoleTuples(path, access.ProfileID, role, namespaces) {
 			// tenancy_access#member is also the data-access tuple every
 			// access holds; dropping the member role must not revoke it.

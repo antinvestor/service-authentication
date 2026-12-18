@@ -16,6 +16,7 @@ package repository_test
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 
@@ -126,5 +127,184 @@ func (s *PartitionRoleRepositoryTestSuite) TestDedupePartitionRoles() {
 
 		// The unique index can now be created.
 		s.Require().NoError(db.Migrator().CreateIndex(&models.PartitionRole{}, repository.PartitionRoleNameIndex))
+	})
+}
+
+// DedupeAccessRoles retires all but the oldest live row of each
+// (access, partition role) pair, is idempotent, and lets the unique index be
+// built; AddRole then returns the live row instead of inserting another.
+func (s *PartitionRoleRepositoryTestSuite) TestDedupeAccessRoles() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, _, deps := s.CreateService(t, dep)
+		conn, err := pgx.Connect(ctx, deps.AdminDSN)
+		s.Require().NoError(err)
+		defer func() { _ = conn.Close(ctx) }()
+
+		_, err = conn.Exec(ctx, `DROP INDEX `+repository.AccessRoleIndex)
+		s.Require().NoError(err)
+		accessID, roleID, otherRoleID := util.IDString(), util.IDString(), util.IDString()
+		rowIDs := []string{util.IDString(), util.IDString(), util.IDString()}
+		for _, rowID := range rowIDs {
+			_, err = conn.Exec(ctx, `INSERT INTO access_roles (id, tenant_id, partition_id, access_id, partition_role_id, version, created_at, modified_at)
+				VALUES ($1, 't', 'p', $2, $3, 1, now(), now())`, rowID, accessID, roleID)
+			s.Require().NoError(err)
+		}
+		other := util.IDString()
+		_, err = conn.Exec(ctx, `INSERT INTO access_roles (id, tenant_id, partition_id, access_id, partition_role_id, version, created_at, modified_at)
+			VALUES ($1, 't', 'p', $2, $3, 1, now(), now())`, other, accessID, otherRoleID)
+		s.Require().NoError(err)
+
+		db, err := gorm.Open(postgres.Open(deps.AdminDSN), &gorm.Config{})
+		s.Require().NoError(err)
+		retired, err := repository.DedupeAccessRoles(context.Background(), db)
+		s.Require().NoError(err)
+		s.Equal(2, retired)
+
+		var live []string
+		s.Require().NoError(db.Table("access_roles").Where("access_id = ? AND deleted_at IS NULL", accessID).
+			Pluck("id", &live).Error)
+		s.ElementsMatch([]string{rowIDs[0], other}, live, "the oldest row of the pair survives, other roles untouched")
+
+		retired, err = repository.DedupeAccessRoles(context.Background(), db)
+		s.Require().NoError(err)
+		s.Zero(retired, "a re-run changes nothing")
+
+		s.Require().NoError(db.Migrator().CreateIndex(&models.AccessRole{}, repository.AccessRoleIndex))
+		_, err = conn.Exec(ctx, `INSERT INTO access_roles (id, tenant_id, partition_id, access_id, partition_role_id, version, created_at, modified_at)
+			VALUES ($1, 't', 'p', $2, $3, 1, now(), now())`, util.IDString(), accessID, roleID)
+		s.Require().Error(err, "the index refuses a second live row of the pair")
+	})
+}
+
+// The partition-role merge repoints the access roles of an access that held
+// only losers, keeps one row per access across several accesses, and bumps
+// roles_version for every access it touched (so a concurrent role write by a
+// still-running old pod serialises behind it).
+func (s *PartitionRoleRepositoryTestSuite) TestDedupePartitionRoles_LoserOnlyAndManyAccesses() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, _, deps := s.CreateService(t, dep)
+		conn, err := pgx.Connect(ctx, deps.AdminDSN)
+		s.Require().NoError(err)
+		defer func() { _ = conn.Close(ctx) }()
+
+		_, err = conn.Exec(ctx, `DROP INDEX `+repository.PartitionRoleNameIndex)
+		s.Require().NoError(err)
+		partitionID := util.IDString()
+		survivor, loserA, loserB := util.IDString(), util.IDString(), util.IDString()
+		for _, roleID := range []string{survivor, loserA, loserB} {
+			_, err = conn.Exec(ctx, `INSERT INTO partition_roles (id, tenant_id, partition_id, name, version, created_at, modified_at)
+				VALUES ($1, 't', $2, 'admin', 1, now(), now())`, roleID, partitionID)
+			s.Require().NoError(err)
+		}
+		// onlyLosers holds loserA and loserB; holdsSurvivor holds survivor and
+		// loserA; untouched holds none of them.
+		onlyLosers, holdsSurvivor, untouched := util.IDString(), util.IDString(), util.IDString()
+		for _, accessID := range []string{onlyLosers, holdsSurvivor, untouched} {
+			_, err = conn.Exec(ctx, `INSERT INTO accesses (id, tenant_id, partition_id, profile_id, version, roles_version, created_at, modified_at)
+				VALUES ($1, 't', $2, $3, 1, 0, now(), now())`, accessID, partitionID, util.IDString())
+			s.Require().NoError(err)
+		}
+		addRow := func(accessID, roleID string) string {
+			id := util.IDString()
+			_, insertErr := conn.Exec(ctx, `INSERT INTO access_roles (id, tenant_id, partition_id, access_id, partition_role_id, version, created_at, modified_at)
+				VALUES ($1, 't', $2, $3, $4, 1, now(), now())`, id, partitionID, accessID, roleID)
+			s.Require().NoError(insertErr)
+			return id
+		}
+		loserOnlyFirst := addRow(onlyLosers, loserA)
+		addRow(onlyLosers, loserB)
+		survivorRow := addRow(holdsSurvivor, survivor)
+		addRow(holdsSurvivor, loserA)
+
+		db, err := gorm.Open(postgres.Open(deps.AdminDSN), &gorm.Config{})
+		s.Require().NoError(err)
+		merged, err := repository.DedupePartitionRoles(context.Background(), db)
+		s.Require().NoError(err)
+		s.Equal(2, merged)
+
+		liveRows := func(accessID string) map[string]string {
+			var rows []struct {
+				ID              string
+				PartitionRoleID string
+			}
+			s.Require().NoError(db.Table("access_roles").Select("id, partition_role_id").
+				Where("access_id = ? AND deleted_at IS NULL", accessID).Scan(&rows).Error)
+			out := map[string]string{}
+			for _, row := range rows {
+				out[row.ID] = row.PartitionRoleID
+			}
+			return out
+		}
+		s.Equal(map[string]string{loserOnlyFirst: survivor}, liveRows(onlyLosers),
+			"an access that held only losers keeps its oldest row, repointed to the survivor")
+		s.Equal(map[string]string{survivorRow: survivor}, liveRows(holdsSurvivor),
+			"an access already holding the survivor keeps that row")
+
+		rolesVersion := func(accessID string) int64 {
+			var version int64
+			s.Require().NoError(db.Table("accesses").Select("roles_version").Where("id = ?", accessID).Scan(&version).Error)
+			return version
+		}
+		s.Equal(int64(1), rolesVersion(onlyLosers))
+		s.Equal(int64(1), rolesVersion(holdsSurvivor))
+		s.Equal(int64(0), rolesVersion(untouched), "an access the merge did not touch is not bumped")
+
+		s.Require().NoError(db.Migrator().CreateIndex(&models.AccessRole{}, repository.AccessRoleIndex))
+		merged, err = repository.DedupePartitionRoles(context.Background(), db)
+		s.Require().NoError(err)
+		s.Zero(merged, "a re-run changes nothing")
+		s.Equal(int64(1), rolesVersion(onlyLosers), "and bumps nothing")
+	})
+}
+
+// DedupeAccessRoles across several accesses retires only the extra rows and
+// bumps roles_version for exactly the accesses it changed.
+func (s *PartitionRoleRepositoryTestSuite) TestDedupeAccessRoles_ManyAccesses() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, _, deps := s.CreateService(t, dep)
+		conn, err := pgx.Connect(ctx, deps.AdminDSN)
+		s.Require().NoError(err)
+		defer func() { _ = conn.Close(ctx) }()
+
+		_, err = conn.Exec(ctx, `DROP INDEX `+repository.AccessRoleIndex)
+		s.Require().NoError(err)
+		roleID := util.IDString()
+		duplicated := []string{util.IDString(), util.IDString()}
+		clean := util.IDString()
+		for _, accessID := range append(slices.Clone(duplicated), clean) {
+			_, err = conn.Exec(ctx, `INSERT INTO accesses (id, tenant_id, partition_id, profile_id, version, roles_version, created_at, modified_at)
+				VALUES ($1, 't', 'p', $2, 1, 0, now(), now())`, accessID, util.IDString())
+			s.Require().NoError(err)
+		}
+		insert := func(accessID string) {
+			_, insertErr := conn.Exec(ctx, `INSERT INTO access_roles (id, tenant_id, partition_id, access_id, partition_role_id, version, created_at, modified_at)
+				VALUES ($1, 't', 'p', $2, $3, 1, now(), now())`, util.IDString(), accessID, roleID)
+			s.Require().NoError(insertErr)
+		}
+		for _, accessID := range duplicated {
+			insert(accessID)
+			insert(accessID)
+			insert(accessID)
+		}
+		insert(clean)
+
+		db, err := gorm.Open(postgres.Open(deps.AdminDSN), &gorm.Config{})
+		s.Require().NoError(err)
+		retired, err := repository.DedupeAccessRoles(context.Background(), db)
+		s.Require().NoError(err)
+		s.Equal(4, retired)
+
+		for _, accessID := range append(slices.Clone(duplicated), clean) {
+			var live int64
+			s.Require().NoError(db.Table("access_roles").Where("access_id = ? AND deleted_at IS NULL", accessID).Count(&live).Error)
+			s.Equal(int64(1), live, accessID)
+			var version int64
+			s.Require().NoError(db.Table("accesses").Select("roles_version").Where("id = ?", accessID).Scan(&version).Error)
+			want := int64(1)
+			if accessID == clean {
+				want = 0
+			}
+			s.Equal(want, version, "roles_version of %s", accessID)
+		}
 	})
 }

@@ -109,6 +109,17 @@ func TestRemovedRoleTuples(t *testing.T) {
 			},
 		},
 	}
+	cases = append(cases, struct {
+		name    string
+		access  *models.Access
+		removed []string
+		kept    []string
+		want    []security.RelationTuple
+	}{
+		// A row whose partition role was deleted has no name: deleting an
+		// empty relation would wipe every relation of the object in Keto.
+		name: "unnamed role yields no tuple", access: access("part1"), removed: []string{""}, kept: []string{"member"},
+	})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, business.RemovedRoleTuples(tc.access, tc.removed, tc.kept, namespaces))

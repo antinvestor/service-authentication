@@ -34,6 +34,15 @@ func TestRoleMappingTestSuite(t *testing.T) {
 	suite.Run(t, new(RoleMappingTestSuite))
 }
 
+// An empty role name yields no tuple: a Keto delete with an empty relation
+// would remove every relation of the object.
+func (suite *RoleMappingTestSuite) TestBuildRoleTuples_EmptyRoleYieldsNothing() {
+	nsRecords := []*models.ServiceNamespace{
+		{Namespace: "service_profile", RoleBindings: data.JSONMap{"": []string{"profile_view"}}},
+	}
+	suite.Empty(authz.BuildRoleTuples("tenant1/partition1", "profile1", "", nsRecords))
+}
+
 func (suite *RoleMappingTestSuite) TestBuildRoleTuples_RegisteredNamespacesAndTenancyAccess() {
 	t := suite.T()
 	role := authz.RoleAdmin
