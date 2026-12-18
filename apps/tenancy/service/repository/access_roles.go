@@ -90,6 +90,16 @@ func (ar *accessRoleRepository) LiveRoleNames(ctx context.Context, accessID stri
 	return names, err
 }
 
+func (ar *accessRoleRepository) RoleNamesIncludingRemoved(ctx context.Context, accessID string) ([]string, error) {
+	var names []string
+	err := ar.Pool().DB(ctx, false).Table("access_roles").
+		Joins("JOIN partition_roles ON partition_roles.id = access_roles.partition_role_id").
+		Where("access_roles.access_id = ?", accessID).
+		Distinct("partition_roles.name").Order("partition_roles.name").
+		Pluck("partition_roles.name", &names).Error
+	return names, err
+}
+
 func (ar *accessRoleRepository) CountAccessesWithRole(
 	ctx context.Context,
 	partitionID, roleName, excludeAccessID string,

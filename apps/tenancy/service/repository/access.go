@@ -62,6 +62,23 @@ func (ar *accessRepository) GetIncludingRemoved(ctx context.Context, accessID st
 	return access, nil
 }
 
+func (ar *accessRepository) ListRemovedWithoutLive(
+	ctx context.Context, afterID string, limit int,
+) ([]*models.Access, error) {
+	db := ar.Pool().DB(ctx, false)
+	latestRemoved := db.Unscoped().Model(&models.Access{}).Select("MAX(id)").
+		Where("deleted_at IS NOT NULL").Group("partition_id, profile_id")
+	liveAccess := db.Table("accesses AS live").Select("1").
+		Where("live.partition_id = accesses.partition_id AND live.profile_id = accesses.profile_id AND live.deleted_at IS NULL")
+	var accesses []*models.Access
+	err := db.Unscoped().
+		Where("accesses.deleted_at IS NOT NULL AND accesses.id > ?", afterID).
+		Where("accesses.id IN (?)", latestRemoved).
+		Where("NOT EXISTS (?)", liveAccess).
+		Order("accesses.id").Limit(limit).Find(&accesses).Error
+	return accesses, err
+}
+
 func (ar *accessRepository) ListByPartition(ctx context.Context, partitionID string) ([]*models.Access, error) {
 	var accesses []*models.Access
 	err := ar.Pool().DB(ctx, true).Where("partition_id = ?", partitionID).Find(&accesses).Error

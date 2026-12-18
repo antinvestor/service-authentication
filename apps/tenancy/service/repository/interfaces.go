@@ -75,6 +75,10 @@ type AccessRepository interface {
 	// GetIncludingRemoved reads the access from the primary, soft-deleted or
 	// not.
 	GetIncludingRemoved(ctx context.Context, accessID string) (*models.Access, error)
+	// ListRemovedWithoutLive lists, from the primary and in id order after
+	// afterID, at most limit removed accesses whose profile has no live
+	// access to the partition: the latest removed one of each such pair.
+	ListRemovedWithoutLive(ctx context.Context, afterID string, limit int) ([]*models.Access, error)
 	ListByPartition(ctx context.Context, partitionID string) ([]*models.Access, error)
 	ListByProfileID(ctx context.Context, profileID string) ([]*models.Access, error)
 	// RolesVersion reads the access's roles_version from the primary.
@@ -90,6 +94,9 @@ type AccessRoleRepository interface {
 	// LiveRoleNames reads, from the primary, the names of the live roles the
 	// access holds.
 	LiveRoleNames(ctx context.Context, accessID string) ([]string, error)
+	// RoleNamesIncludingRemoved reads, from the primary, the names of every
+	// role the access held, its retired grants included.
+	RoleNamesIncludingRemoved(ctx context.Context, accessID string) ([]string, error)
 	// CountAccessesWithRole counts the partition's live accesses, other than
 	// excludeAccessID, that hold the named role.
 	CountAccessesWithRole(ctx context.Context, partitionID, roleName, excludeAccessID string) (int64, error)
