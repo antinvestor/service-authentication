@@ -16,6 +16,7 @@ package tests
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
@@ -23,14 +24,18 @@ import (
 	"github.com/pitabwire/util"
 )
 
-// ProfileDirectory is an in-memory business.ProfileTypeLookup and business.ProfileContactLookup standing in for
+// ProfileDirectory is an in-memory business.ProfileTypeLookup, business.ProfileContactLookup and
+// business.BotProfileEnsurer standing in for
 // the profile service at the tenancy service boundary.
 type ProfileDirectory struct {
 	mu       sync.RWMutex
 	profiles map[string]profilev1.ProfileType
 	contacts map[string]string
 	created  map[string]map[string]any
+	ensured  map[string]int
 	failWith error
+	// ensureFailWith makes EnsureBotProfile return the error for that id.
+	ensureFailWith map[string]error
 }
 
 func NewProfileDirectory() *ProfileDirectory {
@@ -38,6 +43,9 @@ func NewProfileDirectory() *ProfileDirectory {
 		profiles: map[string]profilev1.ProfileType{},
 		contacts: map[string]string{},
 		created:  map[string]map[string]any{},
+		ensured:  map[string]int{},
+
+		ensureFailWith: map[string]error{},
 	}
 }
 
@@ -124,3 +132,56 @@ func (d *ProfileDirectory) CreatedWith(profileID string) (map[string]any, bool) 
 	properties, ok := d.created[profileID]
 	return properties, ok
 }
+
+// EnsureBotProfile creates a bot profile under profileID when none exists, as
+// the profile service's EnsureBotProfile does, and refuses an id held by a
+// profile of another type.
+func (d *ProfileDirectory) EnsureBotProfile(_ context.Context, profileID, _, _ string) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.ensured[profileID]++
+	if err := d.ensureFailWith[profileID]; err != nil {
+		return false, err
+	}
+	if d.failWith != nil {
+		return false, d.failWith
+	}
+	profileType, ok := d.profiles[profileID]
+	if !ok {
+		d.profiles[profileID] = profilev1.ProfileType_BOT
+		return true, nil
+	}
+	if profileType != profilev1.ProfileType_BOT {
+		return false, ErrNotABotProfile
+	}
+	return false, nil
+}
+
+// FailEnsureWith makes EnsureBotProfile return err for profileID (nil resets).
+func (d *ProfileDirectory) FailEnsureWith(profileID string, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err == nil {
+		delete(d.ensureFailWith, profileID)
+		return
+	}
+	d.ensureFailWith[profileID] = err
+}
+
+// EnsureCalls reports how many times EnsureBotProfile was called for profileID.
+func (d *ProfileDirectory) EnsureCalls(profileID string) int {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.ensured[profileID]
+}
+
+// Remove forgets a profile, as if the profile service had none under id.
+func (d *ProfileDirectory) Remove(profileID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.profiles, profileID)
+}
+
+// ErrNotABotProfile is EnsureBotProfile's refusal of an id held by a profile
+// that is not a bot.
+var ErrNotABotProfile = errors.New("profile id is held by a profile that is not a bot")

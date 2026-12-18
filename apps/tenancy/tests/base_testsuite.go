@@ -372,7 +372,7 @@ func (bs *BaseTestSuite) createServiceInternal(
 		events.NewTupleDeleteEventHandler(auth, accessSync),
 		events.NewPartitionUpdatedEventHandler(),
 		business.NewServiceAccountProfileAuditEventHandler(implementation.ServiceAccountRepo, implementation.ClientRepo,
-			business.NewProfileServiceTypeLookup(implementation.ProfileCli)),
+			business.NewProfileServiceTypeLookup(implementation.ProfileCli), nil),
 	)}
 
 	serviceOptions = append(serviceOptions, frame.WithHTTPHandler(implementation.NewSecureRouterV1()))

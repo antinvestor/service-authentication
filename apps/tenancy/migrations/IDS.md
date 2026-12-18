@@ -1229,3 +1229,8 @@ configuration.
 | dcinh94pf2tc541s37k0 | service-notification SA permission service_trustage.workflow_view | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dcinh94pf2tc541s37kg | Stawi chat app (prod) recipient https://api.stawi.org/overdo | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dcinh94pf2tc541s37l0 | Stawi chat app (dev) recipient https://api.stawi.org/overdo | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+
+## Tenancy ensures bot profiles: service-tenancy → service_profile bot_profile_ensure (2026-12-18)
+| xid | purpose | file |
+|-----|---------|------|
+| dcilf4bfukkt5hmufm80 | service_tenancy SA permission service_profile bot_profile_ensure | apps/tenancy/migrations/0001/20261218_02_tenancy_bot_profile_ensure.sql |
