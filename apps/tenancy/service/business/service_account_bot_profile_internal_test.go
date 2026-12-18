@@ -21,7 +21,10 @@ import (
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 type recordedGauge struct {
@@ -65,4 +68,40 @@ func TestRecordProfileAuditFindings_RecordsEveryReason(t *testing.T) {
 		require.Equal(t, authz.RootTenantID, gauge.attrs[reason]["tenant_id"])
 		require.Equal(t, authz.RootPartitionID, gauge.attrs[reason]["partition_id"])
 	}
+}
+
+// The findings gauge carries an annotation unit, so OTLP ingestion with
+// Prometheus naming stores it as tenancy_sa_profile_audit_findings rather
+// than appending the "_ratio" suffix frame's default unit "1" would get.
+func TestProfileAuditFindingsGauge_UsesAnnotationUnit(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	previous := otel.GetMeterProvider()
+	otel.SetMeterProvider(provider)
+	t.Cleanup(func() {
+		otel.SetMeterProvider(previous)
+		require.NoError(t, provider.Shutdown(context.Background()))
+	})
+
+	gauge := newProfileAuditFindingsGauge()
+	recordProfileAuditFindings(context.Background(), gauge, &ServiceAccountProfileAudit{})
+
+	var collected metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &collected))
+	var found *metricdata.Metrics
+	for _, scope := range collected.ScopeMetrics {
+		if scope.Scope.Name != profileAuditFindingsMeter {
+			continue
+		}
+		for i := range scope.Metrics {
+			if scope.Metrics[i].Name == "tenancy.sa_profile_audit.findings" {
+				found = &scope.Metrics[i]
+			}
+		}
+	}
+	require.NotNil(t, found, "the findings gauge is exported under its meter")
+	require.Equal(t, "{finding}", found.Unit)
+	points, ok := found.Data.(metricdata.Gauge[int64])
+	require.True(t, ok, "the findings instrument is an int64 gauge, got %T", found.Data)
+	require.Len(t, points.DataPoints, len(profileAuditFindingReasons), "one series per reason")
 }

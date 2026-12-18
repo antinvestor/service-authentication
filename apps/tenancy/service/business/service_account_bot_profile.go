@@ -25,6 +25,7 @@ import (
 	"github.com/pitabwire/frame/v3/telemetry"
 	"github.com/pitabwire/util"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
 
 // BotProfileEnsurer creates a service account's bot profile in the profile
@@ -52,10 +53,23 @@ var profileAuditFindingReasons = []string{ //nolint:gochecknoglobals // fixed re
 	ProfileFindingClientWithoutServiceAccount,
 }
 
-var serviceAccountProfileAuditFindings = telemetry.NewBusinessMetrics( //nolint:gochecknoglobals // OTel instruments are process-wide
-	"github.com/antinvestor/service-authentication/apps/tenancy/service/business",
-).Gauge("tenancy.sa_profile_audit.findings",
-	"Service account profile findings left by the latest audit run in this process, by reason")
+const (
+	profileAuditFindingsMeter = "github.com/antinvestor/service-authentication/apps/tenancy/service/business"
+	profileAuditFindingsName  = "tenancy.sa_profile_audit.findings"
+	// profileAuditFindingsUnit is an annotation (curly braces), so OTLP to
+	// Prometheus naming adds no suffix and the series is stored as
+	// tenancy_sa_profile_audit_findings. Frame's default unit "1" would add
+	// "_ratio".
+	profileAuditFindingsUnit = "{finding}"
+)
+
+var serviceAccountProfileAuditFindings = newProfileAuditFindingsGauge() //nolint:gochecknoglobals // OTel instruments are process-wide
+
+func newProfileAuditFindingsGauge() telemetry.Gauge {
+	return telemetry.NewBusinessMetrics(profileAuditFindingsMeter).Gauge(profileAuditFindingsName,
+		"Service account profile findings left by the latest audit run in this process, by reason",
+		metric.WithUnit(profileAuditFindingsUnit))
+}
 
 // EnsureMissingBotProfiles creates the bot profile of every service account
 // the audit found without one, and drops the profile_not_found findings it
@@ -64,7 +78,8 @@ var serviceAccountProfileAuditFindings = telemetry.NewBusinessMetrics( //nolint:
 // retired) and no other finding marks it as shared across tenants
 // or as a platform bot outside the root tenant: those bindings are refused
 // at token issuance whatever the profile service holds. Each distinct id is
-// ensured once. A failed or skipped id keeps its finding.
+// ensured once: only the outcome of a profile service call is reused for
+// the id, never a skip. A failed or skipped id keeps its finding.
 //
 // A nil ensurer leaves the audit unchanged. A cancelled ctx stops the calls.
 func EnsureMissingBotProfiles(ctx context.Context, audit *ServiceAccountProfileAudit, ensurer BotProfileEnsurer) {
@@ -89,10 +104,22 @@ func EnsureMissingBotProfiles(ctx context.Context, audit *ServiceAccountProfileA
 			kept = append(kept, finding)
 			continue
 		}
+		// A retired account is skipped before the per-id result is read, so
+		// it neither takes a live account's result nor blocks the live
+		// account sharing its profile id.
+		if finding.State == int32(commonv1.STATE_DELETED) {
+			log.WithField("service_account_id", finding.ServiceAccountID).
+				Debug("bot profile not ensured: the service account is retired")
+			kept = append(kept, finding)
+			continue
+		}
 		ok, seen := ensured[profileID]
 		if !seen {
-			ok = ensureBotProfile(ctx, ensurer, finding, refused)
-			ensured[profileID] = ok
+			var called bool
+			ok, called = ensureBotProfile(ctx, ensurer, finding, refused)
+			if called {
+				ensured[profileID] = ok
+			}
 		}
 		if ok {
 			audit.Ensured++
@@ -112,7 +139,7 @@ func ensureBotProfile(
 	ensurer BotProfileEnsurer,
 	finding ServiceAccountProfileFinding,
 	refused map[string]struct{},
-) bool {
+) (ok, called bool) {
 	profileID := strings.TrimSpace(finding.ProfileID)
 	log := util.Log(ctx).WithFields(map[string]any{
 		"service_account_id": finding.ServiceAccountID,
@@ -123,27 +150,23 @@ func ensureBotProfile(
 
 	if _, isRefused := refused[profileID]; isRefused {
 		log.Warn("bot profile not ensured: the profile id is bound in a way the token hook refuses")
-		return false
-	}
-	if finding.State == int32(commonv1.STATE_DELETED) {
-		log.Debug("bot profile not ensured: the service account is retired")
-		return false
+		return false, false
 	}
 	if !botProfileIDPattern.MatchString(profileID) {
 		log.Warn("bot profile not ensured: the profile id is a placeholder, not a generated id")
-		return false
+		return false, false
 	}
 	if ctx.Err() != nil {
-		return false
+		return false, false
 	}
 
 	created, err := ensurer.EnsureBotProfile(ctx, profileID, finding.ClientID, finding.Name)
 	if err != nil {
 		log.WithError(err).Warn("could not ensure the service account bot profile")
-		return false
+		return false, true
 	}
 	log.WithField("created", created).Info("service account bot profile ensured")
-	return true
+	return true, true
 }
 
 // recordServiceAccountProfileAuditFindings records the audit's findings of

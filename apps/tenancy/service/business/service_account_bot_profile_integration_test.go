@@ -104,6 +104,36 @@ func TestEnsureMissingBotProfiles(t *testing.T) {
 			wantCalls:   map[string]int{missing: 1},
 		},
 		{
+			name: "a retired account sharing an id with a live one does not block the live one",
+			findings: []business.ServiceAccountProfileFinding{
+				func() business.ServiceAccountProfileFinding {
+					f := notFoundFinding(missing, "retired")
+					f.State = int32(commonv1.STATE_DELETED)
+					return f
+				}(),
+				notFoundFinding(missing, "live"),
+			},
+			wantReasons:  []string{business.ProfileFindingNotFound},
+			wantEnsured:  1,
+			wantCalls:    map[string]int{missing: 1},
+			wantBotAfter: []string{missing},
+		},
+		{
+			name: "a live account processed before a retired one sharing its id is ensured",
+			findings: []business.ServiceAccountProfileFinding{
+				notFoundFinding(missing, "live"),
+				func() business.ServiceAccountProfileFinding {
+					f := notFoundFinding(missing, "retired")
+					f.State = int32(commonv1.STATE_DELETED)
+					return f
+				}(),
+			},
+			wantReasons:  []string{business.ProfileFindingNotFound},
+			wantEnsured:  1,
+			wantCalls:    map[string]int{missing: 1},
+			wantBotAfter: []string{missing},
+		},
+		{
 			name:        "a placeholder id is left to be retired",
 			findings:    []business.ServiceAccountProfileFinding{notFoundFinding("synchronise_partitions", "synchronise-partitions")},
 			wantReasons: []string{business.ProfileFindingNotFound},
