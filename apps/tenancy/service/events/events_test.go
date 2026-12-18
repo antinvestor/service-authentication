@@ -88,12 +88,12 @@ func (suite *EventsTestSuite) TestPayloadToTuples_RoundTrip() {
 }
 
 func (suite *EventsTestSuite) TestTupleWriteEvent_Name() {
-	e := NewTupleWriteEventHandler(nil)
+	e := NewTupleWriteEventHandler(nil, nil)
 	assert.Equal(suite.T(), EventKeyAuthzTupleWrite, e.Name())
 }
 
 func (suite *EventsTestSuite) TestTupleWriteEvent_PayloadType() {
-	_, ok := NewTupleWriteEventHandler(nil).PayloadType().(*TuplePayload)
+	_, ok := NewTupleWriteEventHandler(nil, nil).PayloadType().(*TuplePayload)
 	assert.True(suite.T(), ok)
 }
 
@@ -101,26 +101,26 @@ func (suite *EventsTestSuite) TestTupleWriteEvent_Validate_Valid() {
 	payload := &TuplePayload{Tuples: []TupleData{
 		{ObjectNamespace: "ns", ObjectID: "id", Relation: "rel", SubjectNamespace: "ns2", SubjectID: "sid"},
 	}}
-	assert.NoError(suite.T(), NewTupleWriteEventHandler(nil).Validate(context.Background(), payload))
+	assert.NoError(suite.T(), NewTupleWriteEventHandler(nil, nil).Validate(context.Background(), payload))
 }
 
 func (suite *EventsTestSuite) TestTupleWriteEvent_Validate_WrongType() {
-	assert.Error(suite.T(), NewTupleWriteEventHandler(nil).Validate(context.Background(), "invalid"))
+	assert.Error(suite.T(), NewTupleWriteEventHandler(nil, nil).Validate(context.Background(), "invalid"))
 }
 
 func (suite *EventsTestSuite) TestTupleWriteEvent_Validate_EmptyTuples() {
 	t := suite.T()
-	err := NewTupleWriteEventHandler(nil).Validate(context.Background(), &TuplePayload{})
+	err := NewTupleWriteEventHandler(nil, nil).Validate(context.Background(), &TuplePayload{})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "at least one tuple")
 }
 
 func (suite *EventsTestSuite) TestTupleDeleteEvent_Name() {
-	assert.Equal(suite.T(), EventKeyAuthzTupleDelete, NewTupleDeleteEventHandler(nil).Name())
+	assert.Equal(suite.T(), EventKeyAuthzTupleDelete, NewTupleDeleteEventHandler(nil, nil).Name())
 }
 
 func (suite *EventsTestSuite) TestTupleDeleteEvent_PayloadType() {
-	_, ok := NewTupleDeleteEventHandler(nil).PayloadType().(*TuplePayload)
+	_, ok := NewTupleDeleteEventHandler(nil, nil).PayloadType().(*TuplePayload)
 	assert.True(suite.T(), ok)
 }
 
@@ -128,16 +128,16 @@ func (suite *EventsTestSuite) TestTupleDeleteEvent_Validate_Valid() {
 	payload := &TuplePayload{Tuples: []TupleData{
 		{ObjectNamespace: "ns", ObjectID: "id", Relation: "rel", SubjectNamespace: "ns2", SubjectID: "sid"},
 	}}
-	assert.NoError(suite.T(), NewTupleDeleteEventHandler(nil).Validate(context.Background(), payload))
+	assert.NoError(suite.T(), NewTupleDeleteEventHandler(nil, nil).Validate(context.Background(), payload))
 }
 
 func (suite *EventsTestSuite) TestTupleDeleteEvent_Validate_WrongType() {
-	assert.Error(suite.T(), NewTupleDeleteEventHandler(nil).Validate(context.Background(), 42))
+	assert.Error(suite.T(), NewTupleDeleteEventHandler(nil, nil).Validate(context.Background(), 42))
 }
 
 func (suite *EventsTestSuite) TestTupleDeleteEvent_Validate_EmptyTuples() {
 	t := suite.T()
-	err := NewTupleDeleteEventHandler(nil).Validate(context.Background(), &TuplePayload{})
+	err := NewTupleDeleteEventHandler(nil, nil).Validate(context.Background(), &TuplePayload{})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "at least one tuple")
 }

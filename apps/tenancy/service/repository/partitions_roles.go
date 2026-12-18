@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
@@ -96,10 +95,6 @@ func (pr *partitionRoleRepository) CreateOrGet(
 	return existing, nil
 }
 
-// errHoldersChanged rolls back a RetireGrants attempt that found a holder it
-// had not locked; the next attempt locks the full set in id order.
-var errHoldersChanged = errors.New("partition role holders changed")
-
 func (pr *partitionRoleRepository) RetireGrants(
 	ctx context.Context, partitionRoleID string, retireRole bool,
 ) ([]*models.Access, error) {
@@ -112,40 +107,20 @@ func (pr *partitionRoleRepository) RetireGrants(
 	return nil, fmt.Errorf("grants of partition role %s kept changing", partitionRoleID)
 }
 
-// retireGrantsOnce reads the role's holders, bumps their roles_version one at
-// a time in id order (the order every role write locks accesses in), and
-// reads the grants again under those locks. A holder that appeared in
-// between was not locked: appending it would bump it out of order, so the
-// attempt rolls back (errHoldersChanged) and the caller starts again with the
-// full set.
+// retireGrantsOnce is one attempt of RetireGrants (see lockHolders).
 func (pr *partitionRoleRepository) retireGrantsOnce(
 	ctx context.Context, partitionRoleID string, retireRole, first bool,
 ) ([]*models.Access, error) {
 	var holders []*models.Access
 	err := pr.Pool().DB(ctx, false).Transaction(func(tx *gorm.DB) error {
-		rows, err := loadMergeRows(tx, []string{partitionRoleID})
+		onRead := pr.onHoldersRead
+		if !first {
+			onRead = nil
+		}
+		rows, accessIDs, err := lockHolders(tx, []string{partitionRoleID}, "", onRead)
 		if err != nil {
 			return err
 		}
-		if first && pr.onHoldersRead != nil {
-			pr.onHoldersRead()
-		}
-		accessIDs := holderIDs(rows)
-		for _, accessID := range accessIDs {
-			if err = bumpRolesVersion(tx, []string{accessID}); err != nil {
-				return err
-			}
-		}
-		rows, err = loadMergeRows(tx, []string{partitionRoleID})
-		if err != nil {
-			return err
-		}
-		for _, accessID := range holderIDs(rows) {
-			if !slices.Contains(accessIDs, accessID) {
-				return errHoldersChanged
-			}
-		}
-
 		ids := make([]string, 0, len(rows))
 		for _, row := range rows {
 			ids = append(ids, row.ID)
@@ -164,18 +139,6 @@ func (pr *partitionRoleRepository) retireGrantsOnce(
 		return tx.Where("id IN ?", accessIDs).Order("id").Find(&holders).Error
 	})
 	return holders, err
-}
-
-// holderIDs lists, sorted and once each, the accesses of the rows.
-func holderIDs(rows []mergeRow) []string {
-	ids := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if !slices.Contains(ids, row.AccessID) {
-			ids = append(ids, row.AccessID)
-		}
-	}
-	slices.Sort(ids)
-	return ids
 }
 
 func NewPartitionRoleRepository(ctx context.Context, dbPool pool.Pool, workMan workerpool.Manager) PartitionRoleRepository {
