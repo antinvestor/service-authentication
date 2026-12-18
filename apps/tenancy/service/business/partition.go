@@ -520,6 +520,13 @@ func (pb *partitionBusiness) ListPartitionRoles(
 // first, so a sync already in flight for a holder runs again instead of
 // rewriting the role's tuples. Then each holder's tuples for the role are
 // deleted and the holder is re-synced.
+//
+// A role re-created with the same name has a new id, so no old grant carries
+// over, but Keto tuples are keyed by role name. A sync that read the old grant
+// sees the bump and runs again: it keeps the name's tuples if the holder was
+// granted the new role by then, and deletes them if not. The tuple delete
+// queued here can still land after such a new grant; the re-sync queued with
+// it, or the holder's next one, writes the tuples again.
 func (pb *partitionBusiness) RemovePartitionRole(
 	ctx context.Context,
 	request *tenancyv1.RemovePartitionRoleRequest,
@@ -540,11 +547,15 @@ func (pb *partitionBusiness) RemovePartitionRole(
 	}
 	for _, holder := range holders {
 		path := fmt.Sprintf("%s/%s", holder.TenantID, holder.PartitionID)
-		// tenancy_access#<role> is written for every role; the namespace
-		// tuples of a role a namespace binds are deleted by the access sync.
-		tuples := authz.BuildRoleTuples(path, holder.ProfileID, roles[0].Name, nil)
-		if emitErr := pb.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); emitErr != nil {
-			util.Log(ctx).WithError(emitErr).WithField("access_id", holder.GetID()).Warn("failed to emit removed role tuple delete")
+		// With no namespaces BuildRoleTuples yields only the tenancy_access
+		// tuple, and only for a role that class defines (owner, admin,
+		// moderator, member, service). A role only service namespaces bind
+		// (reviewer, say) yields nothing here: the access sync deletes its
+		// namespace tuples.
+		if tuples := authz.BuildRoleTuples(path, holder.ProfileID, roles[0].Name, nil); len(tuples) > 0 {
+			if emitErr := pb.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); emitErr != nil {
+				util.Log(ctx).WithError(emitErr).WithField("access_id", holder.GetID()).Warn("failed to emit removed role tuple delete")
+			}
 		}
 		if emitErr := pb.eventsMan.Emit(ctx, events.EventKeyAuthzAccessSync, data.JSONMap{"id": holder.GetID()}); emitErr != nil {
 			util.Log(ctx).WithError(emitErr).WithField("access_id", holder.GetID()).Warn("failed to emit access authz sync")
