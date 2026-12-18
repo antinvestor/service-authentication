@@ -16,6 +16,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -68,9 +69,12 @@ func DedupePartitionRoles(ctx context.Context, db *gorm.DB) (int, error) {
 			continue
 		}
 		survivor, losers := ids[0], ids[1:]
-		err = db.Transaction(func(tx *gorm.DB) error {
-			return mergePartitionRoles(tx, survivor, losers, bumpAccesses)
-		})
+		err = errHoldersChanged
+		for attempt := 0; attempt <= maxMergeLockPasses && errors.Is(err, errHoldersChanged); attempt++ {
+			err = db.Transaction(func(tx *gorm.DB) error {
+				return mergePartitionRoles(tx, survivor, losers, bumpAccesses)
+			})
+		}
 		if err != nil {
 			return retired, fmt.Errorf("merge partition roles onto %s: %w", survivor, err)
 		}
@@ -85,47 +89,76 @@ func DedupePartitionRoles(ctx context.Context, db *gorm.DB) (int, error) {
 	return retired, nil
 }
 
-// maxMergeLockPasses bounds how often the merge re-reads for accesses that
-// gained a loser row after it locked the others (a write by a pod still
-// serving during the setup Job).
+// maxMergeLockPasses bounds how often a role retirement or merge starts again
+// because a holder appeared while it locked the others.
 const maxMergeLockPasses = 3
 
+// errHoldersChanged rolls back an attempt that found a holder it had not
+// locked; the next attempt locks the full set in id order.
+var errHoldersChanged = errors.New("partition role holders changed")
+
+// lockHolders reads the live grants of the roles and locks the accesses
+// holding one: it bumps their roles_version one at a time in id order (the
+// order every role write locks accesses in), then reads the grants again under
+// those locks. Grants of the role named by ignore are returned but do not make
+// their access a holder to lock ("" ignores none). A holder that appeared in between was not
+// locked: adding it would lock it out of order, so it returns
+// errHoldersChanged and the caller starts the transaction again. onRead, when
+// set, runs after the first read (tests).
+func lockHolders(tx *gorm.DB, roleIDs []string, ignore string, onRead func()) ([]mergeRow, []string, error) {
+	rows, err := loadMergeRows(tx, roleIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	if onRead != nil {
+		onRead()
+	}
+	locked := holderIDs(rows, ignore)
+	for _, accessID := range locked {
+		if err = bumpRolesVersion(tx, []string{accessID}); err != nil {
+			return nil, nil, err
+		}
+	}
+	if rows, err = loadMergeRows(tx, roleIDs); err != nil {
+		return nil, nil, err
+	}
+	for _, accessID := range holderIDs(rows, ignore) {
+		if !slices.Contains(locked, accessID) {
+			return nil, nil, errHoldersChanged
+		}
+	}
+	return rows, locked, nil
+}
+
+// holderIDs lists, sorted and once each, the accesses of the rows, leaving
+// out rows of the role named by ignore.
+func holderIDs(rows []mergeRow, ignore string) []string {
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.PartitionRoleID != ignore && !slices.Contains(ids, row.AccessID) {
+			ids = append(ids, row.AccessID)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// mergePartitionRoles is one attempt at moving the losers' grants to the
+// survivor. A pod still serving during the setup Job may write roles
+// meanwhile, so it locks every access holding a loser first (lockHolders). A
+// database without roles_version has no such writer to order with.
 func mergePartitionRoles(tx *gorm.DB, survivor string, losers []string, bumpAccesses bool) error {
 	now := time.Now().UTC()
 	ids := append([]string{survivor}, losers...)
-
-	// Lock every access holding a loser before touching its rows: bump its
-	// roles_version, one access at a time in id order, as the runtime role
-	// writes do (access row first). Then read the rows the lock now
-	// guards; an access that gained a loser row meanwhile is locked and the
-	// rows read again.
-	locked := map[string]bool{}
 	var rows []mergeRow
-	for pass := 0; ; pass++ {
-		var err error
+	var err error
+	if bumpAccesses {
+		rows, _, err = lockHolders(tx, ids, survivor, nil)
+	} else {
 		rows, err = loadMergeRows(tx, ids)
-		if err != nil {
-			return err
-		}
-		var unlocked []string
-		for _, row := range rows {
-			if row.PartitionRoleID != survivor && !locked[row.AccessID] && !slices.Contains(unlocked, row.AccessID) {
-				unlocked = append(unlocked, row.AccessID)
-			}
-		}
-		if len(unlocked) == 0 || !bumpAccesses {
-			break
-		}
-		if pass == maxMergeLockPasses {
-			return fmt.Errorf("access roles of %s kept changing during the merge", survivor)
-		}
-		slices.Sort(unlocked)
-		for _, accessID := range unlocked {
-			if err = bumpRolesVersion(tx, []string{accessID}); err != nil {
-				return err
-			}
-			locked[accessID] = true
-		}
+	}
+	if err != nil {
+		return err
 	}
 
 	// Each access keeps one live row for the survivor: its existing survivor

@@ -43,6 +43,25 @@ func (ar *accessRepository) GetByPartitionAndProfile(
 	return access, nil
 }
 
+func (ar *accessRepository) GetLiveFromPrimary(
+	ctx context.Context, partitionID, profileID string,
+) (*models.Access, error) {
+	access := &models.Access{}
+	if err := ar.Pool().DB(ctx, false).
+		First(access, "partition_id = ? AND profile_id = ?", partitionID, profileID).Error; err != nil {
+		return nil, err
+	}
+	return access, nil
+}
+
+func (ar *accessRepository) GetIncludingRemoved(ctx context.Context, accessID string) (*models.Access, error) {
+	access := &models.Access{}
+	if err := ar.Pool().DB(ctx, false).Unscoped().First(access, "id = ?", accessID).Error; err != nil {
+		return nil, err
+	}
+	return access, nil
+}
+
 func (ar *accessRepository) ListByPartition(ctx context.Context, partitionID string) ([]*models.Access, error) {
 	var accesses []*models.Access
 	err := ar.Pool().DB(ctx, true).Where("partition_id = ?", partitionID).Find(&accesses).Error

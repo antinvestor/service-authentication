@@ -1186,3 +1186,8 @@ configuration.
 |-----|------|------|
 | dcijfqspf2t02p7e7rhg | Daymark prod /daymark audience | apps/tenancy/migrations/0001/20261218_01_daymark_service_audience.sql |
 | dcijfqspf2t02p7e7ri0 | Daymark dev /daymark audience | apps/tenancy/migrations/0001/20261218_01_daymark_service_audience.sql |
+
+## Dodo connection reads: service-payment-dodo → service_setting setting_secret_read (2026-12-18)
+| xid | purpose | file |
+|-----|---------|------|
+| dcij4krfukko3hia17fg | service_payment_dodo SA permission service_setting.setting_secret_read | apps/tenancy/migrations/0001/20261218_01_service_payment_dodo_secret_read.sql |
