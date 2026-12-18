@@ -16,10 +16,15 @@ package business
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 
 	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
+	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
+	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
+	"connectrpc.com/connect/v2"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/pitabwire/frame/v3/telemetry"
@@ -40,6 +45,31 @@ type BotProfileEnsurer interface {
 // to (xids, and the longer ids some seeds use) and refuses placeholders such
 // as "synchronise_partitions". The profile service applies the same rule.
 var botProfileIDPattern = regexp.MustCompile(`^[0-9a-z]{20,40}$`)
+
+type profileServiceBotProfileEnsurer struct {
+	cli profilev1connect.ProfileServiceClient
+}
+
+// NewProfileServiceBotProfileEnsurer adapts the profile service client. A nil
+// client yields a nil ensurer, so the audit only reports missing profiles.
+func NewProfileServiceBotProfileEnsurer(cli profilev1connect.ProfileServiceClient) BotProfileEnsurer {
+	if cli == nil {
+		return nil
+	}
+	return &profileServiceBotProfileEnsurer{cli: cli}
+}
+
+func (e *profileServiceBotProfileEnsurer) EnsureBotProfile(
+	ctx context.Context, profileID, clientID, name string,
+) (bool, error) {
+	resp, err := e.cli.EnsureBotProfile(ctx, &profilev1.EnsureBotProfileRequest{
+		Id: profileID, ClientId: clientID, Name: name,
+	})
+	if err != nil {
+		return false, fmt.Errorf("ensure bot profile %s: %w", profileID, err)
+	}
+	return resp.GetCreated(), nil
+}
 
 // profileAuditFindingReasons lists every finding reason, so each run records
 // all of them and a reason that cleared reads 0 rather than its last count.
@@ -81,7 +111,10 @@ func newProfileAuditFindingsGauge() telemetry.Gauge {
 // ensured once: only the outcome of a profile service call is reused for
 // the id, never a skip. A failed or skipped id keeps its finding.
 //
-// A nil ensurer leaves the audit unchanged. A cancelled ctx stops the calls.
+// A nil ensurer leaves the audit unchanged. A cancelled ctx stops the calls,
+// and so does an answer that would repeat for every id (see
+// isBotProfileEnsureUnavailable): the rest keep their findings and the next
+// audit run tries again.
 func EnsureMissingBotProfiles(ctx context.Context, audit *ServiceAccountProfileAudit, ensurer BotProfileEnsurer) {
 	if ensurer == nil || audit == nil {
 		return
@@ -97,6 +130,7 @@ func EnsureMissingBotProfiles(ctx context.Context, audit *ServiceAccountProfileA
 
 	log := util.Log(ctx)
 	ensured := map[string]bool{}
+	halted := false
 	kept := audit.Findings[:0]
 	for _, finding := range audit.Findings {
 		profileID := strings.TrimSpace(finding.ProfileID)
@@ -114,9 +148,9 @@ func EnsureMissingBotProfiles(ctx context.Context, audit *ServiceAccountProfileA
 			continue
 		}
 		ok, seen := ensured[profileID]
-		if !seen {
+		if !seen && !halted {
 			var called bool
-			ok, called = ensureBotProfile(ctx, ensurer, finding, refused)
+			ok, called, halted = ensureBotProfile(ctx, ensurer, finding, refused)
 			if called {
 				ensured[profileID] = ok
 			}
@@ -139,7 +173,7 @@ func ensureBotProfile(
 	ensurer BotProfileEnsurer,
 	finding ServiceAccountProfileFinding,
 	refused map[string]struct{},
-) (ok, called bool) {
+) (ok, called, halt bool) {
 	profileID := strings.TrimSpace(finding.ProfileID)
 	log := util.Log(ctx).WithFields(map[string]any{
 		"service_account_id": finding.ServiceAccountID,
@@ -150,23 +184,44 @@ func ensureBotProfile(
 
 	if _, isRefused := refused[profileID]; isRefused {
 		log.Warn("bot profile not ensured: the profile id is bound in a way the token hook refuses")
-		return false, false
+		return false, false, false
 	}
 	if !botProfileIDPattern.MatchString(profileID) {
 		log.Warn("bot profile not ensured: the profile id is a placeholder, not a generated id")
-		return false, false
+		return false, false, false
 	}
 	if ctx.Err() != nil {
-		return false, false
+		return false, false, true
 	}
 
 	created, err := ensurer.EnsureBotProfile(ctx, profileID, finding.ClientID, finding.Name)
 	if err != nil {
+		if isBotProfileEnsureUnavailable(err) {
+			log.WithError(err).Warn("bot profiles not ensured this run: the profile service refuses or lacks EnsureBotProfile")
+			return false, true, true
+		}
 		log.WithError(err).Warn("could not ensure the service account bot profile")
-		return false, true
+		return false, true, false
 	}
 	log.WithField("created", created).Info("service account bot profile ensured")
-	return true, true
+	return true, true, false
+}
+
+// isBotProfileEnsureUnavailable reports an answer the profile service would
+// give for every id: it predates EnsureBotProfile, or tenancy does not hold
+// bot_profile_ensure (yet). Calling on for the remaining ids would only
+// repeat it.
+func isBotProfileEnsureUnavailable(err error) bool {
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) {
+		return false
+	}
+	switch connectErr.Code() {
+	case connect.CodeUnimplemented, connect.CodePermissionDenied, connect.CodeUnauthenticated:
+		return true
+	default:
+		return false
+	}
 }
 
 // recordServiceAccountProfileAuditFindings records the audit's findings of
