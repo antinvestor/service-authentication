@@ -142,6 +142,43 @@ func main() {
 	})
 	svc.Setup().RunAfter(setupStepReservedRoles, setup.NameBootstrap)
 
+	// Setup Job only: Keto tuples left for people removed from a partition
+	// before late events were made to follow the stored rows.
+	// REMOVED_ACCESS_SWEEP=report counts them; apply deletes them; any other
+	// value, including unset, skips. It logs counts only and never fails the
+	// setup Job.
+	svc.Setup().RegisterFunc(setupStepRemovedAccessSweep, func(ctx context.Context) error {
+		mode := business.ParseRemovedAccessSweepMode(cfg.RemovedAccessSweep)
+		if mode == business.RemovedAccessSweepOff {
+			return nil
+		}
+		result, sweepErr := business.SweepRemovedAccesses(ctx, business.RemovedAccessSweepDeps{
+			AccessRepo:           setupPartSrv.AccessRepo,
+			AccessRoleRepo:       setupPartSrv.AccessRoleRepo,
+			PartitionRoleRepo:    setupPartSrv.PartitionRoleRepo,
+			ServiceNamespaceRepo: setupPartSrv.ServiceNamespaceRepo,
+			ServiceAccountRepo:   setupPartSrv.ServiceAccountRepo,
+			Authorizer:           auth,
+			Mode:                 mode,
+		})
+		log := util.Log(ctx).WithFields(map[string]any{
+			"mode": mode, "pairs": result.Pairs, "service_accounts": result.ServiceAccounts,
+			"swept": result.Swept, "failures": result.Failures,
+			"root_service_tuples": result.RootServiceTuples, "granted_tuples": result.GrantedTuples,
+			"capped_listings": result.CappedListings,
+		})
+		switch {
+		case sweepErr != nil:
+			log.WithError(sweepErr).Error("removed access sweep could not list accesses; the next setup run retries")
+		case result.Failures > 0:
+			log.Error("removed access sweep left pairs unfinished; the next setup run retries")
+		default:
+			log.Info("removed access sweep done")
+		}
+		return nil
+	})
+	svc.Setup().RunAfter(setupStepRemovedAccessSweep, setupStepReservedRoles)
+
 	if frame.ShouldRunSetup(&cfg) {
 		// Tenancy is the permission registration target: its own manifest is
 		// registered in-process by the bootstrap step, not via
@@ -283,6 +320,9 @@ const auditServiceName = "service_tenancy"
 
 // setupStepReservedRoles retires reserved-name partition roles (setup only).
 const setupStepReservedRoles = "reserved_roles"
+
+// setupStepRemovedAccessSweep heals tuples of removed accesses (setup only).
+const setupStepRemovedAccessSweep = "removed_access_sweep"
 
 // hydraAdminSetupTimeout bounds each Hydra admin call of the setup Job.
 const hydraAdminSetupTimeout = 30 * time.Second

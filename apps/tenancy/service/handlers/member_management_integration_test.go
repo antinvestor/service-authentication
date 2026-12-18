@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
+
 	tenancyv1 "buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go/tenancy/v1"
 	"connectrpc.com/connect/v2"
 	aconfig "github.com/antinvestor/service-authentication/apps/tenancy/config"
@@ -1723,6 +1725,221 @@ func (s *MemberManagementTestSuite) TestRootServiceTupleDelete_DeliveredAfterPro
 // held delivers the events eventsMan held back.
 func (s *MemberManagementTestSuite) held(eventsMan *inlineEvents) {
 	s.Require().NoError(eventsMan.deliver(s.SuiteCtx))
+}
+
+// sweepDeps runs the removed-access sweep over the suite's stores.
+func (s *MemberManagementTestSuite) sweepDeps(mode string, accessRepo repository.AccessRepository) business.RemovedAccessSweepDeps {
+	srv := s.srv()
+	return business.RemovedAccessSweepDeps{
+		AccessRepo: accessRepo, AccessRoleRepo: srv.AccessRoleRepo, PartitionRoleRepo: srv.PartitionRoleRepo,
+		ServiceNamespaceRepo: srv.ServiceNamespaceRepo, ServiceAccountRepo: s.SuiteDeps.ServiceAccountRepo,
+		Authorizer: s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx), Mode: mode, BatchSize: 1,
+	}
+}
+
+// leaveTuples removes the access's rows the way a lost race did: its Keto
+// tuples stay behind.
+func (s *MemberManagementTestSuite) leaveTuples(accessID string) {
+	access, err := s.SuiteDeps.AccessRepo.GetByID(s.skip(), accessID)
+	s.Require().NoError(err)
+	_, err = s.SuiteDeps.AccessRoleRepo.RemoveAccess(s.skip(), access, nil)
+	s.Require().NoError(err)
+}
+
+func (s *MemberManagementTestSuite) grantDirect(partition *models.Partition, profileID string) {
+	s.Require().NoError(s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx).WriteTuple(s.SuiteCtx,
+		authz.BuildPermissionTuple(authz.NamespaceTenancy, partition.TenantID+"/"+partition.GetID(),
+			authz.PermissionPagesView, profileID)))
+}
+
+func (s *MemberManagementTestSuite) holdsDirect(partition *models.Partition, profileID string) bool {
+	result, err := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx).Check(s.SuiteCtx, security.CheckRequest{
+		Object:     security.ObjectRef{Namespace: authz.NamespaceTenancy, ID: partition.TenantID + "/" + partition.GetID()},
+		Permission: authz.GrantedRelation(authz.PermissionPagesView),
+		Subject:    security.SubjectRef{Namespace: security.NamespaceProfile, ID: profileID},
+	})
+	s.Require().NoError(err)
+	return result.Allowed
+}
+
+// recreatedWhileListing runs recreate once, right after a listing returns the
+// access named watch: between the sweep listing it and syncing it.
+type recreatedWhileListing struct {
+	repository.AccessRepository
+	watch    string
+	recreate func()
+}
+
+func (r *recreatedWhileListing) ListRemovedWithoutLive(ctx context.Context, afterID string, limit int) ([]*models.Access, error) {
+	removed, err := r.AccessRepository.ListRemovedWithoutLive(ctx, afterID, limit)
+	if err == nil && r.recreate != nil &&
+		slices.ContainsFunc(removed, func(a *models.Access) bool { return a.GetID() == r.watch }) {
+		recreate := r.recreate
+		r.recreate = nil
+		recreate()
+	}
+	return removed, err
+}
+
+// deleteRecorder records every tuple the sweep asks Keto to delete.
+type deleteRecorder struct {
+	security.Authorizer
+	mu      sync.Mutex
+	deleted []security.RelationTuple
+}
+
+func (r *deleteRecorder) DeleteTuple(ctx context.Context, tuple security.RelationTuple) error {
+	return r.DeleteTuples(ctx, []security.RelationTuple{tuple})
+}
+
+func (r *deleteRecorder) DeleteTuples(ctx context.Context, tuples []security.RelationTuple) error {
+	r.mu.Lock()
+	r.deleted = append(r.deleted, tuples...)
+	r.mu.Unlock()
+	return r.Authorizer.DeleteTuples(ctx, tuples)
+}
+
+// deletedFor returns the recorded deletes whose subject is profileID.
+func (r *deleteRecorder) deletedFor(profileID string) []security.RelationTuple {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var hits []security.RelationTuple
+	for _, tuple := range r.deleted {
+		if tuple.Subject.ID == profileID {
+			hits = append(hits, tuple)
+		}
+	}
+	return hits
+}
+
+// The sweep deletes what removed accesses left in Keto, and touches nothing
+// else: live accesses, a pair whose person has access again, service
+// accounts, tenancy_access#service and direct grants all stay. A report run
+// changes nothing; re-running apply is harmless.
+func (s *MemberManagementTestSuite) TestRemovedAccessSweep() {
+	partition := s.newPartition()
+	members := s.inlineMembers(s.newInlineEvents())
+	path := partition.TenantID + "/" + partition.GetID()
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
+
+	// Removed, tuples left behind, plus tuples the sweep must keep.
+	gone := s.inlineMember(members, partition, authz.RoleAdmin)
+	s.Require().NoError(auth.WriteTuple(s.SuiteCtx, authz.BuildServiceAccessTuple(path, gone.GetProfileId())))
+	s.grantDirect(partition, gone.GetProfileId())
+	s.leaveTuples(gone.GetId())
+	// Live, never removed.
+	live := s.inlineMember(members, partition, authz.RoleAdmin)
+	// Removed and given access again.
+	contact := fmt.Sprintf("back-%s@example.test", util.IDString())
+	before := s.inlineInvite(members, partition, contact, authz.RoleAdmin)
+	s.leaveTuples(before.GetId())
+	again := s.inlineInvite(members, partition, contact, authz.RoleAdmin)
+	// A service account's profile with a removed access and its tuples left.
+	botProfile := s.SuiteDeps.Profiles.Add(profilev1.ProfileType_BOT)
+	_, err := s.SuiteDeps.AuthContractBusiness.CreateServiceAccount(
+		s.WithAuthClaims(s.SuiteCtx, partition.TenantID, partition.GetID(), util.IDString()),
+		serviceAccountRequest(partition.GetID(), botProfile))
+	s.Require().NoError(err)
+	s.Require().NoError(auth.WriteTuples(s.SuiteCtx, append(
+		authz.BuildRoleTuples(path, botProfile, authz.RoleAdmin, nil),
+		authz.BuildAccessTuple(path, botProfile), authz.BuildServiceAccessTuple(path, botProfile))))
+	s.grantDirect(partition, botProfile)
+	botRemoved := &models.Access{ProfileID: botProfile, BaseModel: data.BaseModel{TenantID: partition.TenantID, PartitionID: partition.GetID()}}
+	s.Require().NoError(s.SuiteDeps.AccessRepo.Create(s.skip(), botRemoved))
+	s.leaveTuples(botRemoved.GetID())
+	// Removed, then given access again while the sweep runs.
+	lateContact := fmt.Sprintf("late-%s@example.test", util.IDString())
+	late := s.inlineInvite(members, partition, lateContact, authz.RoleAdmin)
+	s.leaveTuples(late.GetId())
+
+	unchanged := func(stage string) {
+		s.True(s.holds(partition, live.GetProfileId(), authz.RoleAdmin), "%s: the live access keeps its role", stage)
+		s.True(s.holds(partition, again.GetProfileId(), authz.RoleMember), "%s: access given again stays", stage)
+		s.True(s.holds(partition, again.GetProfileId(), authz.RoleAdmin), "%s: its role stays", stage)
+		for _, relation := range []string{authz.RoleMember, authz.RoleAdmin, authz.RoleService} {
+			s.True(s.holds(partition, botProfile, relation), "%s: the service account keeps tenancy_access#%s", stage, relation)
+		}
+		s.True(s.holdsDirect(partition, botProfile), "%s: the service account keeps its direct grant", stage)
+		s.True(s.holds(partition, gone.GetProfileId(), authz.RoleService), "%s: tenancy_access#service is never swept", stage)
+		s.True(s.holdsDirect(partition, gone.GetProfileId()), "%s: direct grants are never swept", stage)
+	}
+
+	// Every sweep run goes through the recorder: no delete may ever name a
+	// person who has a live access, or a service account. The outcome checks
+	// alone cannot see this, because a sync of a listed live pair would delete
+	// its tuples and write them straight back.
+	recorder := &deleteRecorder{Authorizer: auth}
+	sweep := func(mode string, accessRepo repository.AccessRepository) business.RemovedAccessSweepResult {
+		deps := s.sweepDeps(mode, accessRepo)
+		deps.Authorizer = recorder
+		result, sweepErr := business.SweepRemovedAccesses(s.SuiteCtx, deps)
+		s.Require().NoError(sweepErr)
+		return result
+	}
+	neverDeleted := func(stage string) {
+		for who, profileID := range map[string]string{
+			"the live access": live.GetProfileId(), "the access given again": again.GetProfileId(),
+			"the service account": botProfile,
+		} {
+			s.Empty(recorder.deletedFor(profileID), "%s: no delete targets %s", stage, who)
+		}
+	}
+
+	report := sweep(business.RemovedAccessSweepReport, s.SuiteDeps.AccessRepo)
+	s.Empty(recorder.deleted, "a report run sends no delete")
+	s.GreaterOrEqual(report.Pairs, 3, "gone, the service account's and late")
+	s.GreaterOrEqual(report.ServiceAccounts, 1)
+	s.GreaterOrEqual(report.GrantedTuples, 1, "gone's direct grant is reported")
+	s.Zero(report.Swept)
+	s.True(s.holds(partition, gone.GetProfileId(), authz.RoleAdmin), "a report run deletes nothing")
+	unchanged("report")
+	neverDeleted("report")
+
+	listing := &recreatedWhileListing{AccessRepository: s.SuiteDeps.AccessRepo, watch: late.GetId(), recreate: func() {
+		s.inlineInvite(members, partition, lateContact, authz.RoleAdmin)
+	}}
+	applied := sweep(business.RemovedAccessSweepApply, listing)
+	s.Zero(applied.Failures)
+	s.Nil(listing.recreate, "the access was given again during the sweep")
+	s.GreaterOrEqual(applied.Swept, 2)
+	s.False(s.holds(partition, gone.GetProfileId(), authz.RoleMember), "the removed access's data access is swept")
+	s.False(s.holds(partition, gone.GetProfileId(), authz.RoleAdmin), "its role is swept")
+	s.True(s.holds(partition, late.GetProfileId(), authz.RoleMember), "access given again during the sweep keeps its data access")
+	s.True(s.holds(partition, late.GetProfileId(), authz.RoleAdmin), "and its role")
+	s.NotEmpty(recorder.deletedFor(gone.GetProfileId()), "the recorder sees the sweep's deletes")
+	unchanged("apply")
+	neverDeleted("apply")
+
+	again2 := sweep(business.RemovedAccessSweepApply, s.SuiteDeps.AccessRepo)
+	s.Zero(again2.Failures)
+	unchanged("re-run")
+	neverDeleted("re-run")
+
+	for _, mode := range []string{business.RemovedAccessSweepOff, "", "Apply", "enforce"} {
+		recorder.deleted = nil
+		off := sweep(mode, s.SuiteDeps.AccessRepo)
+		s.Zero(off.Pairs, "%q skips the sweep", mode)
+		s.Empty(recorder.deleted, "%q sends no delete", mode)
+	}
+}
+
+// Removed root owners and admins who still hold the root service tuple are
+// reported and never touched.
+func (s *MemberManagementTestSuite) TestRemovedAccessSweep_ReportsRootServiceTuples() {
+	root, err := s.SuiteDeps.PartitionRepo.GetByID(s.skip(), authz.RootPartitionID)
+	s.Require().NoError(err)
+	target := s.inlineMember(s.inlineMembers(s.newInlineEvents()), root, authz.RoleAdmin)
+	s.Require().True(s.holds(root, target.GetProfileId(), authz.RoleService))
+	s.leaveTuples(target.GetId())
+
+	report, err := business.SweepRemovedAccesses(s.SuiteCtx, s.sweepDeps(business.RemovedAccessSweepReport, s.SuiteDeps.AccessRepo))
+	s.Require().NoError(err)
+	s.GreaterOrEqual(report.RootServiceTuples, 1)
+
+	_, err = business.SweepRemovedAccesses(s.SuiteCtx, s.sweepDeps(business.RemovedAccessSweepApply, s.SuiteDeps.AccessRepo))
+	s.Require().NoError(err)
+	s.False(s.holds(root, target.GetProfileId(), authz.RoleAdmin), "the role is swept")
+	s.True(s.holds(root, target.GetProfileId(), authz.RoleService), "the service tuple is only reported")
 }
 
 func (s *MemberManagementTestSuite) partitionRoleID(partitionID, name string) string {
