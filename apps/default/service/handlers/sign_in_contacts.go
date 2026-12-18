@@ -3,9 +3,11 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
+	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -24,6 +26,16 @@ const (
 // errContactNotUsableForSignIn refuses a profile whose matching contact was
 // linked without its owner proving control of it.
 var errContactNotUsableForSignIn = errors.New("contact cannot be used to sign in")
+
+// errContactNeedsSupport refuses a checked contact the profile service could
+// not give back on proof alone; the person is sent to support. It is an
+// errContactNotUsableForSignIn.
+var errContactNeedsSupport = fmt.Errorf(
+	"%w: we could not confirm this contact automatically, please contact support", errContactNotUsableForSignIn)
+
+// reclaimNeedsSupport is how the profile service says a reclaim was refused
+// for support to resolve.
+const reclaimNeedsSupport = "contact support"
 
 // contactUsableForSignIn reports whether a contact found on a profile may
 // sign that profile in. The link source decides, never the verified flag
@@ -138,10 +150,19 @@ func (h *AuthServer) signInAfterCode(
 	if err != nil {
 		util.Log(ctx).WithError(err).WithField("contact_id", contactID).
 			Warn("sign-in refused: the contact could not be reclaimed")
+		if connect.CodeOf(err) == connect.CodeFailedPrecondition && strings.Contains(err.Error(), reclaimNeedsSupport) {
+			return "", errContactNeedsSupport
+		}
 		return "", errContactNotUsableForSignIn
 	}
 	if _, err = h.signInContactByID(resp.GetData(), contactID); err != nil {
 		return "", err
+	}
+	// Whoever signed in to the profile the contact was linked to may have
+	// come through that link: their sessions and tokens end.
+	if revokeErr := h.defaultHydraCli.RevokeSubjectSessions(ctx, profile.GetId()); revokeErr != nil {
+		util.Log(ctx).WithError(revokeErr).WithField("profile_id", profile.GetId()).
+			Error("audit: sessions of a profile a contact was reclaimed from could not be revoked")
 	}
 	util.Log(ctx).WithFields(map[string]any{
 		"contact_id":      contactID,
