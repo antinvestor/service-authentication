@@ -1205,10 +1205,9 @@ configuration.
 | dcinh94pf2tc541s3760 | service_overdo SA recipient https://api.stawi.org/trustage | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dcinh94pf2tc541s376g | service_overdo SA authorization policy | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dcinh94pf2tc541s3770 | service_overdo SA grant service_notification partition_only @ Stawi partition | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
-| dcinh94pf2tc541s377g | service_overdo SA grant service_notification partition_only @ root | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dcinh94pf2tc541s3780 | service_overdo SA grant service_trustage partition_only @ root | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dcinh94pf2tc541s378g | service_overdo SA permission notification_send @ Stawi partition | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
-| dcinh94pf2tc541s3790 | service_overdo SA permission template_manage @ root | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s3790 | service_overdo SA permission template_manage @ Stawi partition | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dcinh94pf2tc541s379g | service_overdo SA permission event_ingest @ root | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dcinh94pf2tc541s37a0 | service_overdo SA permission workflow_manage @ root | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dcinh94pf2tc541s37ag | service_overdo SA permission workflow_view @ root | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
