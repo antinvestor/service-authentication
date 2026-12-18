@@ -337,6 +337,10 @@ func (e *AuthzAccessSyncEvent) syncOnce(ctx context.Context, access *models.Acce
 // InvalidArgument: a relation or namespace its schema lacks). Any other error,
 // a credential or availability failure included, is returned so the event is
 // retried.
+// IsUndefinedInKeto reports a Keto refusal because its schema does not define
+// the namespace or relation asked about (NotFound or InvalidArgument).
+func IsUndefinedInKeto(err error) bool { return isUndefinedRelation(err) }
+
 func isUndefinedRelation(err error) bool {
 	st, ok := status.FromError(unwrapAuthzError(err))
 	return ok && (st.Code() == codes.NotFound || st.Code() == codes.InvalidArgument)
