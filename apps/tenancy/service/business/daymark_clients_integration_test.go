@@ -23,13 +23,14 @@ import (
 // clients: production and development, each in its own partition under the
 // platform root. Both sign in through org.stawi.daymark://sso/redirect (and
 // the FedCM callback every user-facing client carries), take no secret, and
-// receive the profile audience only, which is all the app calls. Daymark's
-// backend accepts a token only when its client_id is one of these. Re-running
-// either migration inserts nothing.
+// receive the two audiences the app calls: the profile service and Daymark's
+// own, which no other client may have because that audience is all the Daymark
+// service checks. Re-running the migrations inserts nothing.
 func (s *BusinessTestSuite) TestDaymarkPublicClients() {
 	ctx := security.SkipTenancyChecksOnClaims(s.SuiteCtx)
 	deps := s.SuiteDeps
 
+	audiences := []string{"https://api.stawi.org/daymark", "https://api.stawi.org/profile"}
 	cases := []struct {
 		migration, clientID, tenant, partition, name, environment string
 	}{
@@ -58,7 +59,7 @@ func (s *BusinessTestSuite) TestDaymarkPublicClients() {
 		s.ElementsMatch(
 			[]any{"org.stawi.daymark://sso/redirect", "https://accounts.stawi.org/_internal/fedcm-callback"},
 			client.RedirectURIs["uris"], tc.name)
-		s.Equal([]string{"https://api.stawi.org/profile"}, s.clientAudiences(ctx, tc.clientID), tc.name)
+		s.ElementsMatch(audiences, s.clientAudiences(ctx, tc.clientID), tc.name)
 
 		partition, err := deps.PartitionRepo.GetByID(ctx, tc.partition)
 		s.Require().NoError(err, tc.name)
@@ -70,9 +71,11 @@ func (s *BusinessTestSuite) TestDaymarkPublicClients() {
 		s.Equal(tc.environment, tenant.Environment, tc.name)
 	}
 
-	s.runMigrations(ctx, []string{cases[0].migration, cases[1].migration})
+	s.runMigrations(ctx, []string{
+		cases[0].migration, cases[1].migration, "20261218_01_daymark_service_audience.sql",
+	})
 	for _, tc := range cases {
-		s.Equal([]string{"https://api.stawi.org/profile"}, s.clientAudiences(ctx, tc.clientID),
-			"re-running %s must not add audiences", tc.migration)
+		s.ElementsMatch(audiences, s.clientAudiences(ctx, tc.clientID),
+			"re-running the migrations must not add audiences")
 	}
 }
