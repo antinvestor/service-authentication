@@ -1625,6 +1625,106 @@ func (s *MemberManagementTestSuite) TestAccessSyncEvent_FailsWhenRolesAreUnreada
 	s.Require().ErrorIs(sync.Execute(s.SuiteCtx, &map[string]any{"id": target.GetId()}), events.ErrAccessRolesNotSynced)
 }
 
+// A grant whose event is delivered after the access or role was taken away
+// gives nothing back (from the review of #1058).
+func (s *MemberManagementTestSuite) TestLateGrant_AfterRemovalStaysRemoved() {
+	operator := business.MemberAuthority{ManagesOwners: true}
+	for _, kind := range []string{"CreateAccess", "CreateAccessRole", "CreateAccessRole then RemoveAccessRole"} {
+		s.Run(kind, func() {
+			partition := s.newPartition()
+			eventsMan := s.newInlineEvents()
+			members := s.inlineMembers(eventsMan)
+			holdGrants := func(name string) bool { return name != events.EventKeyAuthzTupleDelete }
+			var accessID, profileID string
+			if kind == "CreateAccess" {
+				eventsMan.hold = holdGrants
+				profileID = util.IDString()
+				access, err := s.inlineAccesses(eventsMan).CreateAccess(s.platformOperator(),
+					&tenancyv1.CreateAccessRequest{PartitionId: partition.GetID(), ProfileId: profileID})
+				s.Require().NoError(err)
+				accessID = access.GetId()
+			} else {
+				s.inlineMember(members, partition, authz.RoleAdmin) // creates the admin role
+				target := s.inlineMember(members, partition, authz.RoleMember)
+				accessID, profileID = target.GetId(), target.GetProfileId()
+				eventsMan.hold = holdGrants
+				_, err := members.CreateAccessRole(s.platformOperator(), &tenancyv1.CreateAccessRoleRequest{
+					AccessId: accessID, PartitionRoleId: s.partitionRoleID(partition.GetID(), authz.RoleAdmin)}, operator)
+				s.Require().NoError(err)
+			}
+			if kind == "CreateAccessRole then RemoveAccessRole" {
+				s.Require().NoError(members.RemoveAccessRole(s.platformOperator(),
+					&tenancyv1.RemoveAccessRoleRequest{Id: s.accessRoleID(accessID, authz.RoleAdmin)}, operator))
+			} else {
+				s.inlineRemove(members, accessID)
+				s.Require().False(s.holds(partition, profileID, authz.RoleMember))
+			}
+			s.Require().NotEmpty(eventsMan.held)
+			s.Require().NoError(eventsMan.deliver(s.SuiteCtx))
+
+			if kind == "CreateAccess" {
+				s.False(s.holds(partition, profileID, authz.RoleMember), "data access stays removed")
+			} else {
+				s.False(s.holds(partition, profileID, authz.RoleAdmin), "the admin role stays removed")
+			}
+		})
+	}
+}
+
+// The old access's sync event, delivered again while the person has a new
+// access, deletes the old tuples and then fails to read the new access's
+// roles: it must fail, to be delivered again, rather than leave the new
+// access without its role (from the review of #1058).
+func (s *MemberManagementTestSuite) TestAccessSyncEvent_RetriedWhenRolesUnreadableAfterADelete() {
+	partition := s.newPartition()
+	members := s.inlineMembers(s.newInlineEvents())
+	contact := fmt.Sprintf("blip-%s@example.test", util.IDString())
+	old := s.inlineInvite(members, partition, contact, authz.RoleAdmin)
+	s.inlineRemove(members, old.GetId())
+	s.inlineInvite(members, partition, contact, authz.RoleAdmin)
+	s.Require().True(s.holds(partition, old.GetProfileId(), authz.RoleAdmin))
+	srv := s.srv()
+	sync := events.NewAuthzAccessSync(srv.AccessRepo, unreadableRoles{srv.AccessRoleRepo}, srv.PartitionRoleRepo,
+		srv.ServiceNamespaceRepo, s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx))
+
+	err := sync.Execute(s.SuiteCtx, &map[string]any{"id": old.GetId()})
+
+	s.True(err != nil || s.holds(partition, old.GetProfileId(), authz.RoleAdmin),
+		"the event is acknowledged only once the live access has its role")
+}
+
+// A root owner or admin demoted to member loses the root service tuple; if the
+// delete is delivered after they were made admin again, the tuple stays.
+func (s *MemberManagementTestSuite) TestRootServiceTupleDelete_DeliveredAfterPromotionKeepsIt() {
+	root, err := s.SuiteDeps.PartitionRepo.GetByID(s.skip(), authz.RootPartitionID)
+	s.Require().NoError(err)
+	eventsMan := s.newInlineEvents()
+	members := s.inlineMembers(eventsMan)
+	target := s.inlineMember(members, root, authz.RoleAdmin)
+	s.Require().True(s.holds(root, target.GetProfileId(), authz.RoleService))
+	setRoles := func(roles ...string) {
+		_, setErr := members.SetAccessRoles(s.platformOperator(),
+			&tenancyv1.SetAccessRolesRequest{AccessId: target.GetId(), Roles: roles}, business.MemberAuthority{ManagesOwners: true})
+		s.Require().NoError(setErr)
+	}
+
+	eventsMan.hold = func(name string) bool { return name == events.EventKeyAuthzTupleDelete }
+	setRoles(authz.RoleMember)
+	s.Require().NotEmpty(eventsMan.held, "the demotion queued the service tuple delete")
+	eventsMan.hold = nil
+	setRoles(authz.RoleAdmin)
+	s.held(eventsMan)
+
+	s.True(s.holds(root, target.GetProfileId(), authz.RoleService), "admin again keeps the service tuple")
+	setRoles(authz.RoleMember)
+	s.False(s.holds(root, target.GetProfileId(), authz.RoleService), "a member has none")
+}
+
+// held delivers the events eventsMan held back.
+func (s *MemberManagementTestSuite) held(eventsMan *inlineEvents) {
+	s.Require().NoError(eventsMan.deliver(s.SuiteCtx))
+}
+
 func (s *MemberManagementTestSuite) partitionRoleID(partitionID, name string) string {
 	roles, err := s.SuiteDeps.PartitionRoleRepo.GetByPartitionAndNames(s.skip(), partitionID, []string{name})
 	s.Require().NoError(err)

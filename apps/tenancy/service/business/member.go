@@ -264,10 +264,12 @@ func memberError(err error) error {
 
 // dropRootServiceTuple deletes the root service tuple of an access left with
 // neither owner nor admin on the root partition. The access sync never
-// deletes it (service accounts hold it without access roles). A sync running
-// at the same moment could write it back; that costs little, since Frame's
-// tenancy checker self-heals the service tuple for internal callers anyway and
-// a demoted root user loses the internal role at the next sign-in.
+// deletes it (service accounts hold it without access roles). The delete then
+// syncs the person's live access, so if it arrives after they were made owner
+// or admin again, the sync writes the tuple back. A sync running at the same
+// moment as the delete could also write it back; that costs little, since
+// Frame's tenancy checker self-heals the service tuple for internal callers
+// anyway and a demoted root user loses the internal role at the next sign-in.
 func (mb *memberBusiness) dropRootServiceTuple(ctx context.Context, access *models.Access, kept []string) {
 	if mb.deps.EventsManager == nil || !authz.IsRootPartition(access.PartitionID) ||
 		slices.Contains(kept, authz.RoleOwner) || slices.Contains(kept, authz.RoleAdmin) {
@@ -275,7 +277,8 @@ func (mb *memberBusiness) dropRootServiceTuple(ctx context.Context, access *mode
 	}
 	path := fmt.Sprintf("%s/%s", access.TenantID, access.PartitionID)
 	tuples := []security.RelationTuple{authz.BuildServiceAccessTuple(path, access.ProfileID)}
-	if err := mb.deps.EventsManager.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); err != nil {
+	if err := mb.deps.EventsManager.Emit(ctx, events.EventKeyAuthzTupleDelete,
+		events.DeleteAndResyncPayload(access, tuples)); err != nil {
 		util.Log(ctx).WithError(err).WithField("access_id", access.GetID()).Warn("failed to emit root service tuple delete")
 	}
 }
