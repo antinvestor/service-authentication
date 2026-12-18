@@ -78,8 +78,18 @@ func (h *AuthServer) recheckSignInLink(ctx context.Context, profileID, contactID
 		_, err = h.signInContactByID(resp.GetData(), contactID)
 		return err
 	}
-	_, err = h.usableContact(resp.GetData(), func(*profilev1.ContactObject) bool { return true })
-	return err
+	return h.anyUsableContact(resp.GetData())
+}
+
+// anyUsableContact refuses a profile none of whose contacts may sign it in.
+func (h *AuthServer) anyUsableContact(profile *profilev1.ProfileObject) error {
+	requireVerified := h.config != nil && h.config.SignInRequireVerifiedLegacyContacts
+	for _, c := range profile.GetContacts() {
+		if contactUsableForSignIn(c, requireVerified) {
+			return nil
+		}
+	}
+	return errContactNotUsableForSignIn
 }
 
 // signInContactByID is signInContact for a contact named by id.
