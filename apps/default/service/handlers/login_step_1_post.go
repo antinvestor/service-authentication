@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
@@ -130,13 +129,18 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 				return nil
 			}
 
-			// Find matching contactDetail ID
-			for _, profileContact := range existingProfile.GetContacts() {
-				if strings.EqualFold(contactDetail, profileContact.GetDetail()) {
-					contactID = profileContact.GetId()
-					contactType = profileContact.GetType()
-					break
-				}
+			// Find matching contactDetail ID. A profile whose contact may
+			// not sign it in is answered exactly like a new contact, so the
+			// answer reveals nothing; after the code is checked, sign-in to
+			// that profile is still refused (verifyProfileLogin).
+			profileContact, usableErr := h.signInContact(existingProfile, contactDetail)
+			if usableErr != nil {
+				log.WithField("profile_id", existingProfile.GetId()).
+					Warn("contact not usable for sign-in: answered as a new contact")
+				existingProfile = nil
+			} else {
+				contactID = profileContact.GetId()
+				contactType = profileContact.GetType()
 			}
 		}
 	}

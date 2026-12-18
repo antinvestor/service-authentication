@@ -284,11 +284,16 @@ func (h *AuthServer) fedcmResolveContact(ctx context.Context, contact string) (c
 	if result != nil && result.GetData() != nil {
 		existing := result.GetData()
 		profileID = existing.GetId()
-		for _, c := range existing.GetContacts() {
-			if strings.EqualFold(contact, c.GetDetail()) {
-				contactID = c.GetId()
-				contactType = c.GetType()
-				break
+		if profileID != "" {
+			// A profile whose contact may not sign it in is answered like a
+			// new contact; fedcmCheckCode refuses it after the code.
+			matched, usableErr := h.signInContact(existing, contact)
+			if usableErr != nil {
+				profileID = ""
+				existing = &profilev1.ProfileObject{}
+			} else {
+				contactID = matched.GetId()
+				contactType = matched.GetType()
 			}
 		}
 		if pn := existing.GetProperties(); pn != nil {
@@ -374,6 +379,10 @@ func (h *AuthServer) fedcmCheckCode(ctx context.Context, loginEvent *models.Logi
 	created := createResp.GetData()
 	if created == nil || created.GetId() == "" {
 		return "", fmt.Errorf("profile creation returned empty profile")
+	}
+	// The contact may already belong to a profile it may not sign in.
+	if _, usableErr := h.signInContactByID(created, loginEvent.ContactID); usableErr != nil {
+		return "", usableErr
 	}
 	profileID = created.GetId()
 
