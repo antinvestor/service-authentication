@@ -198,6 +198,10 @@ func testPermissionCatalog() map[string][]string {
 			"calendar_availability_manage", "calendar_booking_manage", "calendar_booking_view",
 			"calendar_resource_manage", "calendar_resource_view", "calendar_slot_view",
 		},
+		"service_chat": {
+			"event_send", "event_view", "room_create", "room_delete", "room_update", "room_view",
+			"stawi_card_post", "stawi_room_resolve", "subscription_manage", "subscription_view",
+		},
 		"service_notification": {
 			"notification_release", "notification_search", "notification_send", "notification_status_update",
 			"notification_status_view", "template_manage", "template_view",
