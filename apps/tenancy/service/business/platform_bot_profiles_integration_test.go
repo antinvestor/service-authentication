@@ -278,11 +278,11 @@ func TestPlatformServiceProfilesAreReservedForRoot(t *testing.T) {
 // skipped instead of retried forever.
 func (s *BusinessTestSuite) TestServiceAccountProfileAuditEvent_Execute() {
 	deps := s.SuiteDeps
-	event := business.NewServiceAccountProfileAuditEventHandler(deps.ServiceAccountRepo, deps.ClientRepo, deps.Profiles)
+	event := business.NewServiceAccountProfileAuditEventHandler(deps.ServiceAccountRepo, deps.ClientRepo, deps.Profiles, deps.Profiles)
 	payload := map[string]any{}
 	s.Require().NoError(event.Validate(s.SuiteCtx, &payload))
 	s.Require().NoError(event.Execute(s.SuiteCtx, &payload))
 
-	withoutProfiles := business.NewServiceAccountProfileAuditEventHandler(deps.ServiceAccountRepo, deps.ClientRepo, nil)
+	withoutProfiles := business.NewServiceAccountProfileAuditEventHandler(deps.ServiceAccountRepo, deps.ClientRepo, nil, nil)
 	s.Require().NoError(withoutProfiles.Execute(s.SuiteCtx, &payload))
 }
