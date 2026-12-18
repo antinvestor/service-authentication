@@ -261,10 +261,7 @@ func main() {
 				partSrv.ServiceAccountRepo,
 				partSrv.ClientRepo,
 				business.NewProfileServiceTypeLookup(profileCli),
-				// The profile client gains EnsureBotProfile with the next
-				// profile API release; until then missing bot profiles are
-				// reported, not created.
-				nil,
+				business.NewProfileServiceBotProfileEnsurer(profileCli),
 			),
 		),
 	}
