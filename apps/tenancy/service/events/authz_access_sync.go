@@ -154,6 +154,14 @@ func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string)
 	// retired reserved or custom one). When the access is gone after a pass,
 	// everything that pass wrote is deleted: the removal's own delete may
 	// have run before it.
+	//
+	// Known edge: the person may be given access to the partition again while
+	// this old sync still runs. The new access has its own id, so this sync
+	// still finds its own access gone and undoes its writes, but tuples are
+	// keyed by profile and partition, not access id: the undo can delete
+	// tuples the new access has just written. That only takes access away,
+	// and the new access's next sync (any role write on it, or the bulk
+	// re-sync at /_internal/sync/clients) writes them again.
 	var written []security.RelationTuple
 	for range maxAccessSyncPasses {
 		before, versionErr := e.accessRepo.RolesVersion(ctx, accessID)

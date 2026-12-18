@@ -16,6 +16,7 @@ package handlers_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -421,18 +422,84 @@ func (s *MemberManagementTestSuite) TestLastOwner_ConcurrentRemovalsKeepOne() {
 	}
 }
 
-// syncDelayedPastDelete drops access-sync events, standing in for a queue
-// that delivers them after the access is deleted (the sync then finds no
-// access and skips). Every other event is delivered.
-type syncDelayedPastDelete struct {
+// inlineEvents runs tuple and access-sync events inside Emit instead of
+// queueing them, so when a call returns, Keto holds its outcome and nothing is
+// left in flight. rejected collects the events their handler refused.
+type inlineEvents struct {
 	fevents.Manager
+	handlers map[string]fevents.EventI
+	// dropSyncs stands in for a queue that delivers access syncs only after
+	// the access is deleted (the sync then finds no access and skips).
+	dropSyncs bool
+	rejected  []string
 }
 
-func (m syncDelayedPastDelete) Emit(ctx context.Context, name string, payload any) error {
-	if name == events.EventKeyAuthzAccessSync {
+func (m *inlineEvents) Emit(ctx context.Context, name string, payload any) error {
+	if m.dropSyncs && name == events.EventKeyAuthzAccessSync {
 		return nil
 	}
-	return m.Manager.Emit(ctx, name, payload)
+	handler, ok := m.handlers[name]
+	if !ok {
+		return fmt.Errorf("unexpected event %s", name)
+	}
+	// Decode into the handler's payload type, as the queue does.
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	decoded := handler.PayloadType()
+	if err = json.Unmarshal(raw, decoded); err != nil {
+		return err
+	}
+	if err = handler.Validate(ctx, decoded); err != nil {
+		m.rejected = append(m.rejected, fmt.Sprintf("%s: %v", name, err))
+		return err
+	}
+	return handler.Execute(ctx, decoded)
+}
+
+func (s *MemberManagementTestSuite) newInlineEvents() *inlineEvents {
+	srv := s.srv()
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
+	manager := &inlineEvents{Manager: s.SuiteSvc.EventsManager(), handlers: map[string]fevents.EventI{}}
+	for _, handler := range []fevents.EventI{
+		events.NewTupleWriteEventHandler(auth),
+		events.NewTupleDeleteEventHandler(auth),
+		events.NewAuthzAccessSyncEventHandler(srv.AccessRepo, srv.AccessRoleRepo, srv.PartitionRoleRepo,
+			srv.ServiceNamespaceRepo, auth),
+	} {
+		manager.handlers[handler.Name()] = handler
+	}
+	return manager
+}
+
+// inlineMembers is the server's member business over inline events.
+func (s *MemberManagementTestSuite) inlineMembers(eventsMan fevents.Manager) business.MemberBusiness {
+	srv := s.srv()
+	return business.NewMemberBusiness(business.MemberDeps{
+		EventsManager: eventsMan,
+		Access: business.NewAccessBusiness(s.SuiteSvc, eventsMan, srv.AccessRepo, srv.AccessRoleRepo,
+			srv.PartitionRepo, srv.PartitionRoleRepo, srv.ServiceNamespaceRepo),
+		AccessRepo:           srv.AccessRepo,
+		AccessRoleRepo:       srv.AccessRoleRepo,
+		PartitionRepo:        srv.PartitionRepo,
+		PartitionRoleRepo:    srv.PartitionRoleRepo,
+		ServiceNamespaceRepo: srv.ServiceNamespaceRepo,
+		Profiles:             s.SuiteDeps.Profiles,
+	})
+}
+
+// inlineMember gives a new person the roles on partition through members;
+// with inline events their tuples are written on return and no sync of the
+// fixture is left to run later.
+func (s *MemberManagementTestSuite) inlineMember(
+	members business.MemberBusiness, partition *models.Partition, roles ...string,
+) *tenancyv1.AccessObject {
+	resp, err := members.InviteMember(s.platformOperator(),
+		inviteRequest(partition.GetID(), fmt.Sprintf("i-%s@example.test", util.IDString()), roles...),
+		business.MemberAuthority{ManagesOwners: true})
+	s.Require().NoError(err)
+	return resp.GetAccess()
 }
 
 // Removing an owner's access deletes the owner tuples itself: the queued
@@ -440,8 +507,10 @@ func (m syncDelayedPastDelete) Emit(ctx context.Context, name string, payload an
 // relied on.
 func (s *MemberManagementTestSuite) TestRemoveAccess_OwnerLeavesNoOwnerTuples() {
 	partition := s.newPartition()
-	_, leaving := s.member(partition, authz.RoleOwner)
-	_, _ = s.member(partition, authz.RoleOwner)
+	eventsMan := s.newInlineEvents()
+	members := s.inlineMembers(eventsMan)
+	leaving := s.inlineMember(members, partition, authz.RoleOwner)
+	s.inlineMember(members, partition, authz.RoleOwner)
 	path := partition.TenantID + "/" + partition.GetID()
 	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
 	holds := func(namespace string) bool {
@@ -457,18 +526,7 @@ func (s *MemberManagementTestSuite) TestRemoveAccess_OwnerLeavesNoOwnerTuples() 
 	s.Require().True(holds("service_profile"), "service_profile binds owner")
 
 	srv := s.srv()
-	eventsMan := syncDelayedPastDelete{Manager: s.SuiteSvc.EventsManager()}
-	members := business.NewMemberBusiness(business.MemberDeps{
-		EventsManager: eventsMan,
-		Access: business.NewAccessBusiness(s.SuiteSvc, eventsMan, srv.AccessRepo, srv.AccessRoleRepo,
-			srv.PartitionRepo, srv.PartitionRoleRepo, srv.ServiceNamespaceRepo),
-		AccessRepo:           srv.AccessRepo,
-		AccessRoleRepo:       srv.AccessRoleRepo,
-		PartitionRepo:        srv.PartitionRepo,
-		PartitionRoleRepo:    srv.PartitionRoleRepo,
-		ServiceNamespaceRepo: srv.ServiceNamespaceRepo,
-		Profiles:             s.SuiteDeps.Profiles,
-	})
+	eventsMan.dropSyncs = true
 	s.Require().NoError(members.RemoveAccess(s.platformOperator(),
 		&tenancyv1.RemoveAccessRequest{Id: leaving.GetId()}, business.MemberAuthority{ManagesOwners: true}))
 
@@ -477,9 +535,8 @@ func (s *MemberManagementTestSuite) TestRemoveAccess_OwnerLeavesNoOwnerTuples() 
 		srv.ServiceNamespaceRepo, auth)
 	s.Require().NoError(sync.SyncAccess(s.SuiteCtx, leaving.GetId()))
 
-	s.Require().Eventually(func() bool {
-		return !holds(authz.NamespaceTenancyAccess) && !holds("service_profile")
-	}, 20*time.Second, 200*time.Millisecond, "no owner tuple survives the removal")
+	s.False(holds(authz.NamespaceTenancyAccess), "no tenancy_access owner tuple survives the removal")
+	s.False(holds("service_profile"), "no service namespace owner tuple survives the removal")
 }
 
 // failingAddRoles corrupts the role insert inside the replacement (a role id
@@ -907,7 +964,11 @@ func (s *MemberManagementTestSuite) TestRemoveAccess_ConcurrentWithSetAccessRole
 			s.Require().NoError(removeErr)
 			for _, err := range setErrs {
 				if err != nil {
-					s.Equal(connect.CodeNotFound, connect.CodeOf(err), err.Error())
+					// The access went during the write (NotFound) or before the
+					// authority check, which hides a missing access from a
+					// caller without platform authority (PermissionDenied).
+					s.Contains([]connect.Code{connect.CodeNotFound, connect.CodePermissionDenied},
+						connect.CodeOf(err), err.Error())
 				}
 			}
 			s.Empty(s.liveRoleRows(target.GetId()), "no live role row outlives the access")
@@ -1014,13 +1075,13 @@ func (s *MemberManagementTestSuite) TestRemoveAccessRole_DeletedRoleRowTouchesNo
 type staleFirstRead struct {
 	repository.AccessRoleRepository
 	change func()
-	done   bool
+	reads  int
 }
 
 func (r *staleFirstRead) LiveRoleNames(ctx context.Context, accessID string) ([]string, error) {
 	names, err := r.AccessRoleRepository.LiveRoleNames(ctx, accessID)
-	if !r.done {
-		r.done = true
+	r.reads++
+	if r.reads == 1 {
 		r.change()
 	}
 	return names, err
@@ -1063,11 +1124,14 @@ func (noSessions) RevokeSubjectSessions(context.Context, string) error { return 
 // interleavedSync returns a sync whose first role read happens just before
 // change runs: the read is stale by the time the pass writes, as for a sync
 // already in flight when change started.
-func (s *MemberManagementTestSuite) interleavedSync(change func()) *events.AuthzAccessSyncEvent {
+//
+// The returned reads count its passes: two means it saw the change and ran
+// again.
+func (s *MemberManagementTestSuite) interleavedSync(change func()) (*events.AuthzAccessSyncEvent, *staleFirstRead) {
 	srv := s.srv()
 	repo := &staleFirstRead{AccessRoleRepository: srv.AccessRoleRepo, change: change}
 	return events.NewAuthzAccessSync(srv.AccessRepo, repo, srv.PartitionRoleRepo, srv.ServiceNamespaceRepo,
-		s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx))
+		s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)), repo
 }
 
 func (s *MemberManagementTestSuite) holds(partition *models.Partition, profileID, relation string) bool {
@@ -1093,7 +1157,7 @@ func (s *MemberManagementTestSuite) TestRemovePartitionRole_InFlightSyncDoesNotR
 	deps := s.SuiteDeps
 	partitions := business.NewPartitionBusiness(*s.SuiteSvc.Config().(*aconfig.TenancyConfig), nil, deps.TenantRepo,
 		deps.PartitionRepo, deps.PartitionRoleRepo, deps.AccessRepo, deps.ClientRepo, deps.ServiceAccountRepo)
-	sync := s.interleavedSync(func() {
+	sync, _ := s.interleavedSync(func() {
 		s.Require().NoError(partitions.RemovePartitionRole(s.platformOperator(),
 			&tenancyv1.RemovePartitionRoleRequest{Id: adminRole}))
 	})
@@ -1105,10 +1169,12 @@ func (s *MemberManagementTestSuite) TestRemovePartitionRole_InFlightSyncDoesNotR
 }
 
 // A sync in flight when the reserved-role cleanup retires a role named
-// "service" does not put tenancy_access#service back for the holder.
+// "service" does not put tenancy_access#service back for the holder: a sync
+// writes nothing for a reserved name, and the retirement's roles_version bump
+// makes the sync in flight run again on the current roles.
 func (s *MemberManagementTestSuite) TestReservedRoleCleanup_InFlightSyncDoesNotResurrectTuples() {
 	partition := s.newPartition()
-	_, target := s.member(partition, authz.RoleMember)
+	target := s.inlineMember(s.inlineMembers(s.newInlineEvents()), partition, authz.RoleMember)
 	access, err := s.SuiteDeps.AccessRepo.GetByID(s.skip(), target.GetId())
 	s.Require().NoError(err)
 	reserved := &models.PartitionRole{
@@ -1133,12 +1199,13 @@ func (s *MemberManagementTestSuite) TestReservedRoleCleanup_InFlightSyncDoesNotR
 		Sessions:             noSessions{},
 		Mode:                 business.ReservedRoleCleanupEnforce,
 	}
-	sync := s.interleavedSync(func() {
+	sync, reads := s.interleavedSync(func() {
 		_, cleanupErr := business.CleanupReservedRoles(s.skip(), cleanup)
 		s.Require().NoError(cleanupErr)
 	})
 	s.Require().NoError(sync.SyncAccess(s.SuiteCtx, target.GetId()))
 
+	s.Equal(2, reads.reads, "the cleanup bumped roles_version, so the sync in flight ran again")
 	s.False(s.holds(partition, target.GetProfileId(), authz.RoleService), "tenancy_access#service stays gone")
 	s.True(s.holds(partition, target.GetProfileId(), authz.RoleMember), "member data access stays")
 }
@@ -1147,19 +1214,48 @@ func (s *MemberManagementTestSuite) TestReservedRoleCleanup_InFlightSyncDoesNotR
 // whatever its pass wrote after the removal's delete is deleted again.
 func (s *MemberManagementTestSuite) TestRemoveAccess_InFlightSyncLeavesNoTuples() {
 	partition := s.newPartition()
-	ownerCtx, _ := s.member(partition, authz.RoleOwner)
-	_, target := s.member(partition, authz.RoleAdmin)
+	members := s.inlineMembers(s.newInlineEvents())
+	target := s.inlineMember(members, partition, authz.RoleAdmin)
+	s.Require().True(s.holds(partition, target.GetProfileId(), authz.RoleAdmin))
 
-	sync := s.interleavedSync(func() {
-		_, err := s.srv().RemoveAccess(ownerCtx, &tenancyv1.RemoveAccessRequest{Id: target.GetId()})
-		s.Require().NoError(err)
+	// The removal and its tuple delete finish inside the sync's role read, so
+	// what the sync then writes only its own undo can take away.
+	sync, _ := s.interleavedSync(func() {
+		s.Require().NoError(members.RemoveAccess(s.platformOperator(),
+			&tenancyv1.RemoveAccessRequest{Id: target.GetId()}, business.MemberAuthority{ManagesOwners: true}))
+		s.Require().False(s.holds(partition, target.GetProfileId(), authz.RoleMember), "the removal's delete has run")
 	})
 	s.Require().NoError(sync.SyncAccess(s.SuiteCtx, target.GetId()))
 
-	s.Require().Eventually(func() bool {
-		return !s.holds(partition, target.GetProfileId(), authz.RoleMember) &&
-			!s.holds(partition, target.GetProfileId(), authz.RoleAdmin)
-	}, 20*time.Second, 200*time.Millisecond, "no member or role tuple outlives the removal")
+	s.False(s.holds(partition, target.GetProfileId(), authz.RoleMember), "no member tuple outlives the removal")
+	s.False(s.holds(partition, target.GetProfileId(), authz.RoleAdmin), "no role tuple outlives the removal")
+}
+
+// Removing a role tenancy_access does not define has no tuple of its own to
+// delete: no empty delete is sent (its handler refuses one).
+func (s *MemberManagementTestSuite) TestRemovePartitionRole_NamespaceOnlyRoleSendsNoEmptyDelete() {
+	partition := s.newPartition()
+	eventsMan := s.newInlineEvents()
+	target := s.inlineMember(s.inlineMembers(eventsMan), partition, authz.RoleMember)
+	access, err := s.SuiteDeps.AccessRepo.GetByID(s.skip(), target.GetId())
+	s.Require().NoError(err)
+	reviewer := &models.PartitionRole{
+		Name:      "reviewer",
+		BaseModel: data.BaseModel{TenantID: partition.TenantID, PartitionID: partition.GetID()},
+	}
+	s.Require().NoError(s.SuiteDeps.PartitionRoleRepo.Create(s.skip(), reviewer))
+	_, _, err = s.SuiteDeps.AccessRoleRepo.AddRole(s.skip(), access, reviewer.GetID(), reviewer.Name, nil)
+	s.Require().NoError(err)
+
+	deps := s.SuiteDeps
+	partitions := business.NewPartitionBusiness(*s.SuiteSvc.Config().(*aconfig.TenancyConfig), eventsMan, deps.TenantRepo,
+		deps.PartitionRepo, deps.PartitionRoleRepo, deps.AccessRepo, deps.ClientRepo, deps.ServiceAccountRepo)
+	s.Require().NoError(partitions.RemovePartitionRole(s.platformOperator(),
+		&tenancyv1.RemovePartitionRoleRequest{Id: reviewer.GetID()}))
+
+	s.Empty(eventsMan.rejected)
+	s.Equal(map[string]int{authz.RoleMember: 1}, s.liveRoleRows(target.GetId()), "the reviewer grant is retired")
+	s.True(s.holds(partition, target.GetProfileId(), authz.RoleMember), "member data access stays")
 }
 
 func (s *MemberManagementTestSuite) partitionRoleID(partitionID, name string) string {

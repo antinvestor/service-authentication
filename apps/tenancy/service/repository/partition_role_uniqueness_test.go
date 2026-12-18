@@ -308,3 +308,71 @@ func (s *PartitionRoleRepositoryTestSuite) TestDedupeAccessRoles_ManyAccesses() 
 		}
 	})
 }
+
+// A holder that appears after RetireGrants read the role's holders restarts
+// the transaction with the full holder set, so every holder's roles_version
+// is bumped in id order, the late one included.
+func (s *PartitionRoleRepositoryTestSuite) TestRetireGrants_LateHolderRestartsInIDOrder() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		ctx, _, deps := s.CreateService(t, dep)
+		conn, err := pgx.Connect(ctx, deps.AdminDSN)
+		s.Require().NoError(err)
+		defer func() { _ = conn.Close(ctx) }()
+
+		partitionID := util.IDString()
+		role := &models.PartitionRole{Name: "reviewer", BaseModel: data.BaseModel{TenantID: "t", PartitionID: partitionID}}
+		s.Require().NoError(deps.PartitionRoleRepo.Create(ctx, role))
+		// late is created first, so its id sorts before early's.
+		late, early := util.IDString(), util.IDString()
+		for _, accessID := range []string{late, early} {
+			_, err = conn.Exec(ctx, `INSERT INTO accesses (id, tenant_id, partition_id, profile_id, version, roles_version, created_at, modified_at)
+				VALUES ($1, 't', $2, $3, 1, 0, now(), now())`, accessID, partitionID, util.IDString())
+			s.Require().NoError(err)
+		}
+		grant := func(accessID string) {
+			_, grantErr := conn.Exec(ctx, `INSERT INTO access_roles (id, tenant_id, partition_id, access_id, partition_role_id, version, created_at, modified_at)
+				VALUES ($1, 't', $2, $3, $4, 1, now(), now())`, util.IDString(), partitionID, accessID, role.GetID())
+			s.Require().NoError(grantErr)
+		}
+		grant(early)
+
+		// Record the order roles_version is bumped in.
+		for _, stmt := range []string{
+			`CREATE TABLE bump_log (seq bigserial PRIMARY KEY, access_id text NOT NULL)`,
+			`CREATE FUNCTION log_roles_bump() RETURNS trigger LANGUAGE plpgsql AS $$
+			 BEGIN INSERT INTO bump_log (access_id) VALUES (NEW.id); RETURN NEW; END $$`,
+			`CREATE TRIGGER roles_bump AFTER UPDATE OF roles_version ON accesses
+			 FOR EACH ROW EXECUTE FUNCTION log_roles_bump()`,
+			`GRANT ALL ON bump_log, bump_log_seq_seq TO PUBLIC`,
+		} {
+			_, err = conn.Exec(ctx, stmt)
+			s.Require().NoError(err)
+		}
+
+		hooked := false
+		repository.SetHoldersReadHook(deps.PartitionRoleRepo, func() {
+			if !hooked {
+				hooked = true
+				grant(late) // committed by another writer after the holders were read
+			}
+		})
+		holders, err := deps.PartitionRoleRepo.RetireGrants(ctx, role.GetID(), true)
+		s.Require().NoError(err)
+		s.True(hooked)
+
+		ids := make([]string, 0, len(holders))
+		for _, holder := range holders {
+			ids = append(ids, holder.GetID())
+		}
+		s.Equal([]string{late, early}, ids, "both holders, the late one included")
+		var order []string
+		s.Require().NoError(conn.QueryRow(ctx,
+			`SELECT COALESCE(array_agg(access_id ORDER BY seq), '{}') FROM bump_log WHERE access_id = ANY($1)`,
+			[]string{late, early}).Scan(&order))
+		s.Equal([]string{late, early}, order, "the committed bumps ran in id order, once each")
+		var live int64
+		s.Require().NoError(conn.QueryRow(ctx,
+			`SELECT count(*) FROM access_roles WHERE partition_role_id = $1 AND deleted_at IS NULL`, role.GetID()).Scan(&live))
+		s.Zero(live, "every grant is retired")
+	})
+}
