@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
+	"github.com/pitabwire/util"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // contactLinkSourceKey names, in ContactObject.extra, how the profile
@@ -107,4 +109,59 @@ func (h *AuthServer) usableContact(
 		return c, nil
 	}
 	return nil, errContactNotUsableForSignIn
+}
+
+// signInAfterCode returns the profile a checked code signs in: the profile
+// the contact belongs to when it may sign that profile in. A legacy link
+// that requireVerifiedLegacy refuses is reclaimed instead: the profile
+// service gives the contact to the person who has just checked the code,
+// either confirming the link where it is (the profile was created with the
+// contact, or holds no other) or moving it to a new profile for them. Any
+// other refusal stands.
+func (h *AuthServer) signInAfterCode(
+	ctx context.Context,
+	profile *profilev1.ProfileObject,
+	contactID, verificationID string,
+	properties *structpb.Struct,
+) (string, error) {
+	if _, err := h.signInContactByID(profile, contactID); err == nil {
+		return profile.GetId(), nil
+	}
+	if !h.reclaimable(profile, contactID) || verificationID == "" {
+		return "", errContactNotUsableForSignIn
+	}
+	resp, err := h.profileCli.ReclaimContact(ctx, &profilev1.ReclaimContactRequest{
+		ContactId:      contactID,
+		VerificationId: verificationID,
+		Properties:     properties,
+	})
+	if err != nil {
+		util.Log(ctx).WithError(err).WithField("contact_id", contactID).
+			Warn("sign-in refused: the contact could not be reclaimed")
+		return "", errContactNotUsableForSignIn
+	}
+	if _, err = h.signInContactByID(resp.GetData(), contactID); err != nil {
+		return "", err
+	}
+	util.Log(ctx).WithFields(map[string]any{
+		"contact_id":      contactID,
+		"from_profile_id": profile.GetId(),
+		"profile_id":      resp.GetData().GetId(),
+	}).Info("audit: sign-in reclaimed a contact whose link was never proven")
+	return resp.GetData().GetId(), nil
+}
+
+// reclaimable reports whether the contact is on the profile by a legacy link
+// that sign-in refuses: the only refusal a checked code can lift.
+func (h *AuthServer) reclaimable(profile *profilev1.ProfileObject, contactID string) bool {
+	if h.config == nil || !h.config.SignInRequireVerifiedLegacyContacts || contactID == "" {
+		return false
+	}
+	for _, c := range profile.GetContacts() {
+		if c.GetId() == contactID {
+			source, _ := c.GetExtra().AsMap()[contactLinkSourceKey].(string)
+			return source == contactLinkedBeforeSources
+		}
+	}
+	return false
 }
