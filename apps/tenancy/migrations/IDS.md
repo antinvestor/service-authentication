@@ -1196,3 +1196,8 @@ configuration.
 | xid | purpose | file |
 |-----|---------|------|
 | dcilf4bfukkt5hmufm80 | service_tenancy SA permission service_profile bot_profile_ensure | apps/tenancy/migrations/0001/20261218_02_tenancy_bot_profile_ensure.sql |
+
+## Sign-in reclaims contacts: service-authentication → service_profile contact_reclaim (2026-12-19)
+| xid | purpose | file |
+|-----|---------|------|
+| dcirpnrfukknocc146d0 | service_authentication SA permission service_profile contact_reclaim | apps/tenancy/migrations/0001/20261219_01_sign_in_contact_reclaim.sql |
