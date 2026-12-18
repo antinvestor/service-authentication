@@ -45,4 +45,9 @@ type TenancyConfig struct {
 	// roles, deletes their Keto tuples and revokes their holders' Hydra
 	// sessions.
 	ReservedRolesCleanup string `env:"RESERVED_ROLES_CLEANUP" envDefault:"report"`
+	// RemovedAccessSweep is the setup Job's handling of Keto tuples left for
+	// people whose access to a partition was removed: "report" (default)
+	// counts them and changes nothing, "apply" deletes them, "off" skips the
+	// sweep.
+	RemovedAccessSweep string `env:"REMOVED_ACCESS_SWEEP" envDefault:"report"`
 }
