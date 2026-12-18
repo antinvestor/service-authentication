@@ -40,6 +40,8 @@ require (
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 	go.opentelemetry.io/otel v1.48.0
+	go.opentelemetry.io/otel/metric v1.48.0
+	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
 	golang.org/x/crypto v0.60.0
 	golang.org/x/oauth2 v0.38.0
@@ -163,10 +165,8 @@ require (
 	go.opentelemetry.io/otel/exporters/stdout/stdoutmetric v1.48.0 // indirect
 	go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.48.0 // indirect
 	go.opentelemetry.io/otel/log v1.48.0 // indirect
-	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/sdk v1.48.0 // indirect
 	go.opentelemetry.io/otel/sdk/log v1.48.0 // indirect
-	go.opentelemetry.io/otel/sdk/metric v1.48.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.1 // indirect
 	go.opentelemetry.io/proto/slim/otlp v1.11.1 // indirect
 	go.uber.org/multierr v1.11.0 // indirect

@@ -62,8 +62,10 @@ type ServiceAccountProfileFinding struct {
 	PartitionID      string `json:"partition_id"`
 	ProfileID        string `json:"profile_id"`
 	ProfileType      string `json:"profile_type,omitempty"`
-	Reason           string `json:"reason"`
-	Detail           string `json:"detail,omitempty"`
+	// State is the service account's state (common.v1.STATE).
+	State  int32  `json:"state,omitempty"`
+	Reason string `json:"reason"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // ServiceAccountProfileAudit summarises an audit run.
@@ -71,6 +73,9 @@ type ServiceAccountProfileAudit struct {
 	Scanned        int                            `json:"scanned"`
 	ScannedClients int                            `json:"scanned_clients"`
 	Findings       []ServiceAccountProfileFinding `json:"findings"`
+	// Ensured counts the missing bot profiles the run created or found
+	// created; their profile_not_found findings are dropped.
+	Ensured int `json:"ensured,omitempty"`
 }
 
 // LookupFailures counts findings whose profile could not be verified.
@@ -96,6 +101,20 @@ func (a *ServiceAccountProfileAudit) LookupFailures() int {
 // bounds every lookup. A cancelled ctx stops the lookups, and the ones not
 // made are reported as profile_lookup_failed.
 func AuditServiceAccountProfiles(
+	ctx context.Context,
+	serviceAccountRepo repository.ServiceAccountRepository,
+	clientRepo repository.ClientRepository,
+	profiles ProfileTypeLookup,
+) (*ServiceAccountProfileAudit, error) {
+	audit, err := auditServiceAccountProfiles(ctx, serviceAccountRepo, clientRepo, profiles)
+	if err != nil {
+		return nil, err
+	}
+	logServiceAccountProfileAudit(ctx, audit)
+	return audit, nil
+}
+
+func auditServiceAccountProfiles(
 	ctx context.Context,
 	serviceAccountRepo repository.ServiceAccountRepository,
 	clientRepo repository.ClientRepository,
@@ -164,7 +183,12 @@ func AuditServiceAccountProfiles(
 		}
 	}
 	audit.Findings = append(audit.Findings, clientFindings...)
+	return audit, nil
+}
 
+// logServiceAccountProfileAudit logs every finding at error level and the
+// run's totals.
+func logServiceAccountProfileAudit(ctx context.Context, audit *ServiceAccountProfileAudit) {
 	log := util.Log(ctx)
 	for _, finding := range audit.Findings {
 		log.WithFields(map[string]any{
@@ -182,8 +206,8 @@ func AuditServiceAccountProfiles(
 		"scanned":         audit.Scanned,
 		"scanned_clients": audit.ScannedClients,
 		"findings":        len(audit.Findings),
+		"ensured":         audit.Ensured,
 	}).Info("service account profile audit completed")
-	return audit, nil
 }
 
 // auditClientCredentialsClients reports clients outside the root tenant that
@@ -276,6 +300,7 @@ func newProfileFinding(account *models.ServiceAccount, reason, profileType, deta
 		PartitionID:      account.PartitionID,
 		ProfileID:        account.ProfileID,
 		ProfileType:      profileType,
+		State:            account.State,
 		Reason:           reason,
 		Detail:           detail,
 	}
@@ -295,11 +320,14 @@ const EventKeyServiceAccountProfileAudit = "service_account.profile_audit.event"
 
 // ServiceAccountProfileAuditEvent runs the audit off the request path: the
 // client sync queues it after its re-queues, so a slow profile service never
-// holds up Hydra/Keto reconciliation. Findings are logged at error level.
+// holds up Hydra/Keto reconciliation. It creates the bot profiles the audit
+// finds missing (EnsureMissingBotProfiles), logs the remaining findings at
+// error level and records them in tenancy.sa_profile_audit.findings.
 type ServiceAccountProfileAuditEvent struct {
 	serviceAccountRepo repository.ServiceAccountRepository
 	clientRepo         repository.ClientRepository
 	profiles           ProfileTypeLookup
+	botProfiles        BotProfileEnsurer
 }
 
 // QueueServiceAccountProfileAudit queues one audit run on the events queue.
@@ -310,15 +338,19 @@ func QueueServiceAccountProfileAudit(ctx context.Context, eventsMan fevents.Mana
 	return nil
 }
 
+// NewServiceAccountProfileAuditEventHandler builds the audit event. A nil
+// botProfiles only reports missing bot profiles.
 func NewServiceAccountProfileAuditEventHandler(
 	serviceAccountRepo repository.ServiceAccountRepository,
 	clientRepo repository.ClientRepository,
 	profiles ProfileTypeLookup,
+	botProfiles BotProfileEnsurer,
 ) *ServiceAccountProfileAuditEvent {
 	return &ServiceAccountProfileAuditEvent{
 		serviceAccountRepo: serviceAccountRepo,
 		clientRepo:         clientRepo,
 		profiles:           profiles,
+		botProfiles:        botProfiles,
 	}
 }
 
@@ -336,10 +368,11 @@ func (e *ServiceAccountProfileAuditEvent) Validate(_ context.Context, payload an
 	return nil
 }
 
-// Execute runs one audit. Without a profile client there is nothing to
-// verify against, so the run is logged and dropped rather than retried.
+// Execute runs one audit, ensures the missing bot profiles it finds, and
+// records what remains. Without a profile client there is nothing to verify
+// against, so the run is logged and dropped rather than retried.
 func (e *ServiceAccountProfileAuditEvent) Execute(ctx context.Context, _ any) error {
-	_, err := AuditServiceAccountProfiles(ctx, e.serviceAccountRepo, e.clientRepo, e.profiles)
+	audit, err := auditServiceAccountProfiles(ctx, e.serviceAccountRepo, e.clientRepo, e.profiles)
 	if errors.Is(err, ErrServiceAccountProfileCheckUnavailable) {
 		util.Log(ctx).WithError(err).Warn("service account profile audit skipped")
 		return nil
@@ -347,5 +380,8 @@ func (e *ServiceAccountProfileAuditEvent) Execute(ctx context.Context, _ any) er
 	if err != nil {
 		return fmt.Errorf("service account profile audit: %w", err)
 	}
+	EnsureMissingBotProfiles(ctx, audit, e.botProfiles)
+	logServiceAccountProfileAudit(ctx, audit)
+	recordServiceAccountProfileAuditFindings(ctx, audit)
 	return nil
 }

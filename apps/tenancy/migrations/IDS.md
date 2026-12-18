@@ -1191,3 +1191,8 @@ configuration.
 | xid | purpose | file |
 |-----|---------|------|
 | dcij4krfukko3hia17fg | service_payment_dodo SA permission service_setting.setting_secret_read | apps/tenancy/migrations/0001/20261218_01_service_payment_dodo_secret_read.sql |
+
+## Tenancy ensures bot profiles: service-tenancy → service_profile bot_profile_ensure (2026-12-18)
+| xid | purpose | file |
+|-----|---------|------|
+| dcilf4bfukkt5hmufm80 | service_tenancy SA permission service_profile bot_profile_ensure | apps/tenancy/migrations/0001/20261218_02_tenancy_bot_profile_ensure.sql |
