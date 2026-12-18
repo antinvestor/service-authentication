@@ -344,6 +344,11 @@ func (h *AuthServer) LoginEndpointShow(rw http.ResponseWriter, req *http.Request
 
 		skipLoginEvent, skipErr := h.ensureLoginEventForSkippedLogin(ctx, req, getLogReq, loginChallenge, subjectID)
 		if skipErr == nil && skipLoginEvent != nil {
+			// A reused session is refused when its contact may no longer
+			// sign the profile in.
+			skipErr = h.recheckSignInLink(serviceBotContext(ctx), subjectID, skipLoginEvent.ContactID)
+		}
+		if skipErr == nil && skipLoginEvent != nil {
 			params := &hydra.AcceptLoginRequestParams{
 				LoginChallenge:   loginChallenge,
 				SubjectID:        subjectID,
@@ -696,6 +701,13 @@ func (h *AuthServer) attemptRememberMeLogin(ctx context.Context, req *http.Reque
 
 	if oldLoginEvent.ProfileID == "" {
 		return "", fmt.Errorf("old login event has no profile ID")
+	}
+
+	// The contact that signed in then must still be one that may sign the
+	// profile in now.
+	if recheckErr := h.recheckSignInLink(serviceBotContext(ctx), oldLoginEvent.ProfileID,
+		oldLoginEvent.ContactID); recheckErr != nil {
+		return "", fmt.Errorf("remember-me session rejected: %w", recheckErr)
 	}
 
 	// Security: Verify the old login event was for the same OAuth2 client

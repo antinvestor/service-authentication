@@ -79,11 +79,16 @@ type AuthenticationConfig struct {
 	AuthPhoneLoginEnabled                           bool     `envDefault:"true" env:"AUTH_PHONE_LOGIN_ENABLED"`
 	AuthPhoneLoginDisabledPartitions                []string `envDefault:"" env:"AUTH_PHONE_LOGIN_DISABLED_PARTITIONS"`
 	AuthProviderContactLoginMaxVerificationAttempts int      `envDefault:"3" env:"AUTH_PROVIDER_CONTACT_LOGIN_MAX_VERIFICATION_ATTEMPTS"`
-	AuthProviderSessionAge                          int      `envDefault:"5184000"  env:"AUTH_PROVIDER_SESSION_AGE"`
-	AuthProviderGoogleClientID                      string   `envDefault:"" env:"AUTH_PROVIDER_GOOGLE_CLIENT_ID"`
-	AuthProviderGoogleSecret                        string   `envDefault:"" env:"AUTH_PROVIDER_GOOGLE_SECRET"`
-	AuthProviderGoogleCallbackURL                   string   `envDefault:"" env:"AUTH_PROVIDER_GOOGLE_CALLBACK_URL"`
-	AuthProviderGoogleScopes                        []string `envDefault:"" env:"AUTH_PROVIDER_GOOGLE_SCOPES"`
+	// SignInRequireVerifiedLegacyContacts refuses sign-in through a contact
+	// that was linked to its profile before the profile service recorded
+	// how contacts are linked, unless it is verified. Off by default: such
+	// links are kept until their owner decides.
+	SignInRequireVerifiedLegacyContacts bool     `envDefault:"false" env:"SIGN_IN_REQUIRE_VERIFIED_LEGACY_CONTACTS"`
+	AuthProviderSessionAge              int      `envDefault:"5184000"  env:"AUTH_PROVIDER_SESSION_AGE"`
+	AuthProviderGoogleClientID          string   `envDefault:"" env:"AUTH_PROVIDER_GOOGLE_CLIENT_ID"`
+	AuthProviderGoogleSecret            string   `envDefault:"" env:"AUTH_PROVIDER_GOOGLE_SECRET"`
+	AuthProviderGoogleCallbackURL       string   `envDefault:"" env:"AUTH_PROVIDER_GOOGLE_CALLBACK_URL"`
+	AuthProviderGoogleScopes            []string `envDefault:"" env:"AUTH_PROVIDER_GOOGLE_SCOPES"`
 
 	AuthProviderMetaClientID    string   `envDefault:"" env:"AUTH_PROVIDER_META_CLIENT_ID"`
 	AuthProviderMetaSecret      string   `envDefault:"" env:"AUTH_PROVIDER_META_SECRET"`

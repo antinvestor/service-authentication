@@ -281,15 +281,12 @@ func (h *AuthServer) completeProviderLogin(
 	h.maybeEmitAvatarSync(ctx, existingProfile.GetId(), provider, loggedInUser.AvatarURL)
 
 	// Step 3: Find contact ID within the profile
-	contactID := ""
-	profileContacts := existingProfile.GetContacts()
-
-	for _, profileContact := range profileContacts {
-		if strings.EqualFold(strings.TrimSpace(contactDetail), profileContact.GetDetail()) {
-			contactID = profileContact.GetId()
-			break
-		}
+	profileContact, usableErr := h.signInContact(existingProfile, contactDetail)
+	if usableErr != nil {
+		log.WithField("profile_id", existingProfile.GetId()).Warn("sign-in refused: contact not usable for sign-in")
+		return "", usableErr
 	}
+	contactID := profileContact.GetId()
 
 	if contactID == "" {
 		log.WithField("profile_id", existingProfile.GetId()).
