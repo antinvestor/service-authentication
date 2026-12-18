@@ -361,13 +361,15 @@ func (bs *BaseTestSuite) createServiceInternal(
 	// ID token for https admin URIs, so NewManager here stays unauthenticated.
 	hydraClient := client.NewManager(context.Background())
 
+	accessSync := events.NewAuthzAccessSync(implementation.AccessRepo, implementation.AccessRoleRepo,
+		implementation.PartitionRoleRepo, implementation.ServiceNamespaceRepo, auth)
 	serviceOptions := []frame.Option{frame.WithRegisterEvents(
 		events.NewClientSynchronizationEventHandler(ctx, &cfg, hydraClient, implementation.ClientRepo, implementation.OAuthRecipientRepo, implementation.ServiceAccountRepo, implementation.AdminManifestRepo),
 		events.NewAuthzPartitionSyncEventHandler(implementation.PartitionRepo, implementation.ServiceNamespaceRepo, implementation.AuthorizationPolicyRepo, svc.EventsManager(), auth),
 		events.NewAuthzServiceAccountSyncEventHandler(implementation.ServiceAccountRepo, implementation.PartitionRepo, implementation.AuthorizationPolicyRepo, implementation.ServiceNamespaceRepo, implementation.AuthContractRepo, svc.EventsManager(), auth),
-		events.NewAuthzAccessSyncEventHandler(implementation.AccessRepo, implementation.AccessRoleRepo, implementation.PartitionRoleRepo, implementation.ServiceNamespaceRepo, auth),
-		events.NewTupleWriteEventHandler(auth),
-		events.NewTupleDeleteEventHandler(auth),
+		accessSync,
+		events.NewTupleWriteEventHandler(auth, accessSync),
+		events.NewTupleDeleteEventHandler(auth, accessSync),
 		events.NewPartitionUpdatedEventHandler(),
 		business.NewServiceAccountProfileAuditEventHandler(implementation.ServiceAccountRepo, implementation.ClientRepo,
 			business.NewProfileServiceTypeLookup(implementation.ProfileCli)),

@@ -24,7 +24,6 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/data"
-	fevents "github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/security/authorizer"
 	"github.com/pitabwire/util"
@@ -57,18 +56,8 @@ type AuthzAccessSyncEvent struct {
 // written.
 var ErrAccessRolesNotSynced = errors.New("access roles not synced")
 
-func NewAuthzAccessSyncEventHandler(
-	accessRepo repository.AccessRepository,
-	accessRoleRepo repository.AccessRoleRepository,
-	roleRepo repository.PartitionRoleRepository,
-	serviceNamespaceRepo repository.ServiceNamespaceRepository,
-	auth security.Authorizer,
-) fevents.EventI {
-	return NewAuthzAccessSync(accessRepo, accessRoleRepo, roleRepo, serviceNamespaceRepo, auth)
-}
-
-// NewAuthzAccessSync returns the access sync handler as its concrete type,
-// for callers that sync an access directly (SyncAccess).
+// NewAuthzAccessSync returns the access sync: the handler of access sync
+// events, which callers can also run directly (SyncAccess, SyncLiveAccess).
 func NewAuthzAccessSync(
 	accessRepo repository.AccessRepository,
 	accessRoleRepo repository.AccessRoleRepository,
@@ -113,89 +102,144 @@ func (e *AuthzAccessSyncEvent) Execute(ictx context.Context, payload any) error 
 	}
 
 	jsonPayload := data.JSONMap(*d)
-	err := e.SyncAccess(ictx, jsonPayload.GetString("id"))
-	if errors.Is(err, ErrAccessRolesNotSynced) {
-		// The member tuple is written; the next bulk sync retries the roles.
-		util.Log(ictx).WithError(err).Warn("access synced without its role tuples")
-		return nil
-	}
-	return err
+	// Roles that could not be loaded (ErrAccessRolesNotSynced) fail the event
+	// like any other error: grants rely on it, so it must be delivered again.
+	return e.SyncAccess(ictx, jsonPayload.GetString("id"))
 }
 
 // SyncAccess writes every Keto tuple the access record and its roles imply.
-// A missing access is skipped. When the roles cannot be loaded it still
-// writes the member tuple and returns an error wrapping
+// For an access that has been removed it deletes them instead, so an event
+// delivered again finishes what a failed attempt left, and then syncs the
+// access the person has to the partition now, if any. When the roles cannot be
+// loaded it still writes the member tuple and returns an error wrapping
 // ErrAccessRolesNotSynced.
 func (e *AuthzAccessSyncEvent) SyncAccess(ictx context.Context, accessID string) error {
 	ctx := security.SkipTenancyChecksOnClaims(ictx)
-	logger := util.Log(ctx).WithFields(map[string]any{
-		"access_id": accessID,
-		"type":      e.Name(),
-	})
-
-	access, err := e.accessRepo.GetByID(ctx, accessID)
+	access, err := e.accessRepo.GetIncludingRemoved(ctx, accessID)
 	if err != nil {
 		if isPermanentError(err) {
-			logger.WithError(err).Warn("access record not found — skipping sync")
+			util.Log(ctx).WithError(err).WithField("access_id", accessID).Warn("access record not found — skipping sync")
 			return nil
 		}
 		return fmt.Errorf("failed to get access %s: %w", accessID, err)
 	}
+	return e.sync(ctx, access)
+}
 
-	// Syncs of one access are not ordered: one that read the roles before a
-	// change can finish after one that read them after it and undo its
-	// tuples. Each pass reads roles_version (primary) before the roles and
-	// again after applying them; a pass that raced a role write runs again,
-	// so whichever sync finishes last has applied the current roles. Every
-	// role write, the setup merges and role retirements bump roles_version.
-	//
-	// What an earlier pass wrote and the roles no longer imply is deleted
-	// (it may be a role the stale-role delete does not cover, such as a
-	// retired reserved or custom one). When the access is gone after a pass,
-	// everything that pass wrote is deleted: the removal's own delete may
-	// have run before it.
-	//
-	// Known edge: the person may be given access to the partition again while
-	// this old sync still runs. The new access has its own id, so this sync
-	// still finds its own access gone and undoes its writes, but tuples are
-	// keyed by profile and partition, not access id: the undo can delete
-	// tuples the new access has just written. That only takes access away,
-	// and the new access's next sync (any role write on it, or the bulk
-	// re-sync at /_internal/sync/clients) writes them again.
-	var written []security.RelationTuple
+// SyncLiveAccess syncs the access the profile has to the partition now; with
+// none there is nothing to do.
+func (e *AuthzAccessSyncEvent) SyncLiveAccess(ictx context.Context, partitionID, profileID string) error {
+	ctx := security.SkipTenancyChecksOnClaims(ictx)
+	access, err := e.liveAccess(ctx, partitionID, profileID)
+	if err != nil || access == nil {
+		return err
+	}
+	return e.sync(ctx, access)
+}
+
+// sync settles access. When it turns out to be removed, its tuples are deleted
+// and the sync goes on with the access that replaced it, if any.
+//
+// Tuples are keyed by profile and partition, not access id: deleting for the
+// old access can take tuples the new one has just written, so the new one is
+// synced after. The order matters. The live access is looked up after the
+// delete, or one created in between would lose its tuples; and the delete is
+// not skipped when there is a live access, or a role only the old access held
+// could stay (the stale-role delete does not cover retired custom roles).
+func (e *AuthzAccessSyncEvent) sync(ctx context.Context, access *models.Access) error {
+	for range maxAccessSyncPasses {
+		written, removed, err := e.settle(ctx, access)
+		if err != nil || !removed {
+			return err
+		}
+		util.Log(ctx).WithField("access_id", access.GetID()).Info("access removed — deleting its tuples")
+		if err = e.deleteRemoved(ctx, access, written); err != nil {
+			return err
+		}
+		next, err := e.liveAccess(ctx, access.PartitionID, access.ProfileID)
+		if err != nil || next == nil {
+			return err
+		}
+		access = next
+	}
+	return fmt.Errorf("access of the profile to partition %s: kept being removed and created during the sync", access.PartitionID)
+}
+
+func (e *AuthzAccessSyncEvent) liveAccess(ctx context.Context, partitionID, profileID string) (*models.Access, error) {
+	access, err := e.accessRepo.GetLiveFromPrimary(ctx, partitionID, profileID)
+	if err != nil {
+		if data.ErrorIsNoRows(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("find live access to partition %s: %w", partitionID, err)
+	}
+	return access, nil
+}
+
+// settle applies the access's current roles to Keto. It reports removed, with
+// the tuples it last wrote, when the access is gone.
+//
+// Syncs of one access are not ordered: one that read the roles before a
+// change can finish after one that read them after it and undo its tuples.
+// Each pass reads roles_version (primary) before the roles and again after
+// applying them; a pass that raced a role write runs again, so whichever sync
+// finishes last has applied the current roles. Every role write, the setup
+// merges and role retirements bump roles_version.
+//
+// What an earlier pass wrote and the roles no longer imply is deleted (it may
+// be a role the stale-role delete does not cover, such as a retired reserved
+// or custom one).
+func (e *AuthzAccessSyncEvent) settle(
+	ctx context.Context, access *models.Access,
+) (written []security.RelationTuple, removed bool, err error) {
+	accessID := access.GetID()
 	for range maxAccessSyncPasses {
 		before, versionErr := e.accessRepo.RolesVersion(ctx, accessID)
 		if versionErr != nil {
 			if isPermanentError(versionErr) {
-				logger.WithError(versionErr).Warn("access record removed — skipping sync")
-				return e.deleteWritten(ctx, written)
+				return written, true, nil
 			}
-			return fmt.Errorf("read roles version of access %s: %w", accessID, versionErr)
+			return written, false, fmt.Errorf("read roles version of access %s: %w", accessID, versionErr)
 		}
 		tuples, syncErr := e.syncOnce(ctx, access)
 		if leftoverErr := e.deleteWritten(ctx, tuplesMinus(written, tuples)); leftoverErr != nil {
-			return leftoverErr
+			return written, false, leftoverErr
 		}
 		written = tuples
 		if syncErr != nil {
-			return syncErr
+			return written, false, syncErr
 		}
 		after, versionErr := e.accessRepo.RolesVersion(ctx, accessID)
 		if versionErr != nil {
 			if isPermanentError(versionErr) {
-				logger.Warn("access removed during the sync — deleting what the sync wrote")
-				return e.deleteWritten(ctx, written)
+				return written, true, nil
 			}
-			return fmt.Errorf("read roles version of access %s: %w", accessID, versionErr)
+			return written, false, fmt.Errorf("read roles version of access %s: %w", accessID, versionErr)
 		}
 		if after == before {
-			return nil
+			return written, false, nil
 		}
 	}
-	return fmt.Errorf("access %s: roles kept changing during the sync", accessID)
+	return written, false, fmt.Errorf("access %s: roles kept changing during the sync", accessID)
 }
 
-// deleteWritten deletes tuples a sync pass wrote, except the service
+// deleteRemoved deletes the tuples of a removed access: the member tuple and
+// those of every assignable role, which an earlier attempt or the removal's
+// own delete may have left, and whatever this sync wrote for it.
+func (e *AuthzAccessSyncEvent) deleteRemoved(
+	ctx context.Context, access *models.Access, written []security.RelationTuple,
+) error {
+	namespaces, err := e.serviceNamespaceRepo.ListAll(ctx)
+	if err != nil {
+		return fmt.Errorf("list registered service namespaces: %w", err)
+	}
+	path := fmt.Sprintf("%s/%s", access.TenantID, access.PartitionID)
+	doomed := append([]security.RelationTuple{authz.BuildAccessTuple(path, access.ProfileID)},
+		staleRoleTuples(path, access.ProfileID, nil, namespaces)...)
+	return e.deleteWritten(ctx, append(doomed, tuplesMinus(written, doomed)...))
+}
+
+// deleteWritten deletes tuples a sync wrote or would write, except the service
 // relation: a service account holds tenancy_access#service of its own, and
 // the sync never deletes it (the removal and member paths do).
 func (e *AuthzAccessSyncEvent) deleteWritten(ctx context.Context, tuples []security.RelationTuple) error {
