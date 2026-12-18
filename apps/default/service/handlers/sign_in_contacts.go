@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -23,22 +24,29 @@ const (
 var errContactNotUsableForSignIn = errors.New("contact cannot be used to sign in")
 
 // contactUsableForSignIn reports whether a contact found on a profile may
-// sign that profile in. A verified contact, or one a platform service or
-// verification linked, may. A link made before link sources were recorded
-// (or reported by a profile service that does not report them yet) may
-// unless requireVerifiedLegacy is set. Any other link may not.
+// sign that profile in. The link source decides, never the verified flag
+// alone: checking a code marks the contact verified, not the link that put
+// it on this profile, so a victim's own sign-in code must not make someone
+// else's claim usable.
+//
+//   - service, verified: the link was proven; usable.
+//   - legacy (linked before sources were recorded): usable unless
+//     requireVerifiedLegacy is set. Links whose code had been checked were
+//     recorded as verified by the profile service's backfill.
+//   - no source at all (a profile service that does not report sources
+//     yet): usable when verified, otherwise unless requireVerifiedLegacy.
+//   - pending or anything else: never.
 func contactUsableForSignIn(c *profilev1.ContactObject, requireVerifiedLegacy bool) bool {
 	if c == nil {
 		return false
 	}
-	if c.GetVerified() {
+	source, reported := c.GetExtra().AsMap()[contactLinkSourceKey].(string)
+	switch {
+	case !reported:
+		return c.GetVerified() || !requireVerifiedLegacy
+	case source == contactLinkedByService, source == contactLinkedAfterVerification:
 		return true
-	}
-	source, _ := c.GetExtra().AsMap()[contactLinkSourceKey].(string)
-	switch source {
-	case contactLinkedByService, contactLinkedAfterVerification:
-		return true
-	case "", contactLinkedBeforeSources:
+	case source == contactLinkedBeforeSources:
 		return !requireVerifiedLegacy
 	default:
 		return false
@@ -53,6 +61,25 @@ func (h *AuthServer) signInContact(profile *profilev1.ProfileObject, detail stri
 	return h.usableContact(profile, func(c *profilev1.ContactObject) bool {
 		return strings.EqualFold(detail, strings.TrimSpace(c.GetDetail()))
 	})
+}
+
+// recheckSignInLink confirms, before an earlier sign-in is reused
+// (remember-me, a Hydra session skip), that the profile's contact still may
+// sign it in. With no contact recorded, any usable contact on the profile
+// will do.
+func (h *AuthServer) recheckSignInLink(ctx context.Context, profileID, contactID string) error {
+	req := &profilev1.GetByIdRequest{}
+	req.SetId(profileID)
+	resp, err := h.profileCli.GetById(ctx, req)
+	if err != nil {
+		return err
+	}
+	if contactID != "" {
+		_, err = h.signInContactByID(resp.GetData(), contactID)
+		return err
+	}
+	_, err = h.usableContact(resp.GetData(), func(*profilev1.ContactObject) bool { return true })
+	return err
 }
 
 // signInContactByID is signInContact for a contact named by id.

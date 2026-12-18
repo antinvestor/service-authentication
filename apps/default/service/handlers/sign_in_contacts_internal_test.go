@@ -2,11 +2,13 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"testing"
 
 	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
+	client "github.com/ory/hydra-client-go/v25"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -78,6 +80,23 @@ func (firstLogins) GetByID(_ context.Context, id string) (*models.Login, error) 
 	return login, nil
 }
 
+// errStoreStopped ends a remember-me sign-in once it reaches storage.
+var errStoreStopped = errors.New("storage reached")
+
+// rememberedLogins holds the login event a remember-me cookie names.
+type rememberedLogins struct {
+	repository.LoginEventRepository
+	event *models.LoginEvent
+}
+
+func (r rememberedLogins) GetByID(_ context.Context, _ string) (*models.LoginEvent, error) {
+	return r.event, nil
+}
+
+func (rememberedLogins) Create(_ context.Context, _ *models.LoginEvent) error {
+	return errStoreStopped
+}
+
 func linkedContact(t *testing.T, detail string, verified bool, source string) *profilev1.ContactObject {
 	t.Helper()
 	c := &profilev1.ContactObject{Id: "c-" + detail, Detail: detail, Verified: verified}
@@ -111,7 +130,10 @@ func TestSignInUsesOnlyContactsWhoseLinkWasProven(t *testing.T) {
 		noMatch      bool
 		wantSignedIn bool
 	}{
-		{name: "verified", verified: true, source: "unproven", wantSignedIn: true},
+		{name: "verified, from a profile service without link sources", verified: true, wantSignedIn: true},
+		{name: "verified, without link sources, strict", verified: true, strictLegacy: true, wantSignedIn: true},
+		{name: "verified does not make an unknown link usable", verified: true, source: "unproven"},
+		{name: "verified does not make a pending link usable", verified: true, source: "pending"},
 		{name: "linked by a service", source: contactLinkedByService, wantSignedIn: true},
 		{name: "linked after verification", source: contactLinkedAfterVerification, wantSignedIn: true},
 		{name: "profile service without link sources", wantSignedIn: true},
@@ -119,7 +141,7 @@ func TestSignInUsesOnlyContactsWhoseLinkWasProven(t *testing.T) {
 		{name: "legacy link, strict", source: contactLinkedBeforeSources, strictLegacy: true},
 		{name: "no link source, strict", strictLegacy: true},
 		{name: "verified legacy link, strict", verified: true, source: contactLinkedBeforeSources,
-			strictLegacy: true, wantSignedIn: true},
+			strictLegacy: true},
 		{name: "pending link", source: "pending"},
 		{name: "unknown link source", source: "unproven"},
 		{name: "profile without the contact", source: contactLinkedByService, noMatch: true},
@@ -193,6 +215,26 @@ func TestSignInUsesOnlyContactsWhoseLinkWasProven(t *testing.T) {
 				}
 				assert.Equal(t, "p1", profileID)
 				assert.Equal(t, wantContact, contactID)
+			})
+
+			t.Run("remember-me and session reuse", func(t *testing.T) {
+				h := signInServer(profile, tc.strictLegacy, nil)
+				h.loginEventRepo = rememberedLogins{event: &models.LoginEvent{
+					ClientID: "client-1", ProfileID: "p1", ContactID: wantContact,
+				}}
+				loginReq := client.NewOAuth2LoginRequestWithDefaults()
+				loginReq.SetClient(client.OAuth2Client{ClientId: client.PtrString("client-1")})
+				_, err := h.attemptRememberMeLogin(t.Context(), httptest.NewRequest("GET", "/s/login", nil),
+					"challenge", loginReq, "old-event")
+				skipErr := h.recheckSignInLink(t.Context(), "p1", wantContact)
+				if !tc.wantSignedIn {
+					require.ErrorIs(t, err, errContactNotUsableForSignIn)
+					require.ErrorIs(t, skipErr, errContactNotUsableForSignIn)
+					return
+				}
+				require.NoError(t, skipErr)
+				// Past the check, the reuse goes on to store a new event.
+				require.ErrorIs(t, err, errStoreStopped)
 			})
 
 			t.Run("code sign-in", func(t *testing.T) {
