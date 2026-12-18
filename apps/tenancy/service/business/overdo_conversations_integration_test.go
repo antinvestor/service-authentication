@@ -58,8 +58,9 @@ var overdoNewAccounts = map[string]struct {
 		profileID: "dcinh94pf2tc541s3750",
 		audiences: []string{"https://api.stawi.org/notification", "https://api.stawi.org/trustage"},
 		grants: map[grantKey][]string{
-			{"service_notification", models.AuthorizationScopePartitionOnly, stawiAppPartition}: {"notification_send"},
-			{"service_notification", models.AuthorizationScopePartitionOnly, ""}:                {"template_manage"},
+			{"service_notification", models.AuthorizationScopePartitionOnly, stawiAppPartition}: {
+				"notification_send", "template_manage",
+			},
 			{"service_trustage", models.AuthorizationScopePartitionOnly, ""}: {
 				"event_ingest", "workflow_manage", "workflow_view",
 			},
@@ -253,7 +254,7 @@ func (s *BusinessTestSuite) assertOnlyOverdoRowsChanged(before, after map[string
 		_, id, _ := strings.Cut(key, "/")
 		s.True(strings.HasPrefix(id, overdoIDPrefix), "unexpected new row %s", key)
 	}
-	s.Equal(35, added)
+	s.Equal(34, added)
 }
 
 func (s *BusinessTestSuite) reconcileOverdoAccount(

@@ -9,10 +9,9 @@
 --
 --   service_overdo (client service-overdo)
 --     Stawi partition, service_notification: notification_send (replies and
---       check-ins go to people in the Stawi app).
---     Root partition, service_notification: template_manage. Setup saves the
---       templates under the account's own partition; a send in the Stawi
---       partition falls back to the root partition's templates.
+--       check-ins go to people in the Stawi app) and template_manage (setup
+--       saves Overdo's templates in the partition they are sent in; the shared
+--       templates at the root stay out of its reach).
 --     Root partition, service_trustage: event_ingest, workflow_manage,
 --       workflow_view. Workflows and their events belong to the account's own
 --       partition.
@@ -136,7 +135,6 @@ FROM service_account_authorization_policies p
 JOIN service_accounts sa ON sa.id = p.service_account_id
 JOIN (VALUES
     ('dcinh94pf2tc541s3770', 'dcinh94pf2tc541s374g', 'service-overdo', 'service_notification', '9bsv0s0hijjg02qk7l1g'),
-    ('dcinh94pf2tc541s377g', 'dcinh94pf2tc541s374g', 'service-overdo', 'service_notification', ''),
     ('dcinh94pf2tc541s3780', 'dcinh94pf2tc541s374g', 'service-overdo', 'service_trustage', ''),
     ('dcinh94pf2tc541s37e0', 'dcinh94pf2tc541s37bg', 'bot-overdo', 'service_chat', '9bsv0s0hijjg02qk7l1g'),
     ('dcinh94pf2tc541s37eg', 'dcinh94pf2tc541s37bg', 'bot-overdo', 'service_notification', '9bsv0s0hijjg02qk7l1g'),
@@ -157,7 +155,7 @@ WITH added AS (
     JOIN service_accounts sa ON sa.id = p.service_account_id
     JOIN (VALUES
         ('dcinh94pf2tc541s378g', 'dcinh94pf2tc541s374g', 'service-overdo', 'service_notification', '9bsv0s0hijjg02qk7l1g', 'notification_send'),
-        ('dcinh94pf2tc541s3790', 'dcinh94pf2tc541s374g', 'service-overdo', 'service_notification', '', 'template_manage'),
+        ('dcinh94pf2tc541s3790', 'dcinh94pf2tc541s374g', 'service-overdo', 'service_notification', '9bsv0s0hijjg02qk7l1g', 'template_manage'),
         ('dcinh94pf2tc541s379g', 'dcinh94pf2tc541s374g', 'service-overdo', 'service_trustage', '', 'event_ingest'),
         ('dcinh94pf2tc541s37a0', 'dcinh94pf2tc541s374g', 'service-overdo', 'service_trustage', '', 'workflow_manage'),
         ('dcinh94pf2tc541s37ag', 'dcinh94pf2tc541s374g', 'service-overdo', 'service_trustage', '', 'workflow_view'),
