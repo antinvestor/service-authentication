@@ -16,8 +16,12 @@ package events
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
+	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/stretchr/testify/suite"
 )
@@ -117,28 +121,28 @@ func (s *AuthzTupleTestSuite) TestTupleWriteEvent_Validate_WrongType() {
 // --- TupleDeleteEvent ---
 
 func (s *AuthzTupleTestSuite) TestTupleDeleteEvent_Name() {
-	e := NewTupleDeleteEventHandler(nil)
+	e := NewTupleDeleteEventHandler(nil, nil)
 	s.Equal(EventKeyAuthzTupleDelete, e.Name())
 }
 
 func (s *AuthzTupleTestSuite) TestTupleDeleteEvent_PayloadType() {
-	e := NewTupleDeleteEventHandler(nil)
+	e := NewTupleDeleteEventHandler(nil, nil)
 	s.IsType(&TuplePayload{}, e.PayloadType())
 }
 
 func (s *AuthzTupleTestSuite) TestTupleDeleteEvent_Validate_Valid() {
-	e := NewTupleDeleteEventHandler(nil)
+	e := NewTupleDeleteEventHandler(nil, nil)
 	p := &TuplePayload{Tuples: []TupleData{{ObjectNamespace: "ns"}}}
 	s.NoError(e.Validate(context.Background(), p))
 }
 
 func (s *AuthzTupleTestSuite) TestTupleDeleteEvent_Validate_Empty() {
-	e := NewTupleDeleteEventHandler(nil)
+	e := NewTupleDeleteEventHandler(nil, nil)
 	s.Error(e.Validate(context.Background(), &TuplePayload{}))
 }
 
 func (s *AuthzTupleTestSuite) TestTupleDeleteEvent_Validate_WrongType() {
-	e := NewTupleDeleteEventHandler(nil)
+	e := NewTupleDeleteEventHandler(nil, nil)
 	s.Error(e.Validate(context.Background(), 42))
 }
 
@@ -174,4 +178,23 @@ func (s *AuthzTupleTestSuite) TestRoundtrip_TuplesToPayloadToTuples() {
 
 func TestAuthzTuple(t *testing.T) {
 	suite.Run(t, new(AuthzTupleTestSuite))
+}
+
+// During a rollout a pod of the previous release may take a delete that asks
+// for a resync: it reads the same tuples and ignores the key.
+func (s *AuthzTupleTestSuite) TestDeleteAndResyncPayload_ReadableByAnOlderRelease() {
+	access := &models.Access{ProfileID: "person", BaseModel: data.BaseModel{TenantID: "t", PartitionID: "p"}}
+	tuples := []security.RelationTuple{authz.BuildAccessTuple("t/p", access.ProfileID)}
+	raw, err := json.Marshal(DeleteAndResyncPayload(access, tuples))
+	s.Require().NoError(err)
+
+	var older struct {
+		Tuples []TupleData `json:"tuples"`
+	}
+	s.Require().NoError(json.Unmarshal(raw, &older))
+	s.Equal(tuples, payloadToTuples(&TuplePayload{Tuples: older.Tuples}))
+
+	var current TuplePayload
+	s.Require().NoError(json.Unmarshal(raw, &current))
+	s.Equal(&AccessKey{PartitionID: "p", ProfileID: "person"}, current.Resync)
 }

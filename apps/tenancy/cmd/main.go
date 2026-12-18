@@ -194,6 +194,8 @@ func main() {
 	if err != nil {
 		util.Log(ctx).WithError(err).Fatal("could not set up the connect server")
 	}
+	accessSync := events.NewAuthzAccessSync(
+		partSrv.AccessRepo, partSrv.AccessRoleRepo, partSrv.PartitionRoleRepo, partSrv.ServiceNamespaceRepo, auth)
 	serviceOptions := []frame.Option{
 		frame.WithHTTPHandler(connectHandler),
 		frame.WithRegisterEvents(
@@ -214,9 +216,9 @@ func main() {
 				auth,
 			),
 			policySync,
-			events.NewAuthzAccessSyncEventHandler(partSrv.AccessRepo, partSrv.AccessRoleRepo, partSrv.PartitionRoleRepo, partSrv.ServiceNamespaceRepo, auth),
+			accessSync,
 			events.NewTupleWriteEventHandler(auth),
-			events.NewTupleDeleteEventHandler(auth),
+			events.NewTupleDeleteEventHandler(auth, accessSync),
 			events.NewPartitionUpdatedEventHandler(),
 			business.NewServiceAccountProfileAuditEventHandler(
 				partSrv.ServiceAccountRepo,

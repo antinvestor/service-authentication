@@ -69,6 +69,12 @@ type PageRepository interface {
 type AccessRepository interface {
 	datastore.BaseRepository[*models.Access]
 	GetByPartitionAndProfile(ctx context.Context, partitionID string, profile string) (*models.Access, error)
+	// GetLiveFromPrimary is GetByPartitionAndProfile read from the primary: it
+	// sees an access another process has just created or removed.
+	GetLiveFromPrimary(ctx context.Context, partitionID, profileID string) (*models.Access, error)
+	// GetIncludingRemoved reads the access from the primary, soft-deleted or
+	// not.
+	GetIncludingRemoved(ctx context.Context, accessID string) (*models.Access, error)
 	ListByPartition(ctx context.Context, partitionID string) ([]*models.Access, error)
 	ListByProfileID(ctx context.Context, profileID string) ([]*models.Access, error)
 	// RolesVersion reads the access's roles_version from the primary.

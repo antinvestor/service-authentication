@@ -19,6 +19,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
+
 	"github.com/pitabwire/frame/v3/events"
 	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/util"
@@ -42,6 +44,27 @@ type TupleData struct {
 // TuplePayload is the event payload carrying tuples to write or delete.
 type TuplePayload struct {
 	Tuples []TupleData `json:"tuples"`
+	// Resync, on a delete, names whose access to sync once the tuples are
+	// gone. Events queued before this field existed lack it, and a handler
+	// that does not know it only deletes.
+	Resync *AccessKey `json:"resync,omitempty"`
+}
+
+// AccessKey names a person's access to a partition the way its tuples do:
+// whichever access record is the live one.
+type AccessKey struct {
+	PartitionID string `json:"partition_id"`
+	ProfileID   string `json:"profile_id"`
+}
+
+// DeleteAndResyncPayload deletes tuples of the access, then syncs the access
+// its profile has to the partition by then. Tuples are keyed by profile and
+// partition, so a delete that arrives late can hit what the person was given
+// again in the meantime; the sync writes that back.
+func DeleteAndResyncPayload(access *models.Access, tuples []security.RelationTuple) *TuplePayload {
+	payload := TuplesToPayload(tuples)
+	payload.Resync = &AccessKey{PartitionID: access.PartitionID, ProfileID: access.ProfileID}
+	return payload
 }
 
 // TuplesToPayload converts security.RelationTuples to a TuplePayload for event emission.
@@ -118,10 +141,13 @@ func (e *TupleWriteEvent) Execute(ctx context.Context, payload any) error {
 
 type TupleDeleteEvent struct {
 	authorizer security.Authorizer
+	accessSync *AuthzAccessSyncEvent
 }
 
-func NewTupleDeleteEventHandler(auth security.Authorizer) events.EventI {
-	return &TupleDeleteEvent{authorizer: auth}
+// NewTupleDeleteEventHandler deletes tuples; accessSync syncs the access a
+// payload names in Resync.
+func NewTupleDeleteEventHandler(auth security.Authorizer, accessSync *AuthzAccessSyncEvent) events.EventI {
+	return &TupleDeleteEvent{authorizer: auth, accessSync: accessSync}
 }
 
 func (e *TupleDeleteEvent) Name() string {
@@ -153,5 +179,15 @@ func (e *TupleDeleteEvent) Execute(ctx context.Context, payload any) error {
 
 	util.Log(ctx).WithField("count", len(tuples)).Debug("deleting authorization tuples")
 
-	return writeTupleChunks(ctx, e.Name(), tuples, e.authorizer.DeleteTuples)
+	if err := writeTupleChunks(ctx, e.Name(), tuples, e.authorizer.DeleteTuples); err != nil {
+		return err
+	}
+	if p.Resync == nil {
+		return nil
+	}
+	// An error redelivers the event: deleting again and syncing again is safe.
+	if e.accessSync == nil {
+		return errors.New("tuple delete asks for an access sync, but none is configured")
+	}
+	return e.accessSync.SyncLiveAccess(ctx, p.Resync.PartitionID, p.Resync.ProfileID)
 }

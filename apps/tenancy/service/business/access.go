@@ -234,7 +234,8 @@ func (ab *accessBusiness) RemoveAccessGuarded(
 		for _, role := range held {
 			tuples = append(tuples, authz.BuildRoleTuples(tenancyPath, access.ProfileID, role, namespaces)...)
 		}
-		if emitErr := ab.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); emitErr != nil {
+		if emitErr := ab.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete,
+			events.DeleteAndResyncPayload(access, tuples)); emitErr != nil {
 			util.Log(ctx).WithError(emitErr).Warn("failed to emit authorization tuple delete event")
 		}
 	}
@@ -406,7 +407,8 @@ func (ab *accessBusiness) RemoveAccessRoleGuarded(
 		return nil
 	}
 	tuples := RemovedRoleTuples(access, []string{removed}, kept, ab.registeredNamespaces(ctx))
-	if emitErr := ab.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); emitErr != nil {
+	if emitErr := ab.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete,
+		events.DeleteAndResyncPayload(access, tuples)); emitErr != nil {
 		util.Log(ctx).WithError(emitErr).Warn("failed to emit authorization tuple delete event")
 	}
 	return nil

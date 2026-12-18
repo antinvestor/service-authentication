@@ -525,8 +525,8 @@ func (pb *partitionBusiness) ListPartitionRoles(
 // over, but Keto tuples are keyed by role name. A sync that read the old grant
 // sees the bump and runs again: it keeps the name's tuples if the holder was
 // granted the new role by then, and deletes them if not. The tuple delete
-// queued here can still land after such a new grant; the re-sync queued with
-// it, or the holder's next one, writes the tuples again.
+// queued here can land after such a new grant; it syncs the holder once it has
+// deleted, which writes the tuples again.
 func (pb *partitionBusiness) RemovePartitionRole(
 	ctx context.Context,
 	request *tenancyv1.RemovePartitionRoleRequest,
@@ -553,7 +553,8 @@ func (pb *partitionBusiness) RemovePartitionRole(
 		// (reviewer, say) yields nothing here: the access sync deletes its
 		// namespace tuples.
 		if tuples := authz.BuildRoleTuples(path, holder.ProfileID, roles[0].Name, nil); len(tuples) > 0 {
-			if emitErr := pb.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete, events.TuplesToPayload(tuples)); emitErr != nil {
+			if emitErr := pb.eventsMan.Emit(ctx, events.EventKeyAuthzTupleDelete,
+				events.DeleteAndResyncPayload(holder, tuples)); emitErr != nil {
 				util.Log(ctx).WithError(emitErr).WithField("access_id", holder.GetID()).Warn("failed to emit removed role tuple delete")
 			}
 		}
