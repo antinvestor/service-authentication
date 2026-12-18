@@ -12,6 +12,7 @@ import (
 	client "github.com/ory/hydra-client-go/v25"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/antinvestor/service-authentication/apps/default/service/models"
 	"github.com/antinvestor/service-authentication/apps/default/service/repository"
@@ -21,12 +22,23 @@ import (
 // keeps the events stored after it.
 type sessionLoginEvents struct {
 	repository.LoginEventRepository
-	session *models.LoginEvent
-	stored  *[]*models.LoginEvent
+	session         *models.LoginEvent
+	stored          *[]*models.LoginEvent
+	mostRecentAsked *bool
 }
 
 func (s sessionLoginEvents) GetByOauth2SessionID(_ context.Context, _ string) (*models.LoginEvent, error) {
+	if s.session == nil {
+		return nil, gorm.ErrRecordNotFound
+	}
 	return s.session, nil
+}
+
+// GetMostRecentByProfileID answers with another login event of the
+// profile, signed in through another contact.
+func (s sessionLoginEvents) GetMostRecentByProfileID(_ context.Context, profileID string) (*models.LoginEvent, error) {
+	*s.mostRecentAsked = true
+	return &models.LoginEvent{ClientID: "client-1", ProfileID: profileID, ContactID: "c-other"}, nil
 }
 
 func (s sessionLoginEvents) Create(_ context.Context, evt *models.LoginEvent) error {
@@ -53,9 +65,11 @@ func (unreachableDevices) Create(_ context.Context, _ *devicev1.CreateRequest) (
 }
 
 // TestResumedSessionsRecheckTheirContact: a login Hydra skips resumes its
-// session only while the session's contact may still sign the profile in.
+// session only while the contact of the session's own login event may still
+// sign the profile in. Another login event of the profile is never used.
 // With no contact recorded, any usable contact on the profile will do, and
-// an unusable contact ahead of a usable one does not refuse it.
+// an unusable contact ahead of a usable one does not refuse it; while legacy
+// links are refused, a profile that still holds one is refused.
 func TestResumedSessionsRecheckTheirContact(t *testing.T) {
 	const firstEmail = "first@sign-in.testing.com"
 	testCases := []struct {
@@ -63,6 +77,7 @@ func TestResumedSessionsRecheckTheirContact(t *testing.T) {
 		first, second  string
 		strict         bool
 		sessionContact string
+		noSession      bool
 		wantResumed    bool
 	}{
 		{name: "session contact proven", first: contactLinkedAfterVerification,
@@ -77,8 +92,14 @@ func TestResumedSessionsRecheckTheirContact(t *testing.T) {
 			second: contactLinkedAfterVerification, sessionContact: "c-gone"},
 		{name: "no session contact, first unusable, second usable", first: "pending",
 			second: contactLinkedAfterVerification, strict: true, wantResumed: true},
-		{name: "no session contact, first legacy, second proven", first: contactLinkedBeforeSources,
-			second: contactLinkedByService, strict: true, wantResumed: true},
+		{name: "no session contact, first legacy, second proven, legacy links refused",
+			first: contactLinkedBeforeSources, second: contactLinkedByService, strict: true},
+		{name: "no session contact, first legacy, second proven, legacy links sign in",
+			first: contactLinkedBeforeSources, second: contactLinkedByService, wantResumed: true},
+		{name: "no login event for the session, legacy link held", first: contactLinkedAfterVerification,
+			second: contactLinkedBeforeSources, strict: true, noSession: true},
+		{name: "no login event for the session, all proven", first: contactLinkedAfterVerification,
+			second: contactLinkedByService, strict: true, noSession: true, wantResumed: true},
 		{name: "no session contact, none usable", first: "pending",
 			second: contactLinkedBeforeSources, strict: true},
 	}
@@ -95,15 +116,20 @@ func TestResumedSessionsRecheckTheirContact(t *testing.T) {
 			h := signInServer(profile, tc.strict, nil)
 			h.loginRepo = sessionLogins{}
 			h.deviceCli = unreachableDevices{}
-			session := &models.LoginEvent{ClientID: "client-1", ProfileID: "p1", ContactID: tc.sessionContact}
-			session.TenantID, session.PartitionID = "t1", "pt1"
-			h.loginEventRepo = sessionLoginEvents{session: session, stored: &stored}
+			var session *models.LoginEvent
+			if !tc.noSession {
+				session = &models.LoginEvent{ClientID: "client-1", ProfileID: "p1", ContactID: tc.sessionContact}
+				session.TenantID, session.PartitionID = "t1", "pt1"
+			}
+			mostRecentAsked := false
+			h.loginEventRepo = sessionLoginEvents{session: session, stored: &stored, mostRecentAsked: &mostRecentAsked}
 			loginReq := client.NewOAuth2LoginRequestWithDefaults()
 			loginReq.SetClient(client.OAuth2Client{ClientId: client.PtrString("client-1")})
 			loginReq.SetSessionId("hydra-session")
 
 			resumed, err := h.resumeSkippedLogin(t.Context(), httptest.NewRequest("GET", "/s/login", nil),
 				loginReq, "challenge", "p1")
+			assert.False(t, mostRecentAsked, "another login event of the profile was used")
 			if !tc.wantResumed {
 				require.ErrorIs(t, err, errContactNotUsableForSignIn)
 				assert.Nil(t, resumed)

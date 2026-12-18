@@ -550,6 +550,8 @@ func (h *AuthServer) ensureLoginEventForSkippedLogin(
 	return newLoginEvent, nil
 }
 
+// resolveExistingSkippedLoginEvent finds the login event of the Hydra login
+// session being resumed, or nil when it has none.
 func (h *AuthServer) resolveExistingSkippedLoginEvent(
 	ctx context.Context,
 	oauth2SessionID string,
@@ -583,21 +585,9 @@ func (h *AuthServer) resolveExistingSkippedLoginEvent(
 		}
 	}
 
-	recent, err := h.loginEventRepo.GetMostRecentByProfileID(ctx, subjectID)
-	if err != nil {
-		if !data.ErrorIsNoRows(err) {
-			return nil, fmt.Errorf("failed to resolve login event by profile_id: %w", err)
-		}
-		return sessionSeed, nil
-	}
-	if recent == nil {
-		return sessionSeed, nil
-	}
-	if recent.ProfileID != "" && recent.ProfileID != subjectID {
-		return nil, fmt.Errorf("recent login event subject mismatch")
-	}
-
-	return recent, nil
+	// Only the session's own login event is resumed: another event of the
+	// profile may carry a contact this session never signed in with.
+	return sessionSeed, nil
 }
 
 func (h *AuthServer) resolveSkippedLoginRecord(

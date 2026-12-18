@@ -53,6 +53,17 @@ func contactUsableForSignIn(c *profilev1.ContactObject, requireVerifiedLegacy bo
 	}
 }
 
+// legacyLink reports whether c's link was made before link sources were
+// recorded and never proven: a legacy link, or an unverified contact from a
+// profile service that does not report sources.
+func legacyLink(c *profilev1.ContactObject) bool {
+	source, reported := c.GetExtra().AsMap()[contactLinkSourceKey].(string)
+	if !reported {
+		return !c.GetVerified()
+	}
+	return source == contactLinkedBeforeSources
+}
+
 // signInContact finds detail on profile and checks it may sign the profile
 // in. A profile that holds no such contact, or whose contact may not sign
 // it in, is refused with errContactNotUsableForSignIn.
@@ -82,14 +93,23 @@ func (h *AuthServer) recheckSignInLink(ctx context.Context, profileID, contactID
 }
 
 // anyUsableContact refuses a profile none of whose contacts may sign it in.
+// While legacy links are refused, a profile that still holds one is refused
+// too: with no contact recorded, the session may have come through it.
 func (h *AuthServer) anyUsableContact(profile *profilev1.ProfileObject) error {
 	requireVerified := h.config != nil && h.config.SignInRequireVerifiedLegacyContacts
+	usable := false
 	for _, c := range profile.GetContacts() {
+		if requireVerified && legacyLink(c) {
+			return errContactNotUsableForSignIn
+		}
 		if contactUsableForSignIn(c, requireVerified) {
-			return nil
+			usable = true
 		}
 	}
-	return errContactNotUsableForSignIn
+	if !usable {
+		return errContactNotUsableForSignIn
+	}
+	return nil
 }
 
 // signInContactByID is signInContact for a contact named by id.
