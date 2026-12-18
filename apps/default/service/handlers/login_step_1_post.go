@@ -129,15 +129,16 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 				return nil
 			}
 
-			// Find matching contactDetail ID
+			// Find matching contactDetail ID. A profile whose contact may
+			// not sign it in is answered exactly like a new contact, so the
+			// answer reveals nothing; after the code is checked, sign-in to
+			// that profile is still refused (verifyProfileLogin).
 			profileContact, usableErr := h.signInContact(existingProfile, contactDetail)
 			if usableErr != nil {
 				log.WithField("profile_id", existingProfile.GetId()).
-					Warn("sign-in refused: contact not usable for sign-in")
-				http.Redirect(rw, req, internalRedirectLinkToSignIn+"&error="+loginErrorAccountNotAllowed, http.StatusSeeOther)
-				return nil
-			}
-			if profileContact != nil {
+					Warn("contact not usable for sign-in: answered as a new contact")
+				existingProfile = nil
+			} else {
 				contactID = profileContact.GetId()
 				contactType = profileContact.GetType()
 			}

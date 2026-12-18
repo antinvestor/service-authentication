@@ -46,21 +46,38 @@ func contactUsableForSignIn(c *profilev1.ContactObject, requireVerifiedLegacy bo
 }
 
 // signInContact finds detail on profile and checks it may sign the profile
-// in. It returns nil, nil when the profile holds no such contact.
+// in. A profile that holds no such contact, or whose contact may not sign
+// it in, is refused with errContactNotUsableForSignIn.
 func (h *AuthServer) signInContact(profile *profilev1.ProfileObject, detail string) (*profilev1.ContactObject, error) {
-	if profile == nil {
-		return nil, nil
-	}
 	detail = strings.TrimSpace(detail)
+	return h.usableContact(profile, func(c *profilev1.ContactObject) bool {
+		return strings.EqualFold(detail, strings.TrimSpace(c.GetDetail()))
+	})
+}
+
+// signInContactByID is signInContact for a contact named by id.
+func (h *AuthServer) signInContactByID(profile *profilev1.ProfileObject, contactID string) (*profilev1.ContactObject, error) {
+	return h.usableContact(profile, func(c *profilev1.ContactObject) bool {
+		return contactID != "" && c.GetId() == contactID
+	})
+}
+
+func (h *AuthServer) usableContact(
+	profile *profilev1.ProfileObject,
+	matches func(*profilev1.ContactObject) bool,
+) (*profilev1.ContactObject, error) {
+	if profile == nil {
+		return nil, errContactNotUsableForSignIn
+	}
+	requireVerified := h.config != nil && h.config.SignInRequireVerifiedLegacyContacts
 	for _, c := range profile.GetContacts() {
-		if !strings.EqualFold(detail, strings.TrimSpace(c.GetDetail())) {
+		if !matches(c) {
 			continue
 		}
-		requireVerified := h.config != nil && h.config.SignInRequireVerifiedLegacyContacts
 		if !contactUsableForSignIn(c, requireVerified) {
 			return nil, errContactNotUsableForSignIn
 		}
 		return c, nil
 	}
-	return nil, nil
+	return nil, errContactNotUsableForSignIn
 }

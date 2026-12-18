@@ -636,7 +636,11 @@ func (h *AuthServer) findContactIDForProfile(ctx context.Context, profileID, con
 	if profile.GetType() == profilev1.ProfileType_BOT {
 		return "", fmt.Errorf("bot accounts cannot log in through native credentials")
 	}
-	return contactIDFromProfile(profile, contact), nil
+	matched, err := h.signInContact(profile, contact)
+	if err != nil {
+		return "", err
+	}
+	return matched.GetId(), nil
 }
 
 func contactIDFromProfile(profile *profilev1.ProfileObject, contact string) string {

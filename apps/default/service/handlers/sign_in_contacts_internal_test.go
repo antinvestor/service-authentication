@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"net/http/httptest"
 	"testing"
 
 	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
@@ -11,32 +12,70 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	aconfig "github.com/antinvestor/service-authentication/apps/default/config"
+	"github.com/antinvestor/service-authentication/apps/default/service/handlers/providers"
 	"github.com/antinvestor/service-authentication/apps/default/service/models"
 	"github.com/antinvestor/service-authentication/apps/default/service/nativecredentials"
 	"github.com/antinvestor/service-authentication/apps/default/service/repository"
 )
 
-// lookupOnlyProfiles answers GetByContact with a fixed profile.
-type lookupOnlyProfiles struct {
+const signInEmail = "person@sign-in.testing.com"
+
+// oneProfile is a profile service holding a single profile: every lookup,
+// creation or contact creation answers with it, as the profile service does
+// for a contact that already belongs to that profile.
+type oneProfile struct {
 	profilev1connect.ProfileServiceClient
 	profile *profilev1.ProfileObject
 }
 
-func (l lookupOnlyProfiles) GetByContact(
+func (o oneProfile) GetByContact(
 	_ context.Context, _ *profilev1.GetByContactRequest,
 ) (*profilev1.GetByContactResponse, error) {
-	return &profilev1.GetByContactResponse{Data: l.profile}, nil
+	return &profilev1.GetByContactResponse{Data: o.profile}, nil
 }
 
-// noExternalIdentities has no linked external identity.
-type noExternalIdentities struct {
+func (o oneProfile) GetById(_ context.Context, _ *profilev1.GetByIdRequest) (*profilev1.GetByIdResponse, error) {
+	return &profilev1.GetByIdResponse{Data: o.profile}, nil
+}
+
+func (o oneProfile) Create(_ context.Context, _ *profilev1.CreateRequest) (*profilev1.CreateResponse, error) {
+	return &profilev1.CreateResponse{Data: o.profile}, nil
+}
+
+func (o oneProfile) CreateContact(
+	_ context.Context, _ *profilev1.CreateContactRequest,
+) (*profilev1.CreateContactResponse, error) {
+	return &profilev1.CreateContactResponse{Data: &profilev1.ContactObject{Id: "c-" + signInEmail, Detail: signInEmail}}, nil
+}
+
+func (o oneProfile) CheckVerification(
+	_ context.Context, r *profilev1.CheckVerificationRequest,
+) (*profilev1.CheckVerificationResponse, error) {
+	return &profilev1.CheckVerificationResponse{Id: r.GetId(), Success: true, CheckAttempts: 1}, nil
+}
+
+// externalIdentities holds at most one linked external identity.
+type externalIdentities struct {
 	repository.ExternalIdentityRepository
+	linked *models.ExternalIdentity
 }
 
-func (noExternalIdentities) GetByProviderSubject(
+func (e externalIdentities) GetByProviderSubject(
 	_ context.Context, _, _ string,
 ) (*models.ExternalIdentity, error) {
-	return nil, nil
+	return e.linked, nil
+}
+
+// firstLogins answers every login lookup with a login that has no profile
+// yet, as on a first sign-in by code.
+type firstLogins struct {
+	repository.LoginRepository
+}
+
+func (firstLogins) GetByID(_ context.Context, id string) (*models.Login, error) {
+	login := &models.Login{}
+	login.ID = id
+	return login, nil
 }
 
 func linkedContact(t *testing.T, detail string, verified bool, source string) *profilev1.ContactObject {
@@ -50,17 +89,26 @@ func linkedContact(t *testing.T, detail string, verified bool, source string) *p
 	return c
 }
 
+func signInServer(profile *profilev1.ProfileObject, strict bool, linked *models.ExternalIdentity) *AuthServer {
+	return &AuthServer{
+		config:               &aconfig.AuthenticationConfig{SignInRequireVerifiedLegacyContacts: strict},
+		profileCli:           oneProfile{profile: profile},
+		externalIdentityRepo: externalIdentities{linked: linked},
+		loginRepo:            firstLogins{},
+	}
+}
+
 // TestSignInUsesOnlyContactsWhoseLinkWasProven: a contact a person linked
-// without proving control of it never signs its profile in; verified and
-// service-linked contacts do, and links made before sources were recorded
-// do unless the stricter setting is on.
+// without proving control of it, or a profile that holds no matching
+// contact, never signs that profile in, on any sign-in path. Code paths
+// answer such a contact exactly like a new one and refuse after the code.
 func TestSignInUsesOnlyContactsWhoseLinkWasProven(t *testing.T) {
-	const email = "person@sign-in.testing.com"
 	testCases := []struct {
 		name         string
 		verified     bool
 		source       string
 		strictLegacy bool
+		noMatch      bool
 		wantSignedIn bool
 	}{
 		{name: "verified", verified: true, source: "unproven", wantSignedIn: true},
@@ -72,37 +120,97 @@ func TestSignInUsesOnlyContactsWhoseLinkWasProven(t *testing.T) {
 		{name: "no link source, strict", strictLegacy: true},
 		{name: "verified legacy link, strict", verified: true, source: contactLinkedBeforeSources,
 			strictLegacy: true, wantSignedIn: true},
+		{name: "pending link", source: "pending"},
 		{name: "unknown link source", source: "unproven"},
+		{name: "profile without the contact", source: contactLinkedByService, noMatch: true},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			detail := signInEmail
+			if tc.noMatch {
+				detail = "someone-else@sign-in.testing.com"
+			}
 			profile := &profilev1.ProfileObject{
 				Id:       "p1",
 				Type:     profilev1.ProfileType_PERSON,
-				Contacts: []*profilev1.ContactObject{linkedContact(t, email, tc.verified, tc.source)},
+				Contacts: []*profilev1.ContactObject{linkedContact(t, detail, tc.verified, tc.source)},
 			}
-			h := &AuthServer{
-				config:     &aconfig.AuthenticationConfig{SignInRequireVerifiedLegacyContacts: tc.strictLegacy},
-				profileCli: lookupOnlyProfiles{profile: profile},
+			wantContact := "c-" + signInEmail
 
-				externalIdentityRepo: noExternalIdentities{},
-			}
-
-			contactID, profileID, _, _, err := h.fedcmResolveContact(t.Context(), email)
-			nativeProfile, nativeContact, nativeErr := h.resolveNativeProfile(t.Context(), &nativecredentials.Identity{
-				Provider: "google", Subject: "s1", Email: email, EmailVerified: true,
-			})
-			if tc.wantSignedIn {
+			t.Run("native sign-in", func(t *testing.T) {
+				h := signInServer(profile, tc.strictLegacy, nil)
+				profileID, contactID, err := h.resolveNativeProfile(t.Context(), &nativecredentials.Identity{
+					Provider: "google", Subject: "s1", Email: signInEmail, EmailVerified: true,
+				})
+				if !tc.wantSignedIn {
+					require.ErrorIs(t, err, errContactNotUsableForSignIn)
+					return
+				}
 				require.NoError(t, err)
 				assert.Equal(t, "p1", profileID)
-				assert.Equal(t, "c-"+email, contactID)
-				require.NoError(t, nativeErr)
-				assert.Equal(t, "p1", nativeProfile)
-				assert.Equal(t, "c-"+email, nativeContact)
-				return
+				assert.Equal(t, wantContact, contactID)
+			})
+
+			t.Run("native sign-in through a linked identity", func(t *testing.T) {
+				linked := &models.ExternalIdentity{ProfileID: "p1"}
+				h := signInServer(profile, tc.strictLegacy, linked)
+				profileID, contactID, err := h.resolveNativeProfile(t.Context(), &nativecredentials.Identity{
+					Provider: "google", Subject: "s1", Email: signInEmail, EmailVerified: true,
+				})
+				if !tc.wantSignedIn {
+					require.ErrorIs(t, err, errContactNotUsableForSignIn)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, "p1", profileID)
+				assert.Equal(t, wantContact, contactID)
+			})
+
+			if !tc.wantSignedIn {
+				// The accepted path goes on to store the attempt, which
+				// needs the database; the integration suite covers it.
+				t.Run("provider callback", func(t *testing.T) {
+					h := signInServer(profile, tc.strictLegacy, nil)
+					req := httptest.NewRequest("GET", "/callback", nil)
+					_, err := h.completeProviderLogin(t.Context(), req, &models.LoginEvent{},
+						&providers.AuthenticatedUser{Contact: signInEmail}, "google")
+					require.ErrorIs(t, err, errContactNotUsableForSignIn)
+				})
 			}
-			require.ErrorIs(t, err, errContactNotUsableForSignIn)
-			require.ErrorIs(t, nativeErr, errContactNotUsableForSignIn)
+
+			t.Run("FedCM", func(t *testing.T) {
+				h := signInServer(profile, tc.strictLegacy, nil)
+				contactID, profileID, _, _, err := h.fedcmResolveContact(t.Context(), signInEmail)
+				require.NoError(t, err, "the answer must not reveal anything")
+				if !tc.wantSignedIn {
+					assert.Empty(t, profileID, "answered like a new contact")
+					assert.Equal(t, wantContact, contactID)
+					_, err = h.fedcmCheckCode(t.Context(), &models.LoginEvent{
+						ContactID: contactID, VerificationID: "v1",
+					}, "123456")
+					require.ErrorIs(t, err, errContactNotUsableForSignIn)
+					return
+				}
+				assert.Equal(t, "p1", profileID)
+				assert.Equal(t, wantContact, contactID)
+			})
+
+			t.Run("code sign-in", func(t *testing.T) {
+				h := signInServer(profile, tc.strictLegacy, nil)
+				if tc.wantSignedIn {
+					_, err := h.signInContact(profile, signInEmail)
+					require.NoError(t, err)
+					return
+				}
+				// Step 1 answers it like a new contact; after the code the
+				// profile the contact belongs to is refused.
+				_, err := h.signInContact(profile, signInEmail)
+				require.ErrorIs(t, err, errContactNotUsableForSignIn)
+				_, err = h.verifyProfileLogin(t.Context(), &models.LoginEvent{
+					LoginID: "l1", ContactID: wantContact, VerificationID: "v1",
+				}, "123456")
+				require.ErrorIs(t, err, errContactNotUsableForSignIn)
+			})
 		})
 	}
 }
