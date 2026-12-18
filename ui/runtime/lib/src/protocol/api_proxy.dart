@@ -6,6 +6,7 @@ import 'package:antinvestor_auth_runtime/src/config/resolve_config.dart';
 import 'package:antinvestor_auth_runtime/src/errors/auth_error.dart';
 import 'package:antinvestor_auth_runtime/src/models/api_response.dart';
 import 'package:antinvestor_auth_runtime/src/models/token_set.dart';
+import 'package:antinvestor_auth_runtime/src/protocol/authenticated_socket.dart';
 import 'package:antinvestor_auth_runtime/src/protocol/dpop.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart' show MediaType;
@@ -38,13 +39,42 @@ abstract class TokenProvider {
 /// 3. On persistent 401, force a token refresh and retry once.
 /// 4. Map HTTP status to `AuthError(apiXxx)` codes on failure.
 class ApiProxy {
-  ApiProxy({http.Client? client}) : _client = client ?? http.Client();
+  ApiProxy({http.Client? client, SocketConnector? socketConnector})
+    : _client = client ?? http.Client(),
+      _connectSocket = socketConnector ?? defaultSocketConnector;
 
   final http.Client _client;
+  final SocketConnector _connectSocket;
 
   /// Performs an authenticated HTTP call. Returns an [ApiResponse] on
   /// success; throws [AuthError] otherwise.
   Future<ApiResponse> fetch(
+    ResolvedConfig cfg,
+    DpopContext ctx,
+    TokenProvider tp, {
+    required String path,
+    required String method,
+    Map<String, String>? headers,
+    Object? body,
+    Duration? timeout,
+  }) async => _successOrThrow(
+    await send(
+      cfg,
+      ctx,
+      tp,
+      path: path,
+      method: method,
+      headers: headers,
+      body: body,
+      timeout: timeout,
+    ),
+  );
+
+  /// Like [fetch], but returns the response whatever its status, for
+  /// protocols that put their own error in the body. Still refreshes the
+  /// token and retries once on a 401. Throws [AuthError] only when there is
+  /// no session or no response.
+  Future<ApiResponse> send(
     ResolvedConfig cfg,
     DpopContext ctx,
     TokenProvider tp, {
@@ -104,7 +134,7 @@ class ApiProxy {
         rememberNonce(ctx, url, res.headers);
       }
 
-      return _mapResponse(res);
+      return _toApiResponse(res);
     } on TimeoutException catch (err) {
       throw AuthError(
         AuthErrorCode.networkTimeout,
@@ -181,7 +211,7 @@ class ApiProxy {
       }
       final res = await http.Response.fromStream(streamed);
       rememberNonce(ctx, url, res.headers);
-      return _mapResponse(res);
+      return _successOrThrow(_toApiResponse(res));
     } on TimeoutException catch (err) {
       throw AuthError(
         AuthErrorCode.networkTimeout,
@@ -194,6 +224,85 @@ class ApiProxy {
       throw AuthError(
         AuthErrorCode.networkError,
         'upload network error $url',
+        cause: err,
+      );
+    }
+  }
+
+  /// Opens a two-way connection to [path] with the session's credentials.
+  ///
+  /// [path] may use `http`/`https`; it is dialled as `ws`/`wss`. A refused
+  /// handshake (401) refreshes the token and tries once more.
+  Future<AuthenticatedSocket> connect(
+    ResolvedConfig cfg,
+    DpopContext ctx,
+    TokenProvider tp, {
+    required String path,
+    Map<String, String>? headers,
+    Duration? pingInterval,
+    Duration? timeout,
+  }) async {
+    final url = _resolveUrl(cfg.apiBaseUrl, path);
+    final httpUri = Uri.parse(url);
+    final uri = httpUri.replace(
+      scheme: switch (httpUri.scheme) {
+        'https' => 'wss',
+        'http' => 'ws',
+        final other => other,
+      },
+    );
+
+    Future<AuthenticatedSocket> dial(TokenSnapshot snapshot) async {
+      final h = <String, String>{...?headers};
+      h['Authorization'] =
+          '${snapshot.tokenType.headerValue} '
+          '${snapshot.accessToken}';
+      if (snapshot.tokenType == TokenType.dpop) {
+        h['DPoP'] = await buildProof(
+          ctx,
+          htm: 'GET',
+          htu: url,
+          accessToken: snapshot.accessToken,
+        );
+      }
+      return _connectSocket(
+        uri,
+        headers: h,
+        timeout: timeout ?? cfg.apiTimeout,
+        pingInterval: pingInterval,
+      );
+    }
+
+    try {
+      try {
+        return await dial(await tp.ensureFresh());
+      } on SocketRefusedException catch (err) {
+        if (err.status != 401) rethrow;
+        final fresh = await tp.ensureFresh(force: true);
+        tp.onRefresh();
+        return await dial(fresh);
+      }
+    } on SocketRefusedException catch (err) {
+      final status = err.status;
+      throw AuthError(
+        status == null ? AuthErrorCode.networkError : _mapErrorCode(status),
+        'socket refused $url: ${status ?? err.message}',
+        cause: err,
+      );
+    } on TimeoutException catch (err) {
+      throw AuthError(
+        AuthErrorCode.networkTimeout,
+        'socket timeout $url',
+        cause: err,
+      );
+    } on AuthError {
+      rethrow;
+    } on UnsupportedError {
+      rethrow;
+    } catch (err) {
+      throw AuthError(
+        AuthErrorCode.networkError,
+        'socket network error $url',
         cause: err,
       );
     }
@@ -234,21 +343,20 @@ class ApiProxy {
     }
   }
 
-  ApiResponse _mapResponse(http.Response res) {
-    if (res.statusCode == 204) {
-      return ApiResponse(status: 204, headers: res.headers, body: Uint8List(0));
-    }
-    if (res.statusCode >= 200 && res.statusCode < 300) {
-      return ApiResponse(
-        status: res.statusCode,
-        headers: res.headers,
-        body: Uint8List.fromList(res.bodyBytes),
-      );
-    }
-    final code = _mapErrorCode(res.statusCode);
+  ApiResponse _toApiResponse(http.Response res) => ApiResponse(
+    status: res.statusCode,
+    headers: res.headers,
+    body: res.statusCode == 204
+        ? Uint8List(0)
+        : Uint8List.fromList(res.bodyBytes),
+  );
+
+  ApiResponse _successOrThrow(ApiResponse res) {
+    if (res.status >= 200 && res.status < 300) return res;
     throw AuthError(
-      code,
-      'API ${res.statusCode}: ${_truncate(res.body)}',
+      _mapErrorCode(res.status),
+      'API ${res.status}: '
+      '${_truncate(utf8.decode(res.body, allowMalformed: true))}',
       traceId: _headerIgnoreCase(res.headers, 'x-trace-id'),
     );
   }

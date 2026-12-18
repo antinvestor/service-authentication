@@ -19,7 +19,10 @@ import (
 	"strings"
 	"testing"
 
+	commonv1 "buf.build/gen/go/antinvestor/common/protocolbuffers/go/common/v1"
+	"github.com/antinvestor/service-authentication/apps/tenancy/service/models"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 const (
@@ -200,4 +203,44 @@ func TestParseAdminManifest_RejectsInvalidRegistrations(t *testing.T) {
 			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
+}
+
+// A wizard's section (common.v1.Wizard field 6) survives Frame's protojson
+// encoding, registration and serving: tenancy matches keys exactly and
+// copies each wizard whole, so the field needs no tenancy schema.
+func TestAdminManifest_WizardSectionIsServed(t *testing.T) {
+	t.Parallel()
+
+	rpc := func(procedure string) *commonv1.Rpc { return &commonv1.Rpc{Procedure: procedure} }
+	raw, err := protojson.Marshal(&commonv1.AdminManifest{
+		SchemaVersion: 1,
+		Service:       "service_checkout",
+		AudiencePath:  "/checkout",
+		Wizards: []*commonv1.Wizard{{
+			Id: "payments", Title: "Payments", Section: "Payments",
+			Scope: commonv1.Scope_PARTITION, Check: rpc(testAdminCheck),
+			Steps: []*commonv1.Step{{Id: "methods", Load: rpc(testAdminLoad), Save: rpc(testAdminSave)}},
+		}},
+	})
+	require.NoError(t, err)
+
+	parsed, err := parseAdminManifest(AdminManifestRegistration{
+		Service: "service_checkout", Manifest: raw, Procedures: testAdminProcedures(),
+	}, []string{"checkout_view", "checkout_methods_manage"})
+	require.NoError(t, err)
+
+	allowed := map[adminPermission]bool{
+		{namespace: "service_checkout", permission: "checkout_view"}:           true,
+		{namespace: "service_checkout", permission: "checkout_methods_manage"}: true,
+	}
+	served := filterAdminManifest(&models.ServiceAdminManifest{
+		Service: parsed.Service, Manifest: parsed.Manifest, Procedures: parsed.Procedures,
+	}, allowed, false)
+	require.NotNil(t, served)
+	wizards, ok := served["wizards"].([]any)
+	require.True(t, ok)
+	require.Len(t, wizards, 1)
+	wizard, ok := wizards[0].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "Payments", wizard["section"])
 }
