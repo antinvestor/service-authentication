@@ -31,13 +31,30 @@ import (
 // Removed-access sweep modes (REMOVED_ACCESS_SWEEP).
 const (
 	// RemovedAccessSweepReport counts what the sweep would do and changes
-	// nothing. Any value other than apply or off reports.
+	// nothing.
 	RemovedAccessSweepReport = "report"
 	// RemovedAccessSweepApply deletes the tuples of removed accesses.
 	RemovedAccessSweepApply = "apply"
-	// RemovedAccessSweepOff skips the sweep.
+	// RemovedAccessSweepOff skips the sweep. Any value other than exactly
+	// report or apply is off.
 	RemovedAccessSweepOff = "off"
 )
+
+// ParseRemovedAccessSweepMode returns the sweep mode a REMOVED_ACCESS_SWEEP
+// value selects. Only the exact values report and apply act; anything else,
+// including an empty value or a different case, is off.
+func ParseRemovedAccessSweepMode(value string) string {
+	switch value {
+	case RemovedAccessSweepReport, RemovedAccessSweepApply:
+		return value
+	default:
+		return RemovedAccessSweepOff
+	}
+}
+
+// ketoDefaultPageSize is the page size Keto uses when a listing names none.
+// Frame's listings read one page, so a listing this long may be cut short.
+const ketoDefaultPageSize = 100
 
 // defaultSweepBatchSize is how many removed accesses one listing reads.
 const defaultSweepBatchSize = 200
@@ -76,6 +93,9 @@ type RemovedAccessSweepResult struct {
 	// by removed people on the partition they were removed from (report
 	// only: the sweep never deletes them).
 	GrantedTuples int
+	// CappedListings counts Keto listings that returned a full page, so
+	// GrantedTuples may be low for those people.
+	CappedListings int
 }
 
 // SweepRemovedAccesses heals Keto for people who no longer belong to a
@@ -96,10 +116,11 @@ type RemovedAccessSweepResult struct {
 func SweepRemovedAccesses(ictx context.Context, deps RemovedAccessSweepDeps) (RemovedAccessSweepResult, error) {
 	ctx := repository.PlatformScope(ictx)
 	var result RemovedAccessSweepResult
-	if deps.Mode == RemovedAccessSweepOff {
+	mode := ParseRemovedAccessSweepMode(deps.Mode)
+	if mode == RemovedAccessSweepOff {
 		return result, nil
 	}
-	apply := deps.Mode == RemovedAccessSweepApply
+	apply := mode == RemovedAccessSweepApply
 	batch := deps.BatchSize
 	if batch <= 0 {
 		batch = defaultSweepBatchSize
@@ -183,23 +204,29 @@ func countLeftovers(
 			}
 		}
 	}
+	// Read only this person's tuples, one namespace at a time, rather than
+	// every tuple on the partition.
 	names := []string{authz.NamespaceTenancy}
 	for _, ns := range namespaces {
 		if !slices.Contains(names, ns.Namespace) {
 			names = append(names, ns.Namespace)
 		}
 	}
+	granted := authz.GrantedRelation("")
 	for _, name := range names {
-		tuples, err := deps.Authorizer.ListRelations(ctx, security.ObjectRef{Namespace: name, ID: path})
+		tuples, err := deps.Authorizer.ListSubjectRelations(ctx, subject, name)
 		if err != nil {
 			if events.IsUndefinedInKeto(err) {
 				continue // a registered namespace the schema does not define yet
 			}
 			return fmt.Errorf("list %s tuples: %w", name, err)
 		}
+		if len(tuples) >= ketoDefaultPageSize {
+			result.CappedListings++
+		}
 		for _, tuple := range tuples {
-			if tuple.Subject.ID == access.ProfileID && tuple.Subject.Relation == "" &&
-				strings.HasPrefix(tuple.Relation, authz.GrantedRelation("")) {
+			if tuple.Object.Namespace == name && tuple.Object.ID == path &&
+				strings.HasPrefix(tuple.Relation, granted) {
 				result.GrantedTuples++
 			}
 		}

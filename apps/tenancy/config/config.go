@@ -46,8 +46,8 @@ type TenancyConfig struct {
 	// sessions.
 	ReservedRolesCleanup string `env:"RESERVED_ROLES_CLEANUP" envDefault:"report"`
 	// RemovedAccessSweep is the setup Job's handling of Keto tuples left for
-	// people whose access to a partition was removed: "report" (default)
-	// counts them and changes nothing, "apply" deletes them, "off" skips the
-	// sweep.
-	RemovedAccessSweep string `env:"REMOVED_ACCESS_SWEEP" envDefault:"report"`
+	// people whose access to a partition was removed: "report" counts them
+	// and changes nothing, "apply" deletes them. Any other value, including
+	// unset, skips the sweep.
+	RemovedAccessSweep string `env:"REMOVED_ACCESS_SWEEP" envDefault:"off"`
 }

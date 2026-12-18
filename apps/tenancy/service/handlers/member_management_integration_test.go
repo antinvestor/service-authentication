@@ -1781,6 +1781,37 @@ func (r *recreatedWhileListing) ListRemovedWithoutLive(ctx context.Context, afte
 	return removed, err
 }
 
+// deleteRecorder records every tuple the sweep asks Keto to delete.
+type deleteRecorder struct {
+	security.Authorizer
+	mu      sync.Mutex
+	deleted []security.RelationTuple
+}
+
+func (r *deleteRecorder) DeleteTuple(ctx context.Context, tuple security.RelationTuple) error {
+	return r.DeleteTuples(ctx, []security.RelationTuple{tuple})
+}
+
+func (r *deleteRecorder) DeleteTuples(ctx context.Context, tuples []security.RelationTuple) error {
+	r.mu.Lock()
+	r.deleted = append(r.deleted, tuples...)
+	r.mu.Unlock()
+	return r.Authorizer.DeleteTuples(ctx, tuples)
+}
+
+// deletedFor returns the recorded deletes whose subject is profileID.
+func (r *deleteRecorder) deletedFor(profileID string) []security.RelationTuple {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var hits []security.RelationTuple
+	for _, tuple := range r.deleted {
+		if tuple.Subject.ID == profileID {
+			hits = append(hits, tuple)
+		}
+	}
+	return hits
+}
+
 // The sweep deletes what removed accesses left in Keto, and touches nothing
 // else: live accesses, a pair whose person has access again, service
 // accounts, tenancy_access#service and direct grants all stay. A report run
@@ -1833,20 +1864,41 @@ func (s *MemberManagementTestSuite) TestRemovedAccessSweep() {
 		s.True(s.holdsDirect(partition, gone.GetProfileId()), "%s: direct grants are never swept", stage)
 	}
 
-	report, err := business.SweepRemovedAccesses(s.SuiteCtx, s.sweepDeps(business.RemovedAccessSweepReport, s.SuiteDeps.AccessRepo))
-	s.Require().NoError(err)
+	// Every sweep run goes through the recorder: no delete may ever name a
+	// person who has a live access, or a service account. The outcome checks
+	// alone cannot see this, because a sync of a listed live pair would delete
+	// its tuples and write them straight back.
+	recorder := &deleteRecorder{Authorizer: auth}
+	sweep := func(mode string, accessRepo repository.AccessRepository) business.RemovedAccessSweepResult {
+		deps := s.sweepDeps(mode, accessRepo)
+		deps.Authorizer = recorder
+		result, sweepErr := business.SweepRemovedAccesses(s.SuiteCtx, deps)
+		s.Require().NoError(sweepErr)
+		return result
+	}
+	neverDeleted := func(stage string) {
+		for who, profileID := range map[string]string{
+			"the live access": live.GetProfileId(), "the access given again": again.GetProfileId(),
+			"the service account": botProfile,
+		} {
+			s.Empty(recorder.deletedFor(profileID), "%s: no delete targets %s", stage, who)
+		}
+	}
+
+	report := sweep(business.RemovedAccessSweepReport, s.SuiteDeps.AccessRepo)
+	s.Empty(recorder.deleted, "a report run sends no delete")
 	s.GreaterOrEqual(report.Pairs, 3, "gone, the service account's and late")
 	s.GreaterOrEqual(report.ServiceAccounts, 1)
 	s.GreaterOrEqual(report.GrantedTuples, 1, "gone's direct grant is reported")
 	s.Zero(report.Swept)
 	s.True(s.holds(partition, gone.GetProfileId(), authz.RoleAdmin), "a report run deletes nothing")
 	unchanged("report")
+	neverDeleted("report")
 
 	listing := &recreatedWhileListing{AccessRepository: s.SuiteDeps.AccessRepo, watch: late.GetId(), recreate: func() {
 		s.inlineInvite(members, partition, lateContact, authz.RoleAdmin)
 	}}
-	applied, err := business.SweepRemovedAccesses(s.SuiteCtx, s.sweepDeps(business.RemovedAccessSweepApply, listing))
-	s.Require().NoError(err)
+	applied := sweep(business.RemovedAccessSweepApply, listing)
 	s.Zero(applied.Failures)
 	s.Nil(listing.recreate, "the access was given again during the sweep")
 	s.GreaterOrEqual(applied.Swept, 2)
@@ -1854,16 +1906,21 @@ func (s *MemberManagementTestSuite) TestRemovedAccessSweep() {
 	s.False(s.holds(partition, gone.GetProfileId(), authz.RoleAdmin), "its role is swept")
 	s.True(s.holds(partition, late.GetProfileId(), authz.RoleMember), "access given again during the sweep keeps its data access")
 	s.True(s.holds(partition, late.GetProfileId(), authz.RoleAdmin), "and its role")
+	s.NotEmpty(recorder.deletedFor(gone.GetProfileId()), "the recorder sees the sweep's deletes")
 	unchanged("apply")
+	neverDeleted("apply")
 
-	again2, err := business.SweepRemovedAccesses(s.SuiteCtx, s.sweepDeps(business.RemovedAccessSweepApply, s.SuiteDeps.AccessRepo))
-	s.Require().NoError(err)
+	again2 := sweep(business.RemovedAccessSweepApply, s.SuiteDeps.AccessRepo)
 	s.Zero(again2.Failures)
 	unchanged("re-run")
+	neverDeleted("re-run")
 
-	off, err := business.SweepRemovedAccesses(s.SuiteCtx, s.sweepDeps(business.RemovedAccessSweepOff, s.SuiteDeps.AccessRepo))
-	s.Require().NoError(err)
-	s.Zero(off.Pairs, "off skips the sweep")
+	for _, mode := range []string{business.RemovedAccessSweepOff, "", "Apply", "enforce"} {
+		recorder.deleted = nil
+		off := sweep(mode, s.SuiteDeps.AccessRepo)
+		s.Zero(off.Pairs, "%q skips the sweep", mode)
+		s.Empty(recorder.deleted, "%q sends no delete", mode)
+	}
 }
 
 // Removed root owners and admins who still hold the root service tuple are

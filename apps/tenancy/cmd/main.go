@@ -144,15 +144,13 @@ func main() {
 
 	// Setup Job only: Keto tuples left for people removed from a partition
 	// before late events were made to follow the stored rows.
-	// REMOVED_ACCESS_SWEEP=report (default) counts them; apply deletes them;
-	// off skips. It logs counts only and never fails the setup Job.
+	// REMOVED_ACCESS_SWEEP=report counts them; apply deletes them; any other
+	// value, including unset, skips. It logs counts only and never fails the
+	// setup Job.
 	svc.Setup().RegisterFunc(setupStepRemovedAccessSweep, func(ctx context.Context) error {
-		mode := cfg.RemovedAccessSweep
-		switch mode {
-		case business.RemovedAccessSweepApply, business.RemovedAccessSweepReport, business.RemovedAccessSweepOff:
-		default:
-			util.Log(ctx).WithField("mode", mode).Warn("unknown REMOVED_ACCESS_SWEEP; reporting only")
-			mode = business.RemovedAccessSweepReport
+		mode := business.ParseRemovedAccessSweepMode(cfg.RemovedAccessSweep)
+		if mode == business.RemovedAccessSweepOff {
+			return nil
 		}
 		result, sweepErr := business.SweepRemovedAccesses(ctx, business.RemovedAccessSweepDeps{
 			AccessRepo:           setupPartSrv.AccessRepo,
@@ -167,13 +165,14 @@ func main() {
 			"mode": mode, "pairs": result.Pairs, "service_accounts": result.ServiceAccounts,
 			"swept": result.Swept, "failures": result.Failures,
 			"root_service_tuples": result.RootServiceTuples, "granted_tuples": result.GrantedTuples,
+			"capped_listings": result.CappedListings,
 		})
 		switch {
 		case sweepErr != nil:
 			log.WithError(sweepErr).Error("removed access sweep could not list accesses; the next setup run retries")
 		case result.Failures > 0:
 			log.Error("removed access sweep left pairs unfinished; the next setup run retries")
-		case mode != business.RemovedAccessSweepOff:
+		default:
 			log.Info("removed access sweep done")
 		}
 		return nil
