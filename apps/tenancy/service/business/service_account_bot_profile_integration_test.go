@@ -30,7 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const tenancyBotProfileEnsureMigration = "20261218_01_tenancy_bot_profile_ensure.sql"
+const tenancyBotProfileEnsureMigration = "20261218_02_tenancy_bot_profile_ensure.sql"
 
 // placeholderServiceAccountProfiles are seeded service accounts whose
 // profile_id is not an xid, so no bot profile can be ensured for them. Each
@@ -256,7 +256,7 @@ func (s *BusinessTestSuite) TestEveryServiceAccountHasAnEnsuredProfilePath() {
 	}
 }
 
-// TestTenancyBotProfileEnsureGrant starts from production before 20261218_01,
+// TestTenancyBotProfileEnsureGrant starts from production before 20261218_02,
 // runs it and checks the tenancy account gains service_profile
 // bot_profile_ensure on its root grant, its policy moves to one new pending
 // generation, and a re-run changes nothing. No other account gains it.
@@ -319,7 +319,7 @@ func (s *BusinessTestSuite) botProfileEnsureHolders(ctx context.Context) []strin
 	return holders
 }
 
-// undoTenancyBotProfileEnsureMigration removes the row 20261218_01 inserted
+// undoTenancyBotProfileEnsureMigration removes the row 20261218_02 inserted
 // with the suite and marks the tenancy policy applied, as production holds it
 // before.
 func (s *BusinessTestSuite) undoTenancyBotProfileEnsureMigration(ctx context.Context) {

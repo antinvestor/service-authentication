@@ -16,6 +16,7 @@ package business_test
 
 import (
 	"context"
+	"slices"
 
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/events"
@@ -37,6 +38,19 @@ var settingsSecretReadClients = []string{
 	"service-payment-paysafe",
 	"service-notification-integration-whatsapp",
 	"service-notification-integration-africastalking",
+}
+
+const dodoSecretReadMigration = "20261218_01_service_payment_dodo_secret_read.sql"
+
+// dodoSecretReadPermissionID is the row 20261218_01 inserts.
+const dodoSecretReadPermissionID = "dcij4krfukko3hia17fg"
+
+const dodoClientID = "service-payment-dodo"
+
+// allSettingsSecretReadClients are every account that may resolve secret
+// settings once all migrations ran.
+func allSettingsSecretReadClients() []string {
+	return append(slices.Clone(settingsSecretReadClients), dodoClientID)
 }
 
 // settingsSecretRefusedClients hold no setting_secret_read before or after:
@@ -74,14 +88,14 @@ func (s *BusinessTestSuite) TestSettingsSecretReadGrants() {
 	)
 
 	// Production before the change, reconciled: setting_secret_read is refused.
-	s.undoSettingsSecretReadMigration(ctx)
+	s.undoSettingsSecretRead(ctx, settingsSecretReadClients, settingsSecretReadPermissionIDs)
 	s.reconcileAccounts(ctx, reconciler, settingsSecretReadClients)
 	for _, clientID := range settingsSecretReadClients {
 		s.assertBillingGrantRows(ctx, clientID, map[string][]string{"service_setting": {"setting_view"}}, nil)
 		s.Contains(s.clientAudiences(ctx, clientID), "https://api.stawi.org/settings",
 			"%s already carries the settings audience", clientID)
 	}
-	s.assertSettingsSecretAccess(ctx, auth, paths, false)
+	s.assertSettingsSecretAccess(ctx, auth, paths, settingsSecretReadClients, false)
 	before := s.policyGenerations(ctx, settingsSecretReadClients)
 	s.markClientsSynced(ctx, settingsSecretReadClients)
 
@@ -92,34 +106,82 @@ func (s *BusinessTestSuite) TestSettingsSecretReadGrants() {
 			map[string][]string{"service_setting": {"setting_secret_read", "setting_view"}}, nil)
 		s.NotNil(s.clientSyncedAt(ctx, clientID), "%s gains no audience", clientID)
 	}
-	s.Equal(settingsSecretReadClients, s.settingsSecretReadHolders(ctx),
-		"only the four integrations hold setting_secret_read")
+	s.Equal(allSettingsSecretReadClients(), s.settingsSecretReadHolders(ctx),
+		"only the credential-reading integrations hold setting_secret_read")
 
 	s.reconcileAccounts(ctx, reconciler, settingsSecretReadClients)
-	s.assertSettingsSecretAccess(ctx, auth, paths, true)
+	s.assertSettingsSecretAccess(ctx, auth, paths, settingsSecretReadClients, true)
 
 	// A re-run inserts nothing and bumps no policy.
 	generations := s.policyGenerations(ctx, settingsSecretReadClients)
 	s.runMigrations(ctx, []string{settingsSecretReadMigration})
 	s.Equal(generations, s.policyGenerations(ctx, settingsSecretReadClients), "a re-run bumps no policy")
-	s.Equal(settingsSecretReadClients, s.settingsSecretReadHolders(ctx), "a re-run inserts nothing")
+	s.Equal(allSettingsSecretReadClients(), s.settingsSecretReadHolders(ctx), "a re-run inserts nothing")
 	s.reconcileAccounts(ctx, reconciler, settingsSecretReadClients)
 	s.Equal(generations, s.policyGenerations(ctx, settingsSecretReadClients))
-	s.assertSettingsSecretAccess(ctx, auth, paths, true)
+	s.assertSettingsSecretAccess(ctx, auth, paths, settingsSecretReadClients, true)
 }
 
-// assertSettingsSecretAccess checks setting_secret_read passes for the four
-// integrations (granted) or is refused (!granted) on every path, while
+// TestDodoSettingsSecretReadGrant starts from production before 20261218_01
+// (the Dodo policy applied with setting_view alone in service_setting), runs it
+// and tenancy's setup reconciliation, and checks that the account then resolves
+// secrets on the root and on another tenant's partition, gains nothing else,
+// and that a re-run changes nothing.
+func (s *BusinessTestSuite) TestDodoSettingsSecretReadGrant() {
+	ctx := security.SkipTenancyChecksOnClaims(s.SuiteCtx)
+	deps := s.SuiteDeps
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(ctx)
+	other := s.createTestPartition(s.createTestTenant("dodo-settings-secret-tenant").GetID())
+	other.ParentID = authz.RootPartitionID
+	_, err := deps.PartitionRepo.Update(ctx, other, "parent_id")
+	s.Require().NoError(err)
+	paths := []string{rootPath, other.TenantID + "/" + other.GetID()}
+	dodo := []string{dodoClientID}
+
+	s.registerPeerNamespaces(ctx)
+	reconciler := events.NewAuthzServiceAccountSyncEventHandler(
+		deps.ServiceAccountRepo, deps.PartitionRepo, deps.AuthorizationPolicyRepo,
+		deps.ServiceNamespaceRepo, deps.AuthContractRepo, s.SuiteSvc.EventsManager(), auth,
+	)
+
+	// Production before the change, reconciled: setting_secret_read is refused.
+	s.undoSettingsSecretRead(ctx, dodo, []string{dodoSecretReadPermissionID})
+	s.reconcileAccounts(ctx, reconciler, dodo)
+	s.assertBillingGrantRows(ctx, dodoClientID, map[string][]string{"service_setting": {"setting_view"}}, nil)
+	s.Contains(s.clientAudiences(ctx, dodoClientID), "https://api.stawi.org/settings")
+	s.assertSettingsSecretAccess(ctx, auth, paths, dodo, false)
+	before := s.policyGenerations(ctx, dodo)
+	s.markClientsSynced(ctx, dodo)
+
+	s.runMigrations(ctx, []string{dodoSecretReadMigration})
+	s.assertPendingGeneration(ctx, dodoClientID, before[dodoClientID]+1)
+	s.assertBillingGrantRows(ctx, dodoClientID,
+		map[string][]string{"service_setting": {"setting_secret_read", "setting_view"}}, nil)
+	s.NotNil(s.clientSyncedAt(ctx, dodoClientID), "no audience changes, so the client needs no re-sync")
+	s.Equal(allSettingsSecretReadClients(), s.settingsSecretReadHolders(ctx))
+
+	s.reconcileAccounts(ctx, reconciler, dodo)
+	s.assertSettingsSecretAccess(ctx, auth, paths, dodo, true)
+
+	generations := s.policyGenerations(ctx, dodo)
+	s.runMigrations(ctx, []string{dodoSecretReadMigration})
+	s.Equal(generations, s.policyGenerations(ctx, dodo), "a re-run bumps no policy")
+	s.Equal(allSettingsSecretReadClients(), s.settingsSecretReadHolders(ctx), "a re-run inserts nothing")
+}
+
+// assertSettingsSecretAccess checks setting_secret_read passes for clients
+// (granted) or is refused (!granted) on every path, while
 // setting_secret_manage stays refused to them and setting_secret_read to the
 // other accounts either way.
 func (s *BusinessTestSuite) assertSettingsSecretAccess(
 	ctx context.Context,
 	auth security.Authorizer,
 	paths []string,
+	clients []string,
 	granted bool,
 ) {
 	for _, path := range paths {
-		for _, clientID := range settingsSecretReadClients {
+		for _, clientID := range clients {
 			profileID := s.serviceAccountProfile(ctx, clientID)
 			s.Equal(granted, s.allowed(ctx, auth, "service_setting", path, "setting_secret_read", profileID),
 				"%s setting_secret_read on %s (granted: %t)", clientID, path, granted)
@@ -144,7 +206,7 @@ func (s *BusinessTestSuite) serviceAccountProfile(ctx context.Context, clientID 
 	return sa.ProfileID
 }
 
-// settingsSecretReadHolders lists, in settingsSecretReadClients order, every
+// settingsSecretReadHolders lists, in allSettingsSecretReadClients order, every
 // live account holding a setting_secret_read permission row.
 func (s *BusinessTestSuite) settingsSecretReadHolders(ctx context.Context) []string {
 	conn, err := pgx.Connect(ctx, s.SuiteDeps.AdminDSN)
@@ -158,29 +220,29 @@ func (s *BusinessTestSuite) settingsSecretReadHolders(ctx context.Context) []str
 		WHERE perm.permission = 'setting_secret_read'
 		  AND perm.deleted_at IS NULL AND g.deleted_at IS NULL
 		  AND p.deleted_at IS NULL AND sa.deleted_at IS NULL
-		ORDER BY array_position($1::text[], sa.client_id::text), sa.client_id`, settingsSecretReadClients)
+		ORDER BY array_position($1::text[], sa.client_id::text), sa.client_id`, allSettingsSecretReadClients())
 	s.Require().NoError(err)
 	holders, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	s.Require().NoError(err)
 	return holders
 }
 
-// undoSettingsSecretReadMigration removes the rows 20261210_03 inserted with
-// the suite and leaves the four policies pending a new generation, so the
+// undoSettingsSecretRead removes the setting_secret_read rows migrations
+// inserted with the suite and leaves the clients' policies pending a new generation, so the
 // next reconciliation withdraws any tuple an earlier test applied and leaves
 // the policies as production holds them before the migration.
-func (s *BusinessTestSuite) undoSettingsSecretReadMigration(ctx context.Context) {
+func (s *BusinessTestSuite) undoSettingsSecretRead(ctx context.Context, clients, permissionIDs []string) {
 	conn, err := pgx.Connect(ctx, s.SuiteDeps.AdminDSN)
 	s.Require().NoError(err)
 	defer func() { _ = conn.Close(ctx) }()
 
 	_, err = conn.Exec(ctx, `DELETE FROM service_account_authorization_permissions WHERE id = ANY($1)`,
-		settingsSecretReadPermissionIDs)
+		permissionIDs)
 	s.Require().NoError(err)
 	_, err = conn.Exec(ctx, `UPDATE service_account_authorization_policies p
 		SET generation = CASE WHEN p.applied_generation >= p.generation THEN p.generation + 1 ELSE p.generation END,
 		    status = 'pending'
 		FROM service_accounts sa
-		WHERE p.service_account_id = sa.id AND sa.client_id = ANY($1)`, settingsSecretReadClients)
+		WHERE p.service_account_id = sa.id AND sa.client_id = ANY($1)`, clients)
 	s.Require().NoError(err)
 }
