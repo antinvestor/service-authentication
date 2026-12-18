@@ -284,12 +284,13 @@ func (h *AuthServer) fedcmResolveContact(ctx context.Context, contact string) (c
 	if result != nil && result.GetData() != nil {
 		existing := result.GetData()
 		profileID = existing.GetId()
-		for _, c := range existing.GetContacts() {
-			if strings.EqualFold(contact, c.GetDetail()) {
-				contactID = c.GetId()
-				contactType = c.GetType()
-				break
-			}
+		matched, usableErr := h.signInContact(existing, contact)
+		if usableErr != nil {
+			return "", "", "", 0, usableErr
+		}
+		if matched != nil {
+			contactID = matched.GetId()
+			contactType = matched.GetType()
 		}
 		if pn := existing.GetProperties(); pn != nil {
 			if m := pn.AsMap(); m != nil {

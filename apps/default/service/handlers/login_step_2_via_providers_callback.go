@@ -282,13 +282,13 @@ func (h *AuthServer) completeProviderLogin(
 
 	// Step 3: Find contact ID within the profile
 	contactID := ""
-	profileContacts := existingProfile.GetContacts()
-
-	for _, profileContact := range profileContacts {
-		if strings.EqualFold(strings.TrimSpace(contactDetail), profileContact.GetDetail()) {
-			contactID = profileContact.GetId()
-			break
-		}
+	profileContact, usableErr := h.signInContact(existingProfile, contactDetail)
+	if usableErr != nil {
+		log.WithField("profile_id", existingProfile.GetId()).Warn("sign-in refused: contact not usable for sign-in")
+		return "", usableErr
+	}
+	if profileContact != nil {
+		contactID = profileContact.GetId()
 	}
 
 	if contactID == "" {

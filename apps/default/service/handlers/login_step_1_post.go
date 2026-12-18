@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
@@ -131,12 +130,16 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 			}
 
 			// Find matching contactDetail ID
-			for _, profileContact := range existingProfile.GetContacts() {
-				if strings.EqualFold(contactDetail, profileContact.GetDetail()) {
-					contactID = profileContact.GetId()
-					contactType = profileContact.GetType()
-					break
-				}
+			profileContact, usableErr := h.signInContact(existingProfile, contactDetail)
+			if usableErr != nil {
+				log.WithField("profile_id", existingProfile.GetId()).
+					Warn("sign-in refused: contact not usable for sign-in")
+				http.Redirect(rw, req, internalRedirectLinkToSignIn+"&error="+loginErrorAccountNotAllowed, http.StatusSeeOther)
+				return nil
+			}
+			if profileContact != nil {
+				contactID = profileContact.GetId()
+				contactType = profileContact.GetType()
 			}
 		}
 	}

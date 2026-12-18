@@ -592,7 +592,11 @@ func (h *AuthServer) resolveNativeProfile(ctx context.Context, identity *nativec
 		if profile.GetType() == profilev1.ProfileType_BOT {
 			return "", "", fmt.Errorf("bot accounts cannot log in through native credentials")
 		}
-		return profile.GetId(), contactIDFromProfile(profile, identity.Email), nil
+		matched, usableErr := h.signInContact(profile, identity.Email)
+		if usableErr != nil {
+			return "", "", usableErr
+		}
+		return profile.GetId(), matched.GetId(), nil
 	}
 
 	displayName := identity.Name
