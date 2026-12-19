@@ -465,6 +465,10 @@ func ensureHydraServiceClients(ctx context.Context, adminURL string) error {
 			// Tenancy client sync writes the service account name here; seeds
 			// follow its convention of client name "sa-" + service account name.
 			"service_name": strings.TrimPrefix(seed.ClientName, "sa-"),
+			// Tenancy client sync also writes the service account id; token
+			// enrichment carries it as service_account_id, which services
+			// require of platform service callers.
+			"service_account_id": "sa-" + seed.ClientID,
 		})
 
 		_, _, err := apiClient.OAuth2API.
