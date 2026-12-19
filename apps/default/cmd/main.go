@@ -156,6 +156,7 @@ func main() {
 
 	srv := handlers.NewAuthServer(ctx, sm, &cfg, cacheManager, loginRepo, loginEventRepo, externalIdentityRepo, profileCli, deviceCli, partitionCli, authContractCli, notificationCli, localizationMan)
 	srv.SetEventsManager(svc.EventsManager())
+	srv.UseFedCMSessionMarks(repository.NewFedCMRevocationRepository(dbPool))
 	// Sign-in page branding reads tenancy on a cache miss while the page
 	// renders: its own client, with a short timeout, so a slow tenancy
 	// costs a page at most that long (the page then renders unbranded).

@@ -236,11 +236,16 @@ var errFedCMCacheUnavailable = fmt.Errorf("fedcm exchange cache backend unavaila
 
 // fedcmEntryStillSignsIn re-checks, at every use of a session entry, that
 // the contact it signed in with still may sign the profile in, as a resumed
-// login session is re-checked. An entry with no contact recorded (written
-// before contacts were recorded) is refused while the profile holds a
-// legacy link that sign-in refuses, as it may have come through it. It
+// login session is re-checked. While legacy links are refused, an entry
+// with no contact recorded (written before contacts were recorded) is
+// refused outright: nothing says which contact it came through. It
 // returns the error status and code, or 0 when the entry may be used.
 func (h *AuthServer) fedcmEntryStillSignsIn(ctx context.Context, entry models.IdPSessionEntry) (int, string) {
+	if entry.ContactID == "" && h.config != nil && h.config.SignInRequireVerifiedLegacyContacts {
+		util.Log(ctx).WithField("profile_id", entry.ProfileID).
+			Info("fedcm: session refused: it records no contact; signing in again records one")
+		return http.StatusUnauthorized, "not_signed_in"
+	}
 	err := h.recheckSignInLink(ctx, entry.ProfileID, entry.ContactID)
 	switch {
 	case err == nil:

@@ -39,6 +39,8 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/types/known/structpb"
+
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	"github.com/antinvestor/service-authentication/apps/default/service/models"
 	"github.com/antinvestor/service-authentication/apps/default/service/turnstile"
@@ -376,9 +378,13 @@ func (h *AuthServer) fedcmCheckCode(ctx context.Context, loginEvent *models.Logi
 	}
 
 	// First-time login — create a profile.
+	// A sign-up by code: src says so, as on the login form, so the profile
+	// service can tell it from an identity-provider sign-up.
+	properties, _ := structpb.NewStruct(map[string]any{"src": "direct"})
 	createResp, createErr := h.profileCli.Create(ctx, &profilev1.CreateRequest{
-		Type:    profilev1.ProfileType_PERSON,
-		Contact: loginEvent.ContactID,
+		Type:       profilev1.ProfileType_PERSON,
+		Contact:    loginEvent.ContactID,
+		Properties: properties,
 	})
 	if createErr != nil {
 		return "", fmt.Errorf("profile creation failed")
@@ -389,7 +395,7 @@ func (h *AuthServer) fedcmCheckCode(ctx context.Context, loginEvent *models.Logi
 	}
 	// The contact may already belong to a profile it may not sign in; a
 	// legacy link is reclaimed by the code just checked.
-	profileID, usableErr := h.signInAfterCode(ctx, created, loginEvent.ContactID, loginEvent.VerificationID, nil)
+	profileID, usableErr := h.signInAfterCode(ctx, created, loginEvent.ContactID, loginEvent.VerificationID, properties)
 	if usableErr != nil {
 		return "", usableErr
 	}

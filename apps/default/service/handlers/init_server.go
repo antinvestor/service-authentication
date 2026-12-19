@@ -225,7 +225,7 @@ func NewAuthServer(ctx context.Context,
 
 	h.fedcmSession = fedcm.NewSessionCodec(h.cookiesCodec, authConfig.FedCMIdPSessionCookieKey)
 	if kv := newFedCMRevocationKV(h.cacheMan); kv != nil {
-		h.fedcmRevocation = fedcm.NewRevocationStore(kv)
+		h.fedcmRevocation = fedcm.NewRevocationStore(kv, nil)
 	}
 	publicOrigin := strings.TrimRight(authConfig.FedCMPublicOrigin, "/")
 	h.fedcmWellKnown = NewFedCMWellKnownHandler(publicOrigin, authConfig.FedCMDefaultBgColor, authConfig.FedCMDefaultIconURL)

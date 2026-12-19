@@ -42,6 +42,7 @@ import (
 	"github.com/pitabwire/frame/v3/config"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/frame/v3/datastore"
+	"github.com/pitabwire/frame/v3/datastore/pool"
 	"github.com/pitabwire/frame/v3/frametests"
 	"github.com/pitabwire/frame/v3/frametests/definition"
 	"github.com/pitabwire/frame/v3/frametests/deps/testpostgres"
@@ -57,6 +58,9 @@ type DepsBuilder struct {
 	LoginRepo            repository.LoginRepository
 	LoginEventRepo       repository.LoginEventRepository
 	ExternalIdentityRepo repository.ExternalIdentityRepository
+	FedCMRevocationRepo  *repository.FedCMRevocationRepository
+	// DBPool is the service database, for tests that check stored rows.
+	DBPool pool.Pool
 
 	ProfileCli      profilev1connect.ProfileServiceClient
 	DeviceCli       devicev1connect.DeviceServiceClient
@@ -74,6 +78,8 @@ func BuildRepos(ctx context.Context, svc *frame.Service) (*DepsBuilder, error) {
 		LoginRepo:            repository.NewLoginRepository(ctx, dbPool, workMan),
 		LoginEventRepo:       repository.NewLoginEventRepository(ctx, dbPool, workMan),
 		ExternalIdentityRepo: repository.NewExternalIdentityRepository(ctx, dbPool, workMan),
+		FedCMRevocationRepo:  repository.NewFedCMRevocationRepository(dbPool),
+		DBPool:               dbPool,
 	}
 
 	var err error
@@ -323,6 +329,7 @@ func (bs *BaseTestSuite) CreateService(
 		svc.CacheManager(), depsBuilder.LoginRepo, depsBuilder.LoginEventRepo,
 		depsBuilder.ExternalIdentityRepo, depsBuilder.ProfileCli, depsBuilder.DeviceCli, depsBuilder.PartitionCli,
 		depsBuilder.AuthContractCli, depsBuilder.NotificationCli, nil)
+	authServer.UseFedCMSessionMarks(depsBuilder.FedCMRevocationRepo)
 
 	authServiceHandlers := authServer.SetupRouterV1(ctx)
 

@@ -244,6 +244,8 @@ func TestSignInReclaimsALegacyLinkAfterTheCode(t *testing.T) {
 					require.Len(t, requests, 1)
 					assert.Equal(t, contactID, requests[0].GetContactId())
 					assert.Equal(t, "v1", requests[0].GetVerificationId())
+					assert.Equal(t, "direct", requests[0].GetProperties().AsMap()["src"],
+						"a sign-up by code does not say so")
 				})
 			}
 		})

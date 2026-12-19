@@ -31,7 +31,7 @@ func (f *fakeKV) Get(_ context.Context, key string) (string, bool, error) {
 }
 
 func TestRevocation_RevokeThenIsRevoked(t *testing.T) {
-	store := fedcm.NewRevocationStore(newFakeKV())
+	store := fedcm.NewRevocationStore(newFakeKV(), nil)
 	ctx := context.Background()
 
 	require.NoError(t, store.Revoke(ctx, "prof_1", "client_A"))
@@ -42,7 +42,7 @@ func TestRevocation_RevokeThenIsRevoked(t *testing.T) {
 }
 
 func TestRevocation_UnrelatedPairNotRevoked(t *testing.T) {
-	store := fedcm.NewRevocationStore(newFakeKV())
+	store := fedcm.NewRevocationStore(newFakeKV(), nil)
 	ctx := context.Background()
 	require.NoError(t, store.Revoke(ctx, "prof_1", "client_A"))
 
@@ -55,25 +55,28 @@ func TestRevocation_UnrelatedPairNotRevoked(t *testing.T) {
 	require.False(t, revoked)
 }
 
-// valueKV keeps the values it is given.
-type valueKV struct{ m map[string]string }
+// latestMarks keeps the latest mark per profile.
+type latestMarks struct{ m map[string]time.Time }
 
-func (v *valueKV) Set(_ context.Context, key, value string, _ time.Duration) error {
-	v.m[key] = value
+func (l *latestMarks) RevokeSessionsBefore(_ context.Context, profileID string, at time.Time) error {
+	if at.After(l.m[profileID]) {
+		l.m[profileID] = at
+	}
 	return nil
 }
 
-func (v *valueKV) Get(_ context.Context, key string) (string, bool, error) {
-	value, ok := v.m[key]
-	return value, ok, nil
+func (l *latestMarks) SessionsRevokedBefore(_ context.Context, profileID string) (time.Time, bool, error) {
+	at, ok := l.m[profileID]
+	return at, ok, nil
 }
 
 // TestRevocation_SessionsBefore: entries a profile had before its sessions
-// were revoked are signed out for every client, later ones are not, other
-// profiles are untouched, and an older mark never replaces a newer one.
+// were revoked are signed out for every client, later ones are not, and
+// other profiles are untouched. Without a store for marks, nothing is
+// silently allowed.
 func TestRevocation_SessionsBefore(t *testing.T) {
 	t.Parallel()
-	store := fedcm.NewRevocationStore(&valueKV{m: map[string]string{}})
+	store := fedcm.NewRevocationStore(newFakeKV(), &latestMarks{m: map[string]time.Time{}})
 	ctx := t.Context()
 	at := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 
@@ -82,7 +85,6 @@ func TestRevocation_SessionsBefore(t *testing.T) {
 	require.False(t, revoked, "nothing was revoked yet")
 
 	require.NoError(t, store.RevokeSessionsBefore(ctx, "prof_1", at))
-	require.NoError(t, store.RevokeSessionsBefore(ctx, "prof_1", at.Add(-time.Minute)), "replaying an older mark")
 
 	tests := []struct {
 		name    string
@@ -104,6 +106,8 @@ func TestRevocation_SessionsBefore(t *testing.T) {
 		})
 	}
 
-	require.Error(t, store.RevokeSessionsBefore(ctx, "", at))
-	require.Error(t, store.RevokeSessionsBefore(ctx, "prof_1", time.Time{}))
+	unmarked := fedcm.NewRevocationStore(newFakeKV(), nil)
+	require.Error(t, unmarked.RevokeSessionsBefore(ctx, "prof_1", at))
+	_, err = unmarked.EntryRevoked(ctx, "prof_1", at)
+	require.Error(t, err, "an entry was let through without a store for marks")
 }
