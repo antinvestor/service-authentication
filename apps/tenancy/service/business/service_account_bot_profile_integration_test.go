@@ -32,13 +32,10 @@ import (
 
 const tenancyBotProfileEnsureMigration = "20261218_02_tenancy_bot_profile_ensure.sql"
 
-// placeholderServiceAccountProfiles are seeded service accounts whose
-// profile_id is not an xid, so no bot profile can be ensured for them. Each
-// is to be retired; the audit keeps reporting it until then. Do not add to
-// this list: give a new service account an xid profile_id.
-var placeholderServiceAccountProfiles = map[string]string{ //nolint:gochecknoglobals // test fixture
-	"synchronise_partitions": "synchronise-partitions",
-}
+// legacyBotProfileID is the one profile id that is neither generated nor a
+// placeholder: the synchronise-partitions service account's binding, kept
+// because about 200 grants name it. Its bot profile is ensured.
+const legacyBotProfileID = "synchronise_partitions"
 
 func notFoundFinding(profileID, name string) business.ServiceAccountProfileFinding {
 	return business.ServiceAccountProfileFinding{
@@ -134,10 +131,31 @@ func TestEnsureMissingBotProfiles(t *testing.T) {
 			wantBotAfter: []string{missing},
 		},
 		{
-			name:        "a placeholder id is left to be retired",
-			findings:    []business.ServiceAccountProfileFinding{notFoundFinding("synchronise_partitions", "synchronise-partitions")},
-			wantReasons: []string{business.ProfileFindingNotFound},
-			wantCalls:   map[string]int{"synchronise_partitions": 0},
+			name:         "the legacy synchronise_partitions id is ensured",
+			findings:     []business.ServiceAccountProfileFinding{notFoundFinding(legacyBotProfileID, "synchronise-partitions")},
+			wantReasons:  []string{},
+			wantEnsured:  1,
+			wantCalls:    map[string]int{legacyBotProfileID: 1},
+			wantBotAfter: []string{legacyBotProfileID},
+		},
+		{
+			name: "other underscore ids and near misses of the legacy id are left to be retired",
+			findings: []business.ServiceAccountProfileFinding{
+				notFoundFinding("service_authentication", "service-authentication"),
+				notFoundFinding("synchronise_partitions2", "svc-suffix"),
+				notFoundFinding("xsynchronise_partitions", "svc-prefix"),
+				notFoundFinding("synchronise_partition", "svc-short"),
+				notFoundFinding("Synchronise_partitions", "svc-upper"),
+				notFoundFinding("synchronise-partitions", "svc-hyphen"),
+			},
+			wantReasons: []string{
+				business.ProfileFindingNotFound, business.ProfileFindingNotFound, business.ProfileFindingNotFound,
+				business.ProfileFindingNotFound, business.ProfileFindingNotFound, business.ProfileFindingNotFound,
+			},
+			wantCalls: map[string]int{
+				"service_authentication": 0, "synchronise_partitions2": 0, "xsynchronise_partitions": 0,
+				"synchronise_partition": 0, "Synchronise_partitions": 0, "synchronise-partitions": 0,
+			},
 		},
 		{
 			name:        "an id held by a person is refused and keeps its finding",
@@ -236,8 +254,7 @@ func TestEnsureMissingBotProfiles_StopsWhenCancelled(t *testing.T) {
 // service that holds only the platform bootstrap bots, one queued audit run must leave
 // every live service account in the database (every seeded one included)
 // with its bot profile. The only exceptions are retired accounts (state
-// deleted), the listed placeholders, and
-// bindings the token hook refuses whatever the profile service holds
+// deleted) and bindings the token hook refuses whatever the profile service holds
 // (shared across tenants, platform bot outside root), which the audit keeps
 // reporting.
 func (s *BusinessTestSuite) TestEveryServiceAccountHasAnEnsuredProfilePath() {
@@ -276,14 +293,19 @@ func (s *BusinessTestSuite) TestEveryServiceAccountHasAnEnsuredProfilePath() {
 			s.Equal(profilev1.ProfileType_BOT, profileType, "%s (%s) has a bot profile", account.Name, account.ClientID)
 		case account.State == int32(commonv1.STATE_DELETED):
 			s.Zero(directory.EnsureCalls(account.ProfileID), "a retired account gets no profile")
-		case placeholderServiceAccountProfiles[account.ProfileID] == account.ClientID:
-			s.Zero(directory.EnsureCalls(account.ProfileID), "a placeholder id is never sent to the profile service")
 		case refused[account.ProfileID]:
 		default:
 			s.Failf("service account without an ensured bot profile",
 				"%s (client %s, profile %s): %v", account.Name, account.ClientID, account.ProfileID, lookupErr)
 		}
 	}
+
+	// The seeded synchronise-partitions account keeps its legacy profile id
+	// and gets its bot profile like any generated id.
+	s.Equal(1, directory.EnsureCalls(legacyBotProfileID), "the legacy id is sent to the profile service once")
+	legacyType, err := directory.ProfileType(ctx, legacyBotProfileID)
+	s.Require().NoError(err)
+	s.Equal(profilev1.ProfileType_BOT, legacyType)
 }
 
 // TestTenancyBotProfileEnsureGrant starts from production before 20261218_02,
