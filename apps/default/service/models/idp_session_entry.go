@@ -35,8 +35,12 @@ const IdPSessionCurrentVersion = 1
 // The Contact field may hold either an email address or a phone number; ContactType
 // disambiguates the two for response mapping to the FedCM accounts endpoint.
 type IdPSessionEntry struct {
-	ProfileID    string    `json:"profile_id"`
-	Contact      string    `json:"contact"`
+	ProfileID string `json:"profile_id"`
+	Contact   string `json:"contact"`
+	// ContactID is the contact the person signed in with; each use of the
+	// entry re-checks that it still may sign the profile in. Entries
+	// written before it was recorded have none.
+	ContactID    string    `json:"contact_id,omitempty"`
 	ContactType  string    `json:"contact_type"`
 	Name         string    `json:"name"`
 	AvatarURL    string    `json:"avatar_url,omitempty"`
