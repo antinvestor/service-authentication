@@ -387,11 +387,12 @@ func (h *AuthServer) fedcmCheckCode(ctx context.Context, loginEvent *models.Logi
 	if created == nil || created.GetId() == "" {
 		return "", fmt.Errorf("profile creation returned empty profile")
 	}
-	// The contact may already belong to a profile it may not sign in.
-	if _, usableErr := h.signInContactByID(created, loginEvent.ContactID); usableErr != nil {
+	// The contact may already belong to a profile it may not sign in; a
+	// legacy link is reclaimed by the code just checked.
+	profileID, usableErr := h.signInAfterCode(ctx, created, loginEvent.ContactID, loginEvent.VerificationID, nil)
+	if usableErr != nil {
 		return "", usableErr
 	}
-	profileID = created.GetId()
 
 	loginEvent.ProfileID = profileID
 	if _, updateErr := h.loginEventRepo.Update(ctx, loginEvent, "profile_id"); updateErr != nil {

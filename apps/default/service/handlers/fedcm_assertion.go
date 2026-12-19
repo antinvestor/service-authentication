@@ -258,8 +258,9 @@ func (h *AuthServer) fedcmEntryStillSignsIn(ctx context.Context, entry models.Id
 }
 
 // fedcmRevokedStatus returns the error status and code for a session entry
-// that may not sign in to clientID because the person disconnected the
-// client, or 0 when it may.
+// that may not sign in to clientID, or 0 when it may: the person
+// disconnected the client, or the profile's sessions were revoked after the
+// entry was added (a contact was reclaimed from it).
 func (h *AuthServer) fedcmRevokedStatus(ctx context.Context, clientID string, entry models.IdPSessionEntry) (int, string) {
 	if h.fedcmRevocation == nil {
 		return 0, ""
@@ -270,6 +271,13 @@ func (h *AuthServer) fedcmRevokedStatus(ctx context.Context, clientID string, en
 	}
 	if disconnected {
 		return http.StatusForbidden, "access_denied"
+	}
+	revoked, err := h.fedcmRevocation.EntryRevoked(ctx, entry.ProfileID, entry.AddedAt)
+	if err != nil {
+		return http.StatusInternalServerError, "server_error"
+	}
+	if revoked {
+		return http.StatusUnauthorized, "not_signed_in"
 	}
 	return 0, ""
 }

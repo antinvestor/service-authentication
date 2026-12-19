@@ -36,6 +36,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antinvestor/service-authentication/apps/default/service/events"
 	"github.com/antinvestor/service-authentication/apps/default/tests"
 	internaltests "github.com/antinvestor/service-authentication/pkg/tests"
 	"github.com/pitabwire/frame/v3/frametests"
@@ -510,4 +511,67 @@ func (s *FedCMSecuritySuite) TestDisconnectThenIdAssertionReturnsAccessDenied() 
 		s.Require().Equal("access_denied", errResp["error"],
 			"error field must be 'access_denied'; got %v", errResp)
 	}
+}
+
+// secIDAssertionStatus posts /fedcm/id-assertion and returns the status and
+// the error field, if any.
+func (s *FedCMSecuritySuite) secIDAssertionStatus(
+	t *testing.T, ctx context.Context, client *http.Client, clientID, accountID, nonce string,
+) (int, string) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"client_id": clientID, "nonce": nonce, "account_id": accountID})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.baseURL()+"/fedcm/id-assertion", bytes.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Dest", "webidentity")
+	req.Header.Set("Origin", s.baseURL())
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	respBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var errResp map[string]any
+	_ = json.Unmarshal(respBody, &errResp)
+	errField, _ := errResp["error"].(string)
+	return resp.StatusCode, errField
+}
+
+// TestRevokedProfileSessionsEndForEveryClient: once a profile's sessions are
+// revoked (a contact was reclaimed from it), its FedCM sessions added
+// earlier are signed out, and signing in again afterwards works.
+func (s *FedCMSecuritySuite) TestRevokedProfileSessionsEndForEveryClient() {
+	const testContact = "sec-reclaimed-sessions@example.com"
+
+	t := s.T()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	authServer := s.Handler()
+	require.NotNil(t, authServer)
+
+	oauthTestCli := tests.NewOAuth2TestClient(authServer)
+	oauthTestCli.SetAuthServiceURL(s.baseURL())
+	oauthTestCli.SetTestingT(t)
+	fedcmClient, err := oauthTestCli.CreateFedCMOAuth2Client(ctx, "sec_reclaimed_sessions",
+		s.baseURL()+"/oauth2/callback", s.baseURL()+"/_internal/fedcm-callback")
+	require.NoError(t, err)
+
+	accountID, earlier := s.secSignIn(t, ctx, testContact)
+	status, _ := s.secIDAssertionStatus(t, ctx, earlier, fedcmClient.ClientID, accountID, "nonce-before-revoke")
+	require.Equal(t, http.StatusOK, status, "the session works before it is revoked")
+
+	require.NoError(t, authServer.ContactReclaimedEventHandler().Execute(ctx, &events.ContactReclaimedPayload{
+		FromProfileID: accountID,
+		ContactID:     "reclaimed-contact",
+		ToProfileID:   "another-profile",
+		ReclaimedAt:   time.Now(),
+	}))
+
+	status, errField := s.secIDAssertionStatus(t, ctx, earlier, fedcmClient.ClientID, accountID, "nonce-after-revoke")
+	require.Equal(t, http.StatusUnauthorized, status, "a session added before the revocation still signs in")
+	require.Equal(t, "not_signed_in", errField)
+
+	laterAccountID, later := s.secSignIn(t, ctx, testContact)
+	require.Equal(t, accountID, laterAccountID)
+	status, _ = s.secIDAssertionStatus(t, ctx, later, fedcmClient.ClientID, accountID, "nonce-signed-in-again")
+	require.Equal(t, http.StatusOK, status, "signing in again after the revocation does not work")
 }

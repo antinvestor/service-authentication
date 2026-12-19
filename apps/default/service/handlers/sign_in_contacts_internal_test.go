@@ -8,6 +8,7 @@ import (
 
 	"buf.build/gen/go/antinvestor/profile/connectrpc/go/v2/profile/v1/profilev1connect"
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
+	"connectrpc.com/connect/v2"
 	client "github.com/ory/hydra-client-go/v25"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,6 +49,14 @@ func (o oneProfile) CreateContact(
 	_ context.Context, _ *profilev1.CreateContactRequest,
 ) (*profilev1.CreateContactResponse, error) {
 	return &profilev1.CreateContactResponse{Data: &profilev1.ContactObject{Id: "c-" + signInEmail, Detail: signInEmail}}, nil
+}
+
+// ReclaimContact refuses, as the profile service does when the contact
+// cannot be reclaimed.
+func (oneProfile) ReclaimContact(
+	_ context.Context, _ *profilev1.ReclaimContactRequest,
+) (*profilev1.ReclaimContactResponse, error) {
+	return nil, connect.NewError(connect.CodeFailedPrecondition, "the contact cannot be reclaimed")
 }
 
 func (o oneProfile) CheckVerification(
