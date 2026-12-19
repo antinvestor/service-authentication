@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	profilev1 "buf.build/gen/go/antinvestor/profile/protocolbuffers/go/profile/v1"
 	"connectrpc.com/connect/v2"
 	"github.com/pitabwire/util"
 	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/antinvestor/service-authentication/apps/default/service/events"
 )
 
 // contactLinkSourceKey names, in ContactObject.extra, how the profile
@@ -128,8 +131,8 @@ func (h *AuthServer) usableContact(
 // that requireVerifiedLegacy refuses is reclaimed instead: the profile
 // service gives the contact to the person who has just checked the code,
 // either confirming the link where it is (the profile was created with the
-// contact, or holds no other) or moving it to a new profile for them. Any
-// other refusal stands.
+// contact) or moving it to a new profile for them. Any other refusal stands.
+// The sessions of the profile it was reclaimed from end.
 func (h *AuthServer) signInAfterCode(
 	ctx context.Context,
 	profile *profilev1.ProfileObject,
@@ -142,34 +145,101 @@ func (h *AuthServer) signInAfterCode(
 	if !h.reclaimable(profile, contactID) || verificationID == "" {
 		return "", errContactNotUsableForSignIn
 	}
+	reclaimedAt := time.Now()
 	resp, err := h.profileCli.ReclaimContact(ctx, &profilev1.ReclaimContactRequest{
 		ContactId:      contactID,
 		VerificationId: verificationID,
 		Properties:     properties,
 	})
 	if err != nil {
-		util.Log(ctx).WithError(err).WithField("contact_id", contactID).
-			Warn("sign-in refused: the contact could not be reclaimed")
+		log := util.Log(ctx).WithError(err).WithField("contact_id", contactID)
 		if connect.CodeOf(err) == connect.CodeFailedPrecondition && strings.Contains(err.Error(), reclaimNeedsSupport) {
+			recordReclaim(ctx, reclaimOutcomeNeedsSupport)
+			log.WithField("profile_id", profile.GetId()).
+				Error("audit: support case needed: a person proved a contact sign-in could not give back automatically")
 			return "", errContactNeedsSupport
 		}
+		recordReclaim(ctx, reclaimOutcomeRefused)
+		log.Warn("sign-in refused: the contact could not be reclaimed")
 		return "", errContactNotUsableForSignIn
 	}
 	if _, err = h.signInContactByID(resp.GetData(), contactID); err != nil {
 		return "", err
 	}
-	// Whoever signed in to the profile the contact was linked to may have
-	// come through that link: their sessions and tokens end.
-	if revokeErr := h.defaultHydraCli.RevokeSubjectSessions(ctx, profile.GetId()); revokeErr != nil {
-		util.Log(ctx).WithError(revokeErr).WithField("profile_id", profile.GetId()).
-			Error("audit: sessions of a profile a contact was reclaimed from could not be revoked")
+	reclaimed := &events.ContactReclaimedPayload{
+		FromProfileID: profile.GetId(),
+		ContactID:     contactID,
+		ToProfileID:   resp.GetData().GetId(),
+		ReclaimedAt:   reclaimedAt,
 	}
 	util.Log(ctx).WithFields(map[string]any{
 		"contact_id":      contactID,
-		"from_profile_id": profile.GetId(),
-		"profile_id":      resp.GetData().GetId(),
+		"from_profile_id": reclaimed.FromProfileID,
+		"profile_id":      reclaimed.ToProfileID,
 	}).Info("audit: sign-in reclaimed a contact whose link was never proven")
-	return resp.GetData().GetId(), nil
+	// Whoever signed in to the profile the contact was linked to may have
+	// come through that link: their sessions and tokens end.
+	if reclaimed.FromProfileID == reclaimed.ToProfileID {
+		recordReclaim(ctx, reclaimOutcomeKept)
+		return reclaimed.ToProfileID, h.endSessionsBeforeSignIn(ctx, reclaimed)
+	}
+	recordReclaim(ctx, reclaimOutcomeMoved)
+	h.endSessionsOfReclaimedProfile(ctx, reclaimed)
+	return reclaimed.ToProfileID, nil
+}
+
+// ContactReclaimedEventHandler ends the sessions of a profile a contact was
+// reclaimed from. It is also the queue consumer for EventKeyContactReclaimed.
+func (h *AuthServer) ContactReclaimedEventHandler() *events.ContactReclaimedEvent {
+	var fedcmStore events.FedCMSessionRevoker
+	if h.fedcmRevocation != nil {
+		fedcmStore = h.fedcmRevocation
+	}
+	return events.NewContactReclaimedEventHandler(h.defaultHydraCli, fedcmStore)
+}
+
+// endSessionsOfReclaimedProfile ends the sessions of a profile a contact
+// moved away from, through the events queue so it is retried until done.
+// The person signs in to another profile, so the revocation may happen at
+// any time. When the queue cannot take it, it is done now.
+func (h *AuthServer) endSessionsOfReclaimedProfile(ctx context.Context, reclaimed *events.ContactReclaimedPayload) {
+	log := util.Log(ctx).WithField("from_profile_id", reclaimed.FromProfileID)
+	if h.eventsMan != nil {
+		emitErr := h.eventsMan.Emit(ctx, events.EventKeyContactReclaimed, reclaimed)
+		if emitErr == nil {
+			return
+		}
+		log.WithError(emitErr).Warn("revocation of a reclaimed-from profile's sessions could not be queued; revoking now")
+	}
+	if err := h.ContactReclaimedEventHandler().Execute(ctx, reclaimed); err != nil {
+		reclaimRevocationFailuresTotal.Add(ctx, 1)
+		log.WithError(err).
+			Error("audit: sessions of a profile a contact was reclaimed from could not be revoked or queued")
+	}
+}
+
+// endSessionsBeforeSignIn ends the earlier sessions of a profile a contact
+// stayed on, before the person signs in to it. It cannot be queued: done
+// later it would end the session about to be created. When it fails, it is
+// queued and this sign-in is refused, so no session is created before the
+// earlier ones end; the contact is now proven, so signing in again works.
+func (h *AuthServer) endSessionsBeforeSignIn(ctx context.Context, reclaimed *events.ContactReclaimedPayload) error {
+	err := h.ContactReclaimedEventHandler().Execute(ctx, reclaimed)
+	if err == nil {
+		return nil
+	}
+	log := util.Log(ctx).WithError(err).WithField("from_profile_id", reclaimed.FromProfileID)
+	if h.eventsMan == nil {
+		reclaimRevocationFailuresTotal.Add(ctx, 1)
+		log.Error("audit: earlier sessions of a reclaimed profile could not be revoked or queued")
+	} else if emitErr := h.eventsMan.Emit(ctx, events.EventKeyContactReclaimed, reclaimed); emitErr != nil {
+		reclaimRevocationFailuresTotal.Add(ctx, 1)
+		log.WithField("queue_error", emitErr.Error()).
+			Error("audit: earlier sessions of a reclaimed profile could not be revoked or queued")
+	} else {
+		log.Warn("earlier sessions of a reclaimed profile queued for revocation; sign-in refused until then")
+	}
+	return fmt.Errorf("end earlier sessions before signing in: %w", err)
 }
 
 // reclaimable reports whether the contact is on the profile by a legacy link

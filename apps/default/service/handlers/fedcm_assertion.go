@@ -28,6 +28,7 @@ import (
 	"github.com/pitabwire/util"
 
 	"github.com/antinvestor/service-authentication/apps/default/service/fedcm"
+	"github.com/antinvestor/service-authentication/apps/default/service/models"
 )
 
 type fedcmAssertionRequest struct {
@@ -81,16 +82,6 @@ func (h *AuthServer) FedCMIdAssertionEndpoint(w http.ResponseWriter, r *http.Req
 		return writeFedCMError(w, http.StatusForbidden, "invalid_request")
 	}
 
-	if h.fedcmRevocation != nil {
-		revoked, rerr := h.fedcmRevocation.IsRevoked(ctx, body.AccountID, body.ClientID)
-		if rerr != nil {
-			return writeFedCMError(w, http.StatusInternalServerError, "server_error")
-		}
-		if revoked {
-			return writeFedCMError(w, http.StatusForbidden, "access_denied")
-		}
-	}
-
 	session, err := h.fedcmSession.Read(r)
 	if err != nil {
 		return writeFedCMError(w, http.StatusInternalServerError, "server_error")
@@ -98,6 +89,9 @@ func (h *AuthServer) FedCMIdAssertionEndpoint(w http.ResponseWriter, r *http.Req
 	entry, found := session.Find(body.AccountID)
 	if !found {
 		return writeFedCMError(w, http.StatusUnauthorized, "not_signed_in")
+	}
+	if status, code := h.fedcmRevokedStatus(ctx, body.ClientID, entry); status != 0 {
+		return writeFedCMError(w, status, code)
 	}
 
 	// Resolve partition (tenancy context) via the same path the consent
@@ -235,3 +229,28 @@ func (h *AuthServer) fedcmExchangeCache() (cache.Cache[string, string], error) {
 // errFedCMCacheUnavailable is returned when the underlying cache backend is
 // not yet available, allowing the caller to log and skip non-critical stash ops.
 var errFedCMCacheUnavailable = fmt.Errorf("fedcm exchange cache backend unavailable")
+
+// fedcmRevokedStatus returns the error status and code for a session entry
+// that may not sign in to clientID, or 0 when it may: the person
+// disconnected the client, or the profile's sessions were revoked after the
+// entry was added (a contact was reclaimed from it).
+func (h *AuthServer) fedcmRevokedStatus(ctx context.Context, clientID string, entry models.IdPSessionEntry) (int, string) {
+	if h.fedcmRevocation == nil {
+		return 0, ""
+	}
+	disconnected, err := h.fedcmRevocation.IsRevoked(ctx, entry.ProfileID, clientID)
+	if err != nil {
+		return http.StatusInternalServerError, "server_error"
+	}
+	if disconnected {
+		return http.StatusForbidden, "access_denied"
+	}
+	revoked, err := h.fedcmRevocation.EntryRevoked(ctx, entry.ProfileID, entry.AddedAt)
+	if err != nil {
+		return http.StatusInternalServerError, "server_error"
+	}
+	if revoked {
+		return http.StatusUnauthorized, "not_signed_in"
+	}
+	return 0, ""
+}
