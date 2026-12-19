@@ -136,6 +136,31 @@ func (s *LoginPhoneAvailabilityTestSuite) TestEmailResendUnaffectedWhenPhoneOff(
 	})
 }
 
+// People sharing one address all sign in, while codes to one person stop at
+// the contact limit on the login form and on resend.
+func (s *LoginPhoneAvailabilityTestSuite) TestCodesLimitedPerContactNotPerSharedAddress() {
+	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		flow := newLoginFormFlow(t, &s.BaseTestSuite, dep, nil)
+		for i := range 8 {
+			_, eventID := flow.loginPage(t, "")
+			requireVerificationRedirect(t, flow.submit(t, eventID, contactFor(fmt.Sprintf("shared-%d", i)), "", nil), eventID)
+		}
+
+		contact := contactFor("one")
+		var eventID string
+		for range 6 {
+			_, eventID = flow.loginPage(t, "")
+			requireVerificationRedirect(t, flow.submit(t, eventID, contact, "", nil), eventID)
+		}
+		status, body := postResend(t, flow.client.Client, flow.baseURL, eventID)
+		require.Equal(t, http.StatusTooManyRequests, status, body)
+
+		_, eventID = flow.loginPage(t, "")
+		require.Contains(t, flow.submit(t, eventID, strings.ToUpper(contact), "", nil), "error=rate_limited",
+			"another spelling of the contact is the same contact")
+	})
+}
+
 func postResend(t *testing.T, cli *http.Client, baseURL, eventID string) (int, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), HandlerOperationTimeout)

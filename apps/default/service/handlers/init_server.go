@@ -205,7 +205,7 @@ func NewAuthServer(ctx context.Context,
 		defaultHydraCli: hydraCli,
 		jwkSignCache:    newJWKSigningCache(),
 
-		// Initialise rate limit config (7 per hour, cache is lazily initialised)
+		// Sign-in attempts per client address (cache is lazily initialised)
 		loginRateLimitConfig: DefaultLoginRateLimitConfig(),
 
 		// Localization manager for i18n

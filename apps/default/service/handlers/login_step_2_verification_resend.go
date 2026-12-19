@@ -151,6 +151,21 @@ func (h *AuthServer) VerificationResendEndpoint(rw http.ResponseWriter, req *htt
 		}
 	}
 
+	// Step 3.5: A resend counts against the same limits as a first code.
+	address := rateLimitIP(req)
+	sendLimit := h.CheckLoginRateLimit(ctx, address)
+	if sendLimit.Allowed {
+		sendLimit = h.takeCodeSend(ctx, loginEvent.ContactID, address)
+	}
+	if !sendLimit.Allowed {
+		log.WithField("contact_id", loginEvent.ContactID).WithField("retry_after_sec", sendLimit.RetryAfterSec).
+			Warn("resend refused: too many codes sent")
+		return h.writeResendResponse(rw, http.StatusTooManyRequests, ResendVerificationResponse{
+			Success: false,
+			Message: h.loginErrorMessage(ctx, req, loginErrorRateLimited),
+		})
+	}
+
 	// Step 4: Generate new verification ID and send code (service-bot Plane-1)
 	ctx = serviceBotContext(ctx)
 	newVerificationID := util.IDString()
