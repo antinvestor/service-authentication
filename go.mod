@@ -1,26 +1,24 @@
 module github.com/antinvestor/service-authentication
 
-go 1.26.0
-
-toolchain go1.26.9
+go 1.27.5
 
 require (
-	buf.build/gen/go/antinvestor/audit/connectrpc/go/v2 v2.0.2-20260929093104-d5d34f953660.1
-	buf.build/gen/go/antinvestor/audit/protocolbuffers/go v1.36.12-20260929093104-d5d34f953660.2
-	buf.build/gen/go/antinvestor/authentication/connectrpc/go/v2 v2.0.2-20261011175605-a3d09749e8b4.1
-	buf.build/gen/go/antinvestor/authentication/protocolbuffers/go v1.36.12-20261011175605-a3d09749e8b4.2
+	buf.build/gen/go/antinvestor/audit/connectrpc/go/v2 v2.2.0-20261210192235-d2d01131c244.1
+	buf.build/gen/go/antinvestor/audit/protocolbuffers/go v1.36.12-20261210192235-d2d01131c244.2
+	buf.build/gen/go/antinvestor/authentication/connectrpc/go/v2 v2.2.0-20261210192231-b24e79ced2f2.1
+	buf.build/gen/go/antinvestor/authentication/protocolbuffers/go v1.36.12-20261210192231-b24e79ced2f2.2
 	buf.build/gen/go/antinvestor/common/protocolbuffers/go v1.36.12-20261210190408-e1a7c9965ee3.2
-	buf.build/gen/go/antinvestor/device/connectrpc/go/v2 v2.0.2-20261103174907-d09c83fb6854.1
-	buf.build/gen/go/antinvestor/device/protocolbuffers/go v1.36.12-20261103174907-d09c83fb6854.2
-	buf.build/gen/go/antinvestor/files/connectrpc/go/v2 v2.0.2-20260831171628-44ac946cc1ed.1
-	buf.build/gen/go/antinvestor/files/protocolbuffers/go v1.36.12-20260831171628-44ac946cc1ed.2
-	buf.build/gen/go/antinvestor/notification/connectrpc/go/v2 v2.0.2-20260831182621-e7d71a2bcc5d.1
-	buf.build/gen/go/antinvestor/notification/protocolbuffers/go v1.36.12-20261130211919-586ddff1551f.2
-	buf.build/gen/go/antinvestor/profile/connectrpc/go/v2 v2.0.2-20261218212120-3647f31db354.1
-	buf.build/gen/go/antinvestor/profile/protocolbuffers/go v1.36.12-20261218212120-3647f31db354.2
-	buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2 v2.1.0-20261210103108-22ad44b22b06.1
-	buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go v1.36.12-20261210103108-22ad44b22b06.2
-	connectrpc.com/connect/v2 v2.1.0
+	buf.build/gen/go/antinvestor/device/connectrpc/go/v2 v2.2.0-20261219044045-644ab83fd8a6.1
+	buf.build/gen/go/antinvestor/device/protocolbuffers/go v1.36.12-20261219044045-644ab83fd8a6.2
+	buf.build/gen/go/antinvestor/files/connectrpc/go/v2 v2.2.0-20261219060037-83f4258aa44f.1
+	buf.build/gen/go/antinvestor/files/protocolbuffers/go v1.36.12-20261219060037-83f4258aa44f.2
+	buf.build/gen/go/antinvestor/notification/connectrpc/go/v2 v2.2.0-20261219001158-e027451ab335.1
+	buf.build/gen/go/antinvestor/notification/protocolbuffers/go v1.36.12-20261219001158-e027451ab335.2
+	buf.build/gen/go/antinvestor/profile/connectrpc/go/v2 v2.2.0-20261219044045-f90d94f7f3d9.1
+	buf.build/gen/go/antinvestor/profile/protocolbuffers/go v1.36.12-20261219044045-f90d94f7f3d9.2
+	buf.build/gen/go/antinvestor/tenancy/connectrpc/go/v2 v2.2.0-20261210192230-57cf9ebb5537.1
+	buf.build/gen/go/antinvestor/tenancy/protocolbuffers/go v1.36.12-20261210192230-57cf9ebb5537.2
+	connectrpc.com/connect/v2 v2.2.0
 	github.com/antinvestor/common/audit v0.1.1
 	github.com/antinvestor/common/freshlogin v0.1.0
 	github.com/antinvestor/common/v3 v3.2.0
@@ -30,7 +28,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/handlers v1.5.2
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/moby/moby/api v1.57.0
+	github.com/moby/moby/api v1.57.1
 	github.com/ory/hydra-client-go/v25 v25.4.0
 	github.com/pitabwire/frame/v3 v3.0.9
 	github.com/pitabwire/util v0.9.1
@@ -43,12 +41,12 @@ require (
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
-	golang.org/x/crypto v0.60.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/text v0.44.0
-	google.golang.org/api v0.317.0
-	google.golang.org/grpc v1.85.0
+	golang.org/x/text v0.45.0
+	google.golang.org/api v0.319.0
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
@@ -60,7 +58,7 @@ require (
 	buf.build/go/protovalidate v1.4.1 // indirect
 	cel.dev/cel-go v0.33.4 // indirect
 	cel.dev/expr v0.26.0 // indirect
-	cloud.google.com/go/auth v0.24.5 // indirect
+	cloud.google.com/go/auth v0.24.7 // indirect
 	cloud.google.com/go/auth/oauth2adapt v0.3.1 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
 	cloud.google.com/go/iam v1.15.1 // indirect
@@ -79,6 +77,7 @@ require (
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/coder/websocket v1.8.15 // indirect
 	github.com/containerd/errdefs v1.0.0 // indirect
 	github.com/containerd/errdefs/pkg v0.3.0 // indirect
 	github.com/containerd/log v0.2.0 // indirect
@@ -173,12 +172,12 @@ require (
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	gocloud.dev v0.50.0 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect
 	google.golang.org/genproto v0.0.0-20261123191846-1e707ab9fbc2 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
