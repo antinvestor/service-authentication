@@ -43,8 +43,34 @@ type BotProfileEnsurer interface {
 
 // botProfileIDPattern admits the generated ids service accounts are bound
 // to (xids, and the longer ids some seeds use) and refuses placeholders such
-// as "synchronise_partitions". The profile service applies the same rule.
+// as "service_authentication".
 var botProfileIDPattern = regexp.MustCompile(`^[0-9a-z]{20,40}$`)
+
+// legacySynchronisePartitionsBotProfileID is the profile id the
+// synchronise-partitions service account has been bound to since before
+// tenancy generated ids. About 200 grants name it, and rebinding the account
+// to a generated id would churn every one of them, so the id is kept and its
+// bot profile is ensured like a generated id's.
+//
+// It is accepted by exact match only. Add an id here only for an existing
+// service account binding, never to admit a new id format.
+const legacySynchronisePartitionsBotProfileID = "synchronise_partitions"
+
+// IsLegacyBotProfileID reports whether id is one of the known legacy bot
+// profile ids (exact match). Such an id is a kept binding, not a placeholder
+// to be replaced.
+func IsLegacyBotProfileID(id string) bool {
+	return id == legacySynchronisePartitionsBotProfileID
+}
+
+// isEnsurableBotProfileID reports whether the audit may ask the profile
+// service to ensure a bot profile under id: a generated id, or one of the
+// known legacy ids. The profile service's EnsureBotProfile applies the same
+// rule (service-profile isValidBotProfileID and the
+// EnsureBotProfileRequest.id pattern).
+func isEnsurableBotProfileID(id string) bool {
+	return IsLegacyBotProfileID(id) || botProfileIDPattern.MatchString(id)
+}
 
 type profileServiceBotProfileEnsurer struct {
 	cli profilev1connect.ProfileServiceClient
@@ -104,8 +130,8 @@ func newProfileAuditFindingsGauge() telemetry.Gauge {
 // EnsureMissingBotProfiles creates the bot profile of every service account
 // the audit found without one, and drops the profile_not_found findings it
 // resolves. A profile id is ensured only for an account that is not retired
-// (state deleted), when it is a generated id (placeholders are left to be
-// retired) and no other finding marks it as shared across tenants
+// (state deleted), when it is a generated id or a known legacy id
+// (placeholders are left to be retired) and no other finding marks it as shared across tenants
 // or as a platform bot outside the root tenant: those bindings are refused
 // at token issuance whatever the profile service holds. Each distinct id is
 // ensured once: only the outcome of a profile service call is reused for
@@ -186,8 +212,8 @@ func ensureBotProfile(
 		log.Warn("bot profile not ensured: the profile id is bound in a way the token hook refuses")
 		return false, false, false
 	}
-	if !botProfileIDPattern.MatchString(profileID) {
-		log.Warn("bot profile not ensured: the profile id is a placeholder, not a generated id")
+	if !isEnsurableBotProfileID(profileID) {
+		log.Warn("bot profile not ensured: the profile id is a placeholder, not a generated or known legacy id")
 		return false, false, false
 	}
 	if ctx.Err() != nil {
@@ -197,7 +223,7 @@ func ensureBotProfile(
 	created, err := ensurer.EnsureBotProfile(ctx, profileID, finding.ClientID, finding.Name)
 	if err != nil {
 		if isBotProfileEnsureUnavailable(err) {
-			log.WithError(err).Warn("bot profiles not ensured this run: the profile service refuses or lacks EnsureBotProfile")
+			log.WithError(err).Warn("bot profiles not ensured this run: the profile service is unavailable, refuses or lacks EnsureBotProfile")
 			return false, true, true
 		}
 		log.WithError(err).Warn("could not ensure the service account bot profile")
@@ -208,16 +234,18 @@ func ensureBotProfile(
 }
 
 // isBotProfileEnsureUnavailable reports an answer the profile service would
-// give for every id: it predates EnsureBotProfile, or tenancy does not hold
-// bot_profile_ensure (yet). Calling on for the remaining ids would only
-// repeat it.
+// give for every id: it predates EnsureBotProfile, tenancy does not hold
+// bot_profile_ensure (yet), or the profile service is unreachable. Calling on
+// for the remaining ids would only repeat it (an outage would cost a client
+// timeout per id), so the run ends and the next one tries again.
 func isBotProfileEnsureUnavailable(err error) bool {
 	var connectErr *connect.Error
 	if !errors.As(err, &connectErr) {
 		return false
 	}
 	switch connectErr.Code() {
-	case connect.CodeUnimplemented, connect.CodePermissionDenied, connect.CodeUnauthenticated:
+	case connect.CodeUnimplemented, connect.CodePermissionDenied, connect.CodeUnauthenticated,
+		connect.CodeUnavailable:
 		return true
 	default:
 		return false

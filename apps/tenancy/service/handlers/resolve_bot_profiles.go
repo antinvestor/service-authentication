@@ -105,9 +105,14 @@ func (prtSrv *TenancyServer) resolveBotProfiles(ctx context.Context) botProfileR
 // human-readable placeholder rather than a real xid. Placeholder values
 // from migrations contain underscores (e.g. "service_authentication") or
 // are short names. Real xid IDs are exactly 20 characters with no underscores.
+// A known legacy bot profile id (synchronise_partitions) is a kept binding,
+// not a placeholder, so it is neither rebound nor counted as unresolved.
 func isPlaceholderProfileID(profileID string) bool {
 	if profileID == "" {
 		return true
+	}
+	if business.IsLegacyBotProfileID(profileID) {
+		return false
 	}
 	if strings.Contains(profileID, "_") {
 		return true
