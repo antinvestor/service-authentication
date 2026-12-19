@@ -2,7 +2,7 @@ import 'package:antinvestor_auth_runtime/src/errors/auth_error.dart';
 import 'package:antinvestor_auth_runtime/src/models/auth_state.dart';
 import 'package:antinvestor_auth_runtime/src/providers/auth_providers.dart';
 import 'package:antinvestor_auth_runtime/src/widgets/sign_in_button.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Renders [child] only when authenticated.

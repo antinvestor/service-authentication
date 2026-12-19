@@ -185,9 +185,9 @@ void main() {
         return utf8.decode(base64Url.decode(parts[1] + ('=' * pad)));
       }
 
-      final idBody =
-          json.decode(decodeJwtPayload(body['id_token'] as String))
-              as Map<String, dynamic>;
+      final idBody = json.decode(
+        decodeJwtPayload(body['id_token'] as String),
+      ) as Map<String, dynamic>;
       expect(idBody['sub'], 'user-42');
       expect(idBody['aud'], 'custom-client');
       expect(idBody['exp'], isA<int>());
