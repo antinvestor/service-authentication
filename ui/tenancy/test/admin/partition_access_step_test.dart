@@ -21,10 +21,16 @@ class FakeAccess implements PartitionAccessStore {
   }
 
   @override
-  Future<List<PartitionPrincipalInfo>> principals(PartitionConfigContext context) async => people;
+  Future<List<PartitionPrincipalInfo>> principals(
+    PartitionConfigContext context,
+  ) async => people;
 
   @override
-  Future<void> assignRole(PartitionConfigContext context, String principalId, String role) async {
+  Future<void> assignRole(
+    PartitionConfigContext context,
+    String principalId,
+    String role,
+  ) async {
     assigned.add('$principalId:$role');
     final i = people.indexWhere((p) => p.id == principalId);
     if (i >= 0) {
@@ -34,15 +40,25 @@ class FakeAccess implements PartitionAccessStore {
         roles: [...people[i].roles, role],
       );
     } else {
-      people.add(PartitionPrincipalInfo(id: principalId, label: principalId, roles: [role]));
+      people.add(
+        PartitionPrincipalInfo(
+          id: principalId,
+          label: principalId,
+          roles: [role],
+        ),
+      );
     }
   }
 
   @override
-  Future<String?> defaultRole(PartitionConfigContext context) async => currentDefaultRole;
+  Future<String?> defaultRole(PartitionConfigContext context) async =>
+      currentDefaultRole;
 
   @override
-  Future<void> setDefaultRole(PartitionConfigContext context, String role) async {
+  Future<void> setDefaultRole(
+    PartitionConfigContext context,
+    String role,
+  ) async {
     currentDefaultRole = role;
   }
 }
@@ -52,7 +68,9 @@ class FakeClients implements PartitionClientStore {
   bool fail = false;
 
   @override
-  Future<List<PartitionClientInfo>> clients(PartitionConfigContext context) async => list;
+  Future<List<PartitionClientInfo>> clients(
+    PartitionConfigContext context,
+  ) async => list;
 
   @override
   Future<void> setRedirectUris(
@@ -86,32 +104,41 @@ void main() {
   PartitionAccessStep step() => PartitionAccessStep(
     access: access,
     clients: clients,
-    requiredClients: const {'cv-spa': [callback]},
+    requiredClients: const {
+      'cv-spa': [callback],
+    },
   );
 
-  test('check reports the missing default role, owner and client URI', () async {
-    clients.list.add(const PartitionClientInfo(id: 'cv-spa'));
-    final check = await step().check(ctx);
+  test(
+    'check reports the missing default role, owner and client URI',
+    () async {
+      clients.list.add(const PartitionClientInfo(id: 'cv-spa'));
+      final check = await step().check(ctx);
 
-    expect(
-      check.findings.singleWhere((f) => f.resource == 'default_role').status,
-      PartitionConfigStatus.missing,
-    );
-    expect(
-      check.findings.singleWhere((f) => f.resource == 'owner').status,
-      PartitionConfigStatus.missing,
-    );
-    expect(
-      check.findings.singleWhere((f) => f.resource == 'client:cv-spa:$callback').status,
-      PartitionConfigStatus.missing,
-    );
-    expect(check.ok, isFalse);
-  });
+      expect(
+        check.findings.singleWhere((f) => f.resource == 'default_role').status,
+        PartitionConfigStatus.missing,
+      );
+      expect(
+        check.findings.singleWhere((f) => f.resource == 'owner').status,
+        PartitionConfigStatus.missing,
+      );
+      expect(
+        check.findings
+            .singleWhere((f) => f.resource == 'client:cv-spa:$callback')
+            .status,
+        PartitionConfigStatus.missing,
+      );
+      expect(check.ok, isFalse);
+    },
+  );
 
   test('apply sets the default role, owner and client redirects', () async {
     clients.list.add(const PartitionClientInfo(id: 'cv-spa'));
     final s = step();
-    final input = const PartitionConfigInput(values: {'owner_principal_id': 'u1'});
+    final input = const PartitionConfigInput(
+      values: {'owner_principal_id': 'u1'},
+    );
     final result = await s.apply(ctx, await s.plan(ctx, input));
 
     expect(result.failed, isEmpty);
@@ -119,7 +146,10 @@ void main() {
     expect(access.assigned, contains('u1:owner'));
     expect(clients.list.single.redirectUris, contains(callback));
     final after = await s.check(ctx);
-    expect(after.findings.where((f) => f.status != PartitionConfigStatus.ok), isEmpty);
+    expect(
+      after.findings.where((f) => f.status != PartitionConfigStatus.ok),
+      isEmpty,
+    );
   });
 
   test('a missing required role is created', () async {
@@ -135,11 +165,18 @@ void main() {
     final s = step();
     final result = await s.apply(
       ctx,
-      await s.plan(ctx, const PartitionConfigInput(values: {'owner_principal_id': 'u1'})),
+      await s.plan(
+        ctx,
+        const PartitionConfigInput(values: {'owner_principal_id': 'u1'}),
+      ),
     );
 
     expect(result.failed, isNotEmpty);
-    expect(access.currentDefaultRole, 'member', reason: 'default role applied first');
+    expect(
+      access.currentDefaultRole,
+      'member',
+      reason: 'default role applied first',
+    );
   });
 
   test('verify passes only when everything is set', () async {
@@ -149,7 +186,10 @@ void main() {
     final s = step();
     await s.apply(
       ctx,
-      await s.plan(ctx, const PartitionConfigInput(values: {'owner_principal_id': 'u1'})),
+      await s.plan(
+        ctx,
+        const PartitionConfigInput(values: {'owner_principal_id': 'u1'}),
+      ),
     );
     expect((await s.verify(ctx)).passed, isTrue);
   });
