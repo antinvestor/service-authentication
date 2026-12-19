@@ -1251,3 +1251,9 @@ configuration.
 | xid | purpose | file |
 |-----|---------|------|
 | dcjarsjfukkq83md2umg | service_payment_dodo SA permission service_payment payment_status_view | apps/tenancy/migrations/0001/20261219_05_service_payment_dodo_status_view.sql |
+
+## Checkout refunds duplicate payments: service-payment-checkout → service_payment payment_refund (2026-12-19)
+
+| ID | Purpose | File |
+|----|---------|------|
+| dcj4hsrfukkgckdo4ci0 | service_checkout SA permission service_payment payment_refund | apps/tenancy/migrations/0001/20261219_04_checkout_payment_refund.sql |
