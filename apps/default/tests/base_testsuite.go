@@ -129,20 +129,25 @@ func (bs *BaseTestSuite) Handler() *handlers.AuthServer {
 	return bs.handler
 }
 
+// HydraConfigFor is the test Hydra configuration for an auth server at
+// loginURL. Login, consent and logout go to its pages, and token
+// enrichment to its webhook, through testcontainers' SSHD bridge
+// (host.testcontainers.internal). As in production, the access token's
+// extras are mirrored under "ext": auth_time and service_account_id are
+// read from there.
+func HydraConfigFor(loginURL string) string {
+	dockerLoginURL := strings.Replace(loginURL, "127.0.0.1", testcontainers.HostInternal, 1)
+	config := strings.Replace(internaltests.HydraConfiguration, "http://127.0.0.1:3000/", dockerLoginURL+"/s/", 3)
+	config = strings.Replace(config, "http://127.0.0.1:3000/", dockerLoginURL+"/", 2)
+	return strings.Replace(config, "mirror_top_level_claims: false", "mirror_top_level_claims: true", 1)
+}
+
 func initResources(_ context.Context, loginUrl string, authPort int) []definition.TestResource {
 	pg := testpostgres.NewWithOpts("service_authentication",
 		definition.WithUserName("ant"), definition.WithCredential("s3cr3t"),
 		definition.WithEnableLogging(false), definition.WithUseHostMode(false))
 
-	// Rewrite Hydra config to point callbacks at the host-side auth server.
-	// Containers reach the host via testcontainers' SSHD bridge (host.testcontainers.internal).
-	dockerLoginUrl := strings.Replace(loginUrl, "127.0.0.1", testcontainers.HostInternal, 1)
-	localHydraConfig := strings.Replace(internaltests.HydraConfiguration, "http://127.0.0.1:3000/", dockerLoginUrl+"/s/", 3)
-	localHydraConfig = strings.Replace(localHydraConfig, "http://127.0.0.1:3000/", dockerLoginUrl+"/", 2)
-	// As in production: the access token's extras are mirrored under "ext"
-	// (auth_time is read from there).
-	localHydraConfig = strings.Replace(localHydraConfig,
-		"mirror_top_level_claims: false", "mirror_top_level_claims: true", 1)
+	localHydraConfig := HydraConfigFor(loginUrl)
 
 	hydra := internaltests.NewHydra(
 		localHydraConfig, []int{authPort}, definition.WithDependancies(pg),

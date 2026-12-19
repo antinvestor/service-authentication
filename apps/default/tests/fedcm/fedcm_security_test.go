@@ -44,7 +44,6 @@ import (
 	"github.com/pitabwire/frame/v3/frametests/deps/testpostgres"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
-	"github.com/testcontainers/testcontainers-go"
 )
 
 // FedCMSecuritySuite exercises security properties of the FedCM IdP endpoints.
@@ -85,9 +84,7 @@ func (s *FedCMSecuritySuite) initSecurityResources(_ context.Context, loginURL s
 		definition.WithUserName("ant"), definition.WithCredential("s3cr3t"),
 		definition.WithEnableLogging(false), definition.WithUseHostMode(false))
 
-	dockerLoginURL := strings.Replace(loginURL, "127.0.0.1", testcontainers.HostInternal, 1)
-	localHydraConfig := strings.Replace(internaltests.HydraConfiguration, "http://127.0.0.1:3000/", dockerLoginURL+"/s/", 3)
-	localHydraConfig = strings.Replace(localHydraConfig, "http://127.0.0.1:3000/", dockerLoginURL+"/", 2)
+	localHydraConfig := tests.HydraConfigFor(loginURL)
 
 	hydra := internaltests.NewHydra(
 		localHydraConfig, []int{authPort}, definition.WithDependancies(pg),
