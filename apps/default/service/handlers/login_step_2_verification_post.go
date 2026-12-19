@@ -314,13 +314,16 @@ func (h *AuthServer) verifyProfileLogin(parent context.Context, event *models.Lo
 			log.Error("profile service returned invalid profile after creation")
 			return "", fmt.Errorf("profile creation returned invalid response")
 		}
-		// The contact may already belong to a profile it may not sign in.
-		if _, usableErr := h.signInContactByID(createdProfile, event.ContactID); usableErr != nil {
+		// The contact may already belong to a profile it may not sign in;
+		// a legacy link is reclaimed by the code just checked.
+		profileID, usableErr := h.signInAfterCode(
+			parent, createdProfile, event.ContactID, event.VerificationID, properties)
+		if usableErr != nil {
 			log.WithField("profile_id", createdProfile.GetId()).
 				Warn("sign-in refused: contact not usable for sign-in")
 			return "", usableErr
 		}
-		login.ProfileID = createdProfile.GetId()
+		login.ProfileID = profileID
 		if _, updateErr := h.loginRepo.Update(parent, login, "profile_id"); updateErr != nil {
 			log.WithError(updateErr).Error("failed to update login with profile_id")
 			return "", fmt.Errorf("failed to update login: %w", updateErr)

@@ -54,3 +54,56 @@ func TestRevocation_UnrelatedPairNotRevoked(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, revoked)
 }
+
+// valueKV keeps the values it is given.
+type valueKV struct{ m map[string]string }
+
+func (v *valueKV) Set(_ context.Context, key, value string, _ time.Duration) error {
+	v.m[key] = value
+	return nil
+}
+
+func (v *valueKV) Get(_ context.Context, key string) (string, bool, error) {
+	value, ok := v.m[key]
+	return value, ok, nil
+}
+
+// TestRevocation_SessionsBefore: entries a profile had before its sessions
+// were revoked are signed out for every client, later ones are not, other
+// profiles are untouched, and an older mark never replaces a newer one.
+func TestRevocation_SessionsBefore(t *testing.T) {
+	t.Parallel()
+	store := fedcm.NewRevocationStore(&valueKV{m: map[string]string{}})
+	ctx := t.Context()
+	at := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+
+	revoked, err := store.EntryRevoked(ctx, "prof_1", at.Add(-time.Hour))
+	require.NoError(t, err)
+	require.False(t, revoked, "nothing was revoked yet")
+
+	require.NoError(t, store.RevokeSessionsBefore(ctx, "prof_1", at))
+	require.NoError(t, store.RevokeSessionsBefore(ctx, "prof_1", at.Add(-time.Minute)), "replaying an older mark")
+
+	tests := []struct {
+		name    string
+		profile string
+		addedAt time.Time
+		want    bool
+	}{
+		{name: "added before", profile: "prof_1", addedAt: at.Add(-time.Nanosecond), want: true},
+		{name: "added at the mark", profile: "prof_1", addedAt: at},
+		{name: "added after", profile: "prof_1", addedAt: at.Add(time.Second)},
+		{name: "another profile", profile: "prof_2", addedAt: at.Add(-time.Hour)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, gerr := store.EntryRevoked(ctx, tt.profile, tt.addedAt)
+			require.NoError(t, gerr)
+			require.Equal(t, tt.want, got)
+		})
+	}
+
+	require.Error(t, store.RevokeSessionsBefore(ctx, "", at))
+	require.Error(t, store.RevokeSessionsBefore(ctx, "prof_1", time.Time{}))
+}

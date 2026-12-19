@@ -52,3 +52,49 @@ func (s *RevocationStore) IsRevoked(ctx context.Context, profileID, clientID str
 func revocationKey(profileID, clientID string) string {
 	return "fedcm:revocation:" + profileID + ":" + clientID
 }
+
+// RevokeSessionsBefore records that every idp_session entry for profileID
+// added before at is signed out, for every client, for RevocationTTL.
+// Entries added later are unaffected. A later mark already recorded is
+// kept, so replaying an older mark never shortens it.
+func (s *RevocationStore) RevokeSessionsBefore(ctx context.Context, profileID string, at time.Time) error {
+	if profileID == "" || at.IsZero() {
+		return fmt.Errorf("profileID and time must be set")
+	}
+	current, ok, err := s.SessionsRevokedBefore(ctx, profileID)
+	if err != nil {
+		return err
+	}
+	if ok && !current.Before(at) {
+		return nil
+	}
+	return s.kv.Set(ctx, revokedBeforeKey(profileID), at.UTC().Format(time.RFC3339Nano), RevocationTTL)
+}
+
+// SessionsRevokedBefore returns the time before which idp_session entries
+// for profileID are signed out, if one was recorded.
+func (s *RevocationStore) SessionsRevokedBefore(ctx context.Context, profileID string) (time.Time, bool, error) {
+	value, ok, err := s.kv.Get(ctx, revokedBeforeKey(profileID))
+	if err != nil || !ok {
+		return time.Time{}, false, err
+	}
+	at, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("revocation mark for %s: %w", profileID, err)
+	}
+	return at, true, nil
+}
+
+// EntryRevoked reports whether entry was added before its profile's
+// sessions were revoked.
+func (s *RevocationStore) EntryRevoked(ctx context.Context, profileID string, addedAt time.Time) (bool, error) {
+	before, ok, err := s.SessionsRevokedBefore(ctx, profileID)
+	if err != nil || !ok {
+		return false, err
+	}
+	return addedAt.Before(before), nil
+}
+
+func revokedBeforeKey(profileID string) string {
+	return "fedcm:revoked_before:" + profileID
+}
