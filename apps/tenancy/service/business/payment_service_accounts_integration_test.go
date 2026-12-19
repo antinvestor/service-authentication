@@ -38,8 +38,8 @@ import (
 // document delivery, the one that lets service-payment read the ledger it
 // posts to, the one that lets service-billing cancel checkout sessions, and
 // the one that lets service-billing refund payments, in the order the runner
-// applies them, and the one that lets fincra and paysafe resolve their secret
-// settings.
+// applies them, the one that lets fincra and paysafe resolve their secret
+// settings, and the one that lets checkout read partition settings.
 var paymentAccountMigrations = []string{
 	"20261130_04_retire_payment_stripe_flutterwave.sql",
 	"20261130_05_payment_service_accounts_least_privilege.sql",
@@ -50,6 +50,7 @@ var paymentAccountMigrations = []string{
 	billingCheckoutCancelMigration,
 	refundLayawayMigration,
 	settingsSecretReadMigration,
+	checkoutSettingsViewMigration,
 }
 
 var retiredPaymentClients = []string{"service-payment-stripe", "service-payment-flutterwave"}
@@ -74,6 +75,8 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 		// 20261204_06_billing_invoices_documents_grants.sql
 		{Object: security.ObjectRef{Namespace: "service_profile"}, Permission: "contact_manage"},
 		{Object: security.ObjectRef{Namespace: "service_tenancy"}, Permission: "partition_view"},
+		// 20261219_03_checkout_settings_view.sql
+		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
 	},
 	"service-billing": {
 		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "prompt_initiate"},
@@ -252,8 +255,8 @@ func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
 	// and of fincra: replayed, 20261130_05 withdraws the grants the later
 	// migrations then restore (billing's checkout, Trustage, notification and
 	// tenancy grants, checkout_session_cancel and payment_refund, checkout's
-	// contact_manage and tenancy grant, service-payment's transaction_view and
-	// report_view, fincra's setting_secret_read).
+	// contact_manage, tenancy and settings grants, service-payment's
+	// transaction_view and report_view, fincra's setting_secret_read).
 	s.runPaymentAccountMigrations(ctx)
 	generations["service-billing"]++
 	generations["service-payment-checkout"]++
