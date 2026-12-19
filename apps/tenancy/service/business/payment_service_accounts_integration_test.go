@@ -51,6 +51,7 @@ var paymentAccountMigrations = []string{
 	refundLayawayMigration,
 	settingsSecretReadMigration,
 	checkoutSettingsViewMigration,
+	checkoutPaymentRefundMigration,
 }
 
 var retiredPaymentClients = []string{"service-payment-stripe", "service-payment-flutterwave"}
@@ -77,6 +78,8 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 		{Object: security.ObjectRef{Namespace: "service_tenancy"}, Permission: "partition_view"},
 		// 20261219_03_checkout_settings_view.sql
 		{Object: security.ObjectRef{Namespace: "service_setting"}, Permission: "setting_view"},
+		// 20261219_04_checkout_payment_refund.sql
+		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "payment_refund"},
 	},
 	"service-billing": {
 		{Object: security.ObjectRef{Namespace: "service_payment"}, Permission: "prompt_initiate"},
@@ -255,7 +258,7 @@ func (s *BusinessTestSuite) TestPaymentServiceAccountsLeastPrivilege() {
 	// and of fincra: replayed, 20261130_05 withdraws the grants the later
 	// migrations then restore (billing's checkout, Trustage, notification and
 	// tenancy grants, checkout_session_cancel and payment_refund, checkout's
-	// contact_manage, tenancy and settings grants, service-payment's
+	// contact_manage, tenancy, settings and payment_refund grants, service-payment's
 	// transaction_view and report_view, fincra's setting_secret_read).
 	s.runPaymentAccountMigrations(ctx)
 	generations["service-billing"]++
