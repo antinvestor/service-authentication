@@ -3,6 +3,12 @@
 All notable changes to `antinvestor_auth_runtime` are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.6.1 — 2026-12-19
+
+### Fixed
+- Accepts `equatable` 2 as well as 3, so apps that also use a package still on
+  version 2 (such as `excel`) can upgrade.
+
 ## 0.6.0 — 2026-12-19
 
 ### Changed

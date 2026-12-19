@@ -57,9 +57,15 @@ abstract class PartitionAccessStore {
 
   Future<void> createRole(PartitionConfigContext context, String name);
 
-  Future<List<PartitionPrincipalInfo>> principals(PartitionConfigContext context);
+  Future<List<PartitionPrincipalInfo>> principals(
+    PartitionConfigContext context,
+  );
 
-  Future<void> assignRole(PartitionConfigContext context, String principalId, String role);
+  Future<void> assignRole(
+    PartitionConfigContext context,
+    String principalId,
+    String role,
+  );
 
   Future<String?> defaultRole(PartitionConfigContext context);
 
@@ -118,8 +124,11 @@ class PartitionAccessStep extends PartitionConfigStep {
   Set<String> get permissions => const {'partition_manage'};
 
   @override
-  List<String> get auditEvents =>
-      const ['access.role_assigned', 'client.redirects_changed', 'partition.default_role_changed'];
+  List<String> get auditEvents => const [
+    'access.role_assigned',
+    'client.redirects_changed',
+    'partition.default_role_changed',
+  ];
 
   Future<_Resolved> _resolve(PartitionConfigContext context) async {
     final roles = await access.roles(context);
@@ -143,43 +152,57 @@ class PartitionAccessStep extends PartitionConfigStep {
   List<PartitionConfigFinding> _findings(_Resolved res) {
     final findings = <PartitionConfigFinding>[];
     for (final role in requiredRoles) {
-      findings.add(PartitionConfigFinding(
-        resource: 'role:$role',
-        status: res.roles.contains(role) ? PartitionConfigStatus.ok : PartitionConfigStatus.missing,
-      ));
+      findings.add(
+        PartitionConfigFinding(
+          resource: 'role:$role',
+          status: res.roles.contains(role)
+              ? PartitionConfigStatus.ok
+              : PartitionConfigStatus.missing,
+        ),
+      );
     }
     final hasOwner = res.principals.any((p) => p.roles.contains('owner'));
-    findings.add(PartitionConfigFinding(
-      resource: 'owner',
-      status: hasOwner ? PartitionConfigStatus.ok : PartitionConfigStatus.missing,
-      detail: hasOwner ? '' : 'no principal holds the owner role',
-    ));
-    findings.add(PartitionConfigFinding(
-      resource: 'default_role',
-      status: res.defaultRole == null
-          ? PartitionConfigStatus.missing
-          : res.defaultRole == defaultRole
-          ? PartitionConfigStatus.ok
-          : PartitionConfigStatus.drift,
-      detail: res.defaultRole ?? 'not set',
-    ));
+    findings.add(
+      PartitionConfigFinding(
+        resource: 'owner',
+        status: hasOwner
+            ? PartitionConfigStatus.ok
+            : PartitionConfigStatus.missing,
+        detail: hasOwner ? '' : 'no principal holds the owner role',
+      ),
+    );
+    findings.add(
+      PartitionConfigFinding(
+        resource: 'default_role',
+        status: res.defaultRole == null
+            ? PartitionConfigStatus.missing
+            : res.defaultRole == defaultRole
+            ? PartitionConfigStatus.ok
+            : PartitionConfigStatus.drift,
+        detail: res.defaultRole ?? 'not set',
+      ),
+    );
     for (final entry in requiredClients.entries) {
       final client = res.clients.where((c) => c.id == entry.key).firstOrNull;
       if (client == null) {
-        findings.add(PartitionConfigFinding(
-          resource: 'client:${entry.key}',
-          status: PartitionConfigStatus.missing,
-          detail: 'client not found',
-        ));
+        findings.add(
+          PartitionConfigFinding(
+            resource: 'client:${entry.key}',
+            status: PartitionConfigStatus.missing,
+            detail: 'client not found',
+          ),
+        );
         continue;
       }
       for (final uri in entry.value) {
-        findings.add(PartitionConfigFinding(
-          resource: 'client:${entry.key}:$uri',
-          status: client.redirectUris.contains(uri)
-              ? PartitionConfigStatus.ok
-              : PartitionConfigStatus.missing,
-        ));
+        findings.add(
+          PartitionConfigFinding(
+            resource: 'client:${entry.key}:$uri',
+            status: client.redirectUris.contains(uri)
+                ? PartitionConfigStatus.ok
+                : PartitionConfigStatus.missing,
+          ),
+        );
       }
     }
     return findings;
@@ -196,40 +219,52 @@ class PartitionAccessStep extends PartitionConfigStep {
     final items = <PartitionConfigPlanItem>[];
     for (final role in requiredRoles) {
       if (!res.roles.contains(role)) {
-        items.add(PartitionConfigPlanItem(action: 'create', resource: 'role:$role'));
+        items.add(
+          PartitionConfigPlanItem(action: 'create', resource: 'role:$role'),
+        );
       }
     }
     if (res.defaultRole != defaultRole) {
-      items.add(PartitionConfigPlanItem(
-        action: res.defaultRole == null ? 'create' : 'update',
-        resource: 'default_role',
-        detail: defaultRole,
-      ));
+      items.add(
+        PartitionConfigPlanItem(
+          action: res.defaultRole == null ? 'create' : 'update',
+          resource: 'default_role',
+          detail: defaultRole,
+        ),
+      );
     }
     if (!res.principals.any((p) => p.roles.contains('owner'))) {
-      items.add(PartitionConfigPlanItem(
-        action: ownerId.isEmpty ? 'needs-input' : 'update',
-        resource: 'owner',
-        detail: ownerId.isEmpty ? 'choose the owner' : ownerId,
-      ));
+      items.add(
+        PartitionConfigPlanItem(
+          action: ownerId.isEmpty ? 'needs-input' : 'update',
+          resource: 'owner',
+          detail: ownerId.isEmpty ? 'choose the owner' : ownerId,
+        ),
+      );
     }
     for (final entry in requiredClients.entries) {
       final client = res.clients.where((c) => c.id == entry.key).firstOrNull;
       if (client == null) {
-        items.add(PartitionConfigPlanItem(
-          action: 'needs-input',
-          resource: 'client:${entry.key}',
-          detail: 'create the OAuth client first',
-        ));
+        items.add(
+          PartitionConfigPlanItem(
+            action: 'needs-input',
+            resource: 'client:${entry.key}',
+            detail: 'create the OAuth client first',
+          ),
+        );
         continue;
       }
-      final missing = entry.value.where((u) => !client.redirectUris.contains(u)).toList();
+      final missing = entry.value
+          .where((u) => !client.redirectUris.contains(u))
+          .toList();
       if (missing.isNotEmpty) {
-        items.add(PartitionConfigPlanItem(
-          action: 'update',
-          resource: 'client:${entry.key}',
-          detail: missing.join(', '),
-        ));
+        items.add(
+          PartitionConfigPlanItem(
+            action: 'update',
+            resource: 'client:${entry.key}',
+            detail: missing.join(', '),
+          ),
+        );
       }
     }
     return PartitionConfigPlan(items: items);
@@ -248,7 +283,9 @@ class PartitionAccessStep extends PartitionConfigStep {
         await run();
         applied.add(resource);
       } catch (e) {
-        failed.add(PartitionConfigFailure(resource: resource, message: e.toString()));
+        failed.add(
+          PartitionConfigFailure(resource: resource, message: e.toString()),
+        );
       }
     }
 
@@ -258,29 +295,41 @@ class PartitionAccessStep extends PartitionConfigStep {
       }
     }
     if (res.defaultRole != defaultRole) {
-      await attempt('default_role', () => access.setDefaultRole(context, defaultRole));
+      await attempt(
+        'default_role',
+        () => access.setDefaultRole(context, defaultRole),
+      );
     }
     final ownerId = _lastInput.value<String>('owner_principal_id') ?? '';
-    if (ownerId.isNotEmpty && !res.principals.any((p) => p.roles.contains('owner'))) {
-      await attempt('owner', () => access.assignRole(context, ownerId, 'owner'));
+    if (ownerId.isNotEmpty &&
+        !res.principals.any((p) => p.roles.contains('owner'))) {
+      await attempt(
+        'owner',
+        () => access.assignRole(context, ownerId, 'owner'),
+      );
     }
     for (final entry in requiredClients.entries) {
       final client = res.clients.where((c) => c.id == entry.key).firstOrNull;
       if (client == null) continue;
-      final missing = entry.value.where((u) => !client.redirectUris.contains(u)).toList();
+      final missing = entry.value
+          .where((u) => !client.redirectUris.contains(u))
+          .toList();
       if (missing.isEmpty) continue;
-      await attempt('client:${entry.key}', () => clients.setRedirectUris(
-        context,
-        entry.key,
-        [...client.redirectUris, ...missing],
-        client.postLogoutUris,
-      ));
+      await attempt(
+        'client:${entry.key}',
+        () => clients.setRedirectUris(context, entry.key, [
+          ...client.redirectUris,
+          ...missing,
+        ], client.postLogoutUris),
+      );
     }
     return PartitionConfigResult(applied: applied, failed: failed);
   }
 
   @override
-  Future<PartitionConfigVerification> verify(PartitionConfigContext context) async {
+  Future<PartitionConfigVerification> verify(
+    PartitionConfigContext context,
+  ) async {
     final res = await _resolve(context);
     final checks = _findings(res);
     return PartitionConfigVerification(

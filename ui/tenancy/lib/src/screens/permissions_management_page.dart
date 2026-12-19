@@ -3,7 +3,7 @@ import 'package:antinvestor_ui_profile/antinvestor_ui_profile.dart'
     show profileServiceClientProvider;
 import 'package:antinvestor_api_profile/antinvestor_api_profile.dart'
     show GetByContactRequest;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/partition_providers.dart';
@@ -533,9 +533,8 @@ class _PermissionManagerPageState extends State<_PermissionManagerPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Error: $e')));
         setState(() => _saving = false);
       }
     }
@@ -574,9 +573,8 @@ class _PermissionManagerPageState extends State<_PermissionManagerPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Error: $e')));
         setState(() => _saving = false);
       }
     }

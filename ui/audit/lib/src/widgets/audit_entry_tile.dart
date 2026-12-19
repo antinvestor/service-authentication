@@ -1,5 +1,5 @@
 import 'package:antinvestor_api_audit/antinvestor_api_audit.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 /// Compact tile for a single audit entry. Displays an action icon,
