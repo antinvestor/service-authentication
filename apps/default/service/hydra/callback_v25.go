@@ -58,6 +58,10 @@ type (
 		GetLogoutRequest(ctx context.Context, logoutChallenge string) (*hydraclientgo.OAuth2LogoutRequest, error)
 		GetOAuth2Client(ctx context.Context, clientID string) (*hydraclientgo.OAuth2Client, error)
 		GetJsonWebKeySet(ctx context.Context, set string) (*hydraclientgo.JsonWebKeySet, error)
+		// RevokeSubjectSessions ends every Hydra login session of subject
+		// and revokes its consents with every client, which revokes the
+		// access and refresh tokens issued under them.
+		RevokeSubjectSessions(ctx context.Context, subject string) error
 	}
 	DefaultHydra struct {
 		cli      *hydraclientgo.APIClient
@@ -300,4 +304,17 @@ func (h *DefaultHydra) GetJsonWebKeySet(ctx context.Context, set string) (*hydra
 	}
 
 	return jwks, nil
+}
+
+func (h *DefaultHydra) RevokeSubjectSessions(ctx context.Context, subject string) error {
+	if subject == "" {
+		return fmt.Errorf("subject is required")
+	}
+	if _, err := h.Cli().RevokeOAuth2LoginSessions(ctx).Subject(subject).Execute(); err != nil {
+		return fmt.Errorf("failed to revoke login sessions: %w", err)
+	}
+	if _, err := h.Cli().RevokeOAuth2ConsentSessions(ctx).Subject(subject).All(true).Execute(); err != nil {
+		return fmt.Errorf("failed to revoke consent sessions: %w", err)
+	}
+	return nil
 }

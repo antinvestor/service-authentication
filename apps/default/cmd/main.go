@@ -183,6 +183,7 @@ func main() {
 	serviceOptions = append(serviceOptions, frame.WithRegisterEvents(
 		events.NewProfileAvatarSyncEventHandler(profileCli, filesCli),
 		events.NewServiceAccountLoginAuditEventHandler(loginRepo, loginEventRepo),
+		srv.ContactReclaimedEventHandler(),
 	))
 
 	svc.Init(ctx, serviceOptions...)
