@@ -102,27 +102,23 @@ void main() {
 
     test('getRoles, getClaims, logout, destroy round-trip', () {
       expect(
-        _roundTripRequest(
-          const GetRolesRequest(correlationId: 'a'),
-        ).correlationId,
+        _roundTripRequest(const GetRolesRequest(correlationId: 'a'))
+            .correlationId,
         'a',
       );
       expect(
-        _roundTripRequest(
-          const GetClaimsRequest(correlationId: 'b'),
-        ).correlationId,
+        _roundTripRequest(const GetClaimsRequest(correlationId: 'b'))
+            .correlationId,
         'b',
       );
       expect(
-        _roundTripRequest(
-          const LogoutRequest(correlationId: 'c'),
-        ).correlationId,
+        _roundTripRequest(const LogoutRequest(correlationId: 'c'))
+            .correlationId,
         'c',
       );
       expect(
-        _roundTripRequest(
-          const DestroyRequest(correlationId: 'd'),
-        ).correlationId,
+        _roundTripRequest(const DestroyRequest(correlationId: 'd'))
+            .correlationId,
         'd',
       );
     });

@@ -3,6 +3,18 @@
 All notable changes to `antinvestor_auth_runtime` are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.6.0 — 2026-12-19
+
+### Changed
+- **Breaking:** the widgets are built on `material_ui` instead of
+  `package:flutter/material.dart`, which Flutter 3.47 deprecated. Apps must
+  import Material from `material_ui` too, or the widgets do not pick up their
+  theme.
+- **Breaking:** needs Flutter 3.47 and, on Android, the Android Gradle Plugin 9.
+- Moves to `flutter_secure_storage` 11, which keeps tokens saved by version 10.
+  Tokens saved by earlier versions are lost and people sign in again.
+- Moves to `flutter_web_auth_2` 6, `sign_in_with_apple` 8 and `equatable` 3.
+
 ## 0.5.0 — 2026-12-17
 
 ### Added

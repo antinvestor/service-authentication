@@ -41,9 +41,8 @@ void main() {
     test('missing googleServerClientId skips Google provider', () {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
 
-      final providers = const NativeCredentialConfig(
-        googleServerClientId: '  ',
-      ).buildProviders();
+      final providers = const NativeCredentialConfig(googleServerClientId: '  ')
+          .buildProviders();
 
       expect(providers, isEmpty);
     });

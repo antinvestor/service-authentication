@@ -36,9 +36,9 @@ class DefaultKeyManager implements KeyManager {
       pc.SHA256Digest(),
       pc.HMac.withDigest(pc.SHA256Digest()),
     )..init(true, pc.PrivateKeyParameter<pc.ECPrivateKey>(key.privateKey));
-    final sig =
-        signer.generateSignature(Uint8List.fromList(utf8.encode(signingInput)))
-            as pc.ECSignature;
+    final sig = signer.generateSignature(
+      Uint8List.fromList(utf8.encode(signingInput)),
+    ) as pc.ECSignature;
     return Uint8List.fromList([
       ..._bigIntToFixedBytes(sig.r, 32),
       ..._bigIntToFixedBytes(sig.s, 32),

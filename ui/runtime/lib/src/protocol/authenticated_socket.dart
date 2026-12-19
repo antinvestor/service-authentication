@@ -38,13 +38,12 @@ class SocketRefusedException implements Exception {
 }
 
 /// Opens the transport. [uri] is `ws` or `wss`.
-typedef SocketConnector =
-    Future<AuthenticatedSocket> Function(
-      Uri uri, {
-      required Map<String, String> headers,
-      required Duration timeout,
-      Duration? pingInterval,
-    });
+typedef SocketConnector = Future<AuthenticatedSocket> Function(
+  Uri uri, {
+  required Map<String, String> headers,
+  required Duration timeout,
+  Duration? pingInterval,
+});
 
 /// The platform's connector. Browsers cannot set the `Authorization` header
 /// on a WebSocket handshake, so on the web it throws [UnsupportedError].
