@@ -125,6 +125,12 @@ func (h *AuthServer) FedCMLoginSubmit(rw http.ResponseWriter, req *http.Request)
 		return renderError("")
 	}
 
+	if sendLimit := h.takeCodeSend(ctx, contactID, ipAddr); !sendLimit.Allowed {
+		log.WithField("contact_id", contactID).WithField("retry_after_sec", sendLimit.RetryAfterSec).
+			Warn("fedcm login: code refused: too many codes sent")
+		return renderError("Too many login attempts. Please try again later.")
+	}
+
 	// Send verification code.
 	verResp, verErr := h.profileCli.CreateContactVerification(ctx, &profilev1.CreateContactVerificationRequest{
 		Id:               util.IDString(),

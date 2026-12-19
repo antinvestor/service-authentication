@@ -175,6 +175,14 @@ func (h *AuthServer) LoginEndpointSubmit(rw http.ResponseWriter, req *http.Reque
 		return nil
 	}
 
+	// Step 6.5: Limit codes per contact, whatever address asks for them.
+	if sendLimit := h.takeCodeSend(parent, contactID, ipAddr); !sendLimit.Allowed {
+		log.WithField("contact_id", contactID).WithField("retry_after_sec", sendLimit.RetryAfterSec).
+			Warn("sign-in code refused: too many codes sent")
+		http.Redirect(rw, req, internalRedirectLinkToSignIn+"&error="+loginErrorRateLimited, http.StatusSeeOther)
+		return nil
+	}
+
 	// Step 7: Create verification and send code (still service-bot Plane-1 path)
 	parent = serviceBotContext(parent)
 	resp, err := h.profileCli.CreateContactVerification(parent, &profilev1.CreateContactVerificationRequest{

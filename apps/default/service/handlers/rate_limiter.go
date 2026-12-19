@@ -35,12 +35,38 @@ type RateLimitConfig struct {
 	Window      time.Duration // Time window for rate limiting
 }
 
-// DefaultLoginRateLimitConfig returns the default rate limit config for login attempts.
+// DefaultLoginRateLimitConfig limits sign-in attempts per client address. One
+// address is often a whole office or a mobile carrier's customers, so it is
+// set for a shared network. Guessing and flooding one person are stopped per
+// contact (codesPerContactHour, codesPerContactDay).
 func DefaultLoginRateLimitConfig() RateLimitConfig {
 	return RateLimitConfig{
-		MaxAttempts: 7,
+		MaxAttempts: 100,
 		Window:      time.Hour,
 	}
+}
+
+// Limits on sign-in codes sent, first codes and resends together. A code can
+// be tried 5 times (service-profile), so a contact's codes allow at most 30
+// guesses an hour and 100 a day, from all addresses together.
+var (
+	codesPerContactHour = RateLimitConfig{MaxAttempts: 6, Window: time.Hour}
+	codesPerContactDay  = RateLimitConfig{MaxAttempts: 20, Window: 24 * time.Hour}
+	codesPerAddressDay  = RateLimitConfig{MaxAttempts: 500, Window: 24 * time.Hour}
+)
+
+// takeCodeSend counts one sign-in code about to be sent to a contact at the
+// request of a client address, and reports whether it may be sent. contactID
+// is the profile service's id, so every spelling of a contact counts as one.
+func (h *AuthServer) takeCodeSend(ctx context.Context, contactID, address string) RateLimitResult {
+	result := h.takeRateLimit(ctx, "codes-address:"+address, codesPerAddressDay)
+	if result.Allowed {
+		result = h.takeRateLimit(ctx, "codes-contact:"+contactID, codesPerContactHour)
+	}
+	if result.Allowed {
+		result = h.takeRateLimit(ctx, "codes-contact:"+contactID, codesPerContactDay)
+	}
+	return result
 }
 
 // RateLimitResult contains the result of a rate limit check.
@@ -136,8 +162,11 @@ func windowRetryAfter(window time.Duration, now time.Time) time.Duration {
 //   - Fail-closed when the cache is unavailable or increment fails — login
 //     surfaces must not become unbounded under infrastructure faults
 func (h *AuthServer) CheckLoginRateLimit(ctx context.Context, key string) RateLimitResult {
+	return h.takeRateLimit(ctx, key, h.rateLimitConfig())
+}
+
+func (h *AuthServer) takeRateLimit(ctx context.Context, key string, cfg RateLimitConfig) RateLimitResult {
 	log := util.Log(ctx)
-	cfg := h.rateLimitConfig()
 	now := time.Now().UTC()
 	retryAfter := windowRetryAfter(cfg.Window, now)
 

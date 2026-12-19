@@ -16,6 +16,7 @@ package handlers
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -58,7 +59,7 @@ func (s *RateLimiterTestSuite) TestRateLimitBucketKey() {
 
 func (s *RateLimiterTestSuite) TestDefaultLoginRateLimitConfig() {
 	cfg := DefaultLoginRateLimitConfig()
-	s.Equal(7, cfg.MaxAttempts)
+	s.Equal(100, cfg.MaxAttempts)
 	s.Equal(time.Hour, cfg.Window)
 }
 
@@ -185,4 +186,35 @@ func TestCheckLoginRateLimit_ConcurrentIncrementsDoNotBypassLimit(t *testing.T) 
 
 	require.Equal(t, maxAttempts, allowed, "exactly MaxAttempts should succeed under contention")
 	require.Equal(t, workers-maxAttempts, denied)
+}
+
+// A contact's codes are limited whatever address asks for them, and one
+// contact at its limit does not stop another on the same address.
+func TestTakeCodeSend_LimitsPerContactAcrossAddresses(t *testing.T) {
+	t.Parallel()
+	h := newRateLimitTestServer(t, 100)
+	ctx := t.Context()
+
+	for i := range codesPerContactHour.MaxAttempts {
+		require.True(t, h.takeCodeSend(ctx, "contact-a", fmt.Sprintf("203.0.113.%d", i)).Allowed, "code %d", i+1)
+	}
+	require.False(t, h.takeCodeSend(ctx, "contact-a", "198.51.100.1").Allowed, "a new address must not buy more codes")
+	require.True(t, h.takeCodeSend(ctx, "contact-b", "203.0.113.0").Allowed)
+}
+
+func TestTakeCodeSend_LimitsPerAddressPerDay(t *testing.T) {
+	t.Parallel()
+	h := newRateLimitTestServer(t, 100)
+	ctx := t.Context()
+
+	for i := range codesPerAddressDay.MaxAttempts {
+		require.True(t, h.takeCodeSend(ctx, fmt.Sprintf("contact-%d", i), "203.0.113.40").Allowed, "code %d", i+1)
+	}
+	require.False(t, h.takeCodeSend(ctx, "contact-new", "203.0.113.40").Allowed)
+	require.True(t, h.takeCodeSend(ctx, "contact-new", "203.0.113.41").Allowed, "a refusal by address must not use up the contact")
+}
+
+func TestTakeCodeSend_FailClosedWithoutCache(t *testing.T) {
+	t.Parallel()
+	require.False(t, (&AuthServer{}).takeCodeSend(t.Context(), "contact-a", "203.0.113.50").Allowed)
 }
