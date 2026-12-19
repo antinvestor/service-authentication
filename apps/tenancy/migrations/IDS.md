@@ -1246,3 +1246,8 @@ configuration.
 | dcj1ikjfukkjc9323q4g | service_checkout SA recipient https://api.stawi.org/settings | apps/tenancy/migrations/0001/20261219_03_checkout_settings_view.sql |
 | dcj1ikjfukkjc9323q50 | service_checkout SA grant service_setting partition_tree @ root | apps/tenancy/migrations/0001/20261219_03_checkout_settings_view.sql |
 | dcj1ikjfukkjc9323q5g | service_checkout SA permission service_setting setting_view | apps/tenancy/migrations/0001/20261219_03_checkout_settings_view.sql |
+
+## Dodo reads payment status before refunding a duplicate: service-payment-dodo → service_payment payment_status_view (2026-12-19)
+| xid | purpose | file |
+|-----|---------|------|
+| dcjarsjfukkq83md2umg | service_payment_dodo SA permission service_payment payment_status_view | apps/tenancy/migrations/0001/20261219_05_service_payment_dodo_status_view.sql |
