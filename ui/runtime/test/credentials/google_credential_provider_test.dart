@@ -41,9 +41,8 @@ void main() {
           nonce: any(named: 'nonce'),
         ),
       ).thenAnswer((_) async {});
-      when(
-        adapter.attemptLightweightAuthentication,
-      ).thenAnswer((_) async => null);
+      when(adapter.attemptLightweightAuthentication)
+          .thenAnswer((_) async => null);
 
       final provider = GoogleCredentialProvider(
         serverClientId: 'sc',
@@ -52,9 +51,8 @@ void main() {
       final outcome = await provider.attemptSilent(nonce: 'n1');
 
       expect(outcome, isA<NoSession>());
-      verify(
-        () => adapter.initialize(serverClientId: 'sc', nonce: 'n1'),
-      ).called(1);
+      verify(() => adapter.initialize(serverClientId: 'sc', nonce: 'n1'))
+          .called(1);
     });
 
     test(
@@ -67,9 +65,8 @@ void main() {
             nonce: any(named: 'nonce'),
           ),
         ).thenAnswer((_) async {});
-        when(
-          adapter.attemptLightweightAuthentication,
-        ).thenAnswer((_) async => _FakeGoogleAccount(idToken: null));
+        when(adapter.attemptLightweightAuthentication)
+            .thenAnswer((_) async => _FakeGoogleAccount(idToken: null));
 
         final provider = GoogleCredentialProvider(
           serverClientId: 'sc',
@@ -93,9 +90,8 @@ void main() {
             nonce: any(named: 'nonce'),
           ),
         ).thenAnswer((_) async {});
-        when(
-          adapter.attemptLightweightAuthentication,
-        ).thenAnswer((_) async => _FakeGoogleAccount(idToken: 'id.silent'));
+        when(adapter.attemptLightweightAuthentication)
+            .thenAnswer((_) async => _FakeGoogleAccount(idToken: 'id.silent'));
 
         final provider = GoogleCredentialProvider(
           serverClientId: 'sc',
@@ -136,9 +132,8 @@ void main() {
       expect(ok.result.idToken, 'id.interactive');
       expect(ok.result.autoSelected, isFalse);
       expect(ok.result.nonce, 'n2');
-      verify(
-        () => adapter.initialize(serverClientId: 'sc', nonce: 'n2'),
-      ).called(1);
+      verify(() => adapter.initialize(serverClientId: 'sc', nonce: 'n2'))
+          .called(1);
     });
 
     test('attemptInteractive maps canceled → cancelled()', () async {
@@ -149,14 +144,13 @@ void main() {
           nonce: any(named: 'nonce'),
         ),
       ).thenAnswer((_) async {});
-      when(
-        () => adapter.authenticate(scopeHint: any(named: 'scopeHint')),
-      ).thenThrow(
-        const GoogleSignInException(
-          code: GoogleSignInExceptionCode.canceled,
-          description: 'user cancelled',
-        ),
-      );
+      when(() => adapter.authenticate(scopeHint: any(named: 'scopeHint')))
+          .thenThrow(
+            const GoogleSignInException(
+              code: GoogleSignInExceptionCode.canceled,
+              description: 'user cancelled',
+            ),
+          );
 
       final provider = GoogleCredentialProvider(
         serverClientId: 'sc',
@@ -174,9 +168,8 @@ void main() {
           nonce: any(named: 'nonce'),
         ),
       ).thenAnswer((_) async {});
-      when(
-        () => adapter.authenticate(scopeHint: any(named: 'scopeHint')),
-      ).thenThrow(StateError('boom'));
+      when(() => adapter.authenticate(scopeHint: any(named: 'scopeHint')))
+          .thenThrow(StateError('boom'));
 
       final provider = GoogleCredentialProvider(
         serverClientId: 'sc',
@@ -198,14 +191,13 @@ void main() {
             nonce: any(named: 'nonce'),
           ),
         ).thenAnswer((_) async {});
-        when(
-          () => adapter.authenticate(scopeHint: any(named: 'scopeHint')),
-        ).thenThrow(
-          const GoogleSignInException(
-            code: GoogleSignInExceptionCode.clientConfigurationError,
-            description: 'bad client id',
-          ),
-        );
+        when(() => adapter.authenticate(scopeHint: any(named: 'scopeHint')))
+            .thenThrow(
+              const GoogleSignInException(
+                code: GoogleSignInExceptionCode.clientConfigurationError,
+                description: 'bad client id',
+              ),
+            );
 
         final provider = GoogleCredentialProvider(
           serverClientId: 'sc',
@@ -229,14 +221,13 @@ void main() {
             nonce: any(named: 'nonce'),
           ),
         ).thenAnswer((_) async {});
-        when(
-          () => adapter.authenticate(scopeHint: any(named: 'scopeHint')),
-        ).thenThrow(
-          const GoogleSignInException(
-            code: GoogleSignInExceptionCode.providerConfigurationError,
-            description: 'sdk misconfigured',
-          ),
-        );
+        when(() => adapter.authenticate(scopeHint: any(named: 'scopeHint')))
+            .thenThrow(
+              const GoogleSignInException(
+                code: GoogleSignInExceptionCode.providerConfigurationError,
+                description: 'sdk misconfigured',
+              ),
+            );
 
         final provider = GoogleCredentialProvider(
           serverClientId: 'sc',
@@ -257,14 +248,13 @@ void main() {
           nonce: any(named: 'nonce'),
         ),
       ).thenAnswer((_) async {});
-      when(
-        () => adapter.authenticate(scopeHint: any(named: 'scopeHint')),
-      ).thenThrow(
-        const GoogleSignInException(
-          code: GoogleSignInExceptionCode.uiUnavailable,
-          description: 'no activity',
-        ),
-      );
+      when(() => adapter.authenticate(scopeHint: any(named: 'scopeHint')))
+          .thenThrow(
+            const GoogleSignInException(
+              code: GoogleSignInExceptionCode.uiUnavailable,
+              description: 'no activity',
+            ),
+          );
 
       final provider = GoogleCredentialProvider(
         serverClientId: 'sc',
@@ -282,14 +272,13 @@ void main() {
           nonce: any(named: 'nonce'),
         ),
       ).thenAnswer((_) async {});
-      when(
-        () => adapter.authenticate(scopeHint: any(named: 'scopeHint')),
-      ).thenThrow(
-        const GoogleSignInException(
-          code: GoogleSignInExceptionCode.interrupted,
-          description: 'network blip',
-        ),
-      );
+      when(() => adapter.authenticate(scopeHint: any(named: 'scopeHint')))
+          .thenThrow(
+            const GoogleSignInException(
+              code: GoogleSignInExceptionCode.interrupted,
+              description: 'network blip',
+            ),
+          );
 
       final provider = GoogleCredentialProvider(
         serverClientId: 'sc',
@@ -309,14 +298,13 @@ void main() {
           nonce: any(named: 'nonce'),
         ),
       ).thenAnswer((_) async {});
-      when(
-        () => adapter.authenticate(scopeHint: any(named: 'scopeHint')),
-      ).thenThrow(
-        const GoogleSignInException(
-          code: GoogleSignInExceptionCode.unknownError,
-          description: 'mystery',
-        ),
-      );
+      when(() => adapter.authenticate(scopeHint: any(named: 'scopeHint')))
+          .thenThrow(
+            const GoogleSignInException(
+              code: GoogleSignInExceptionCode.unknownError,
+              description: 'mystery',
+            ),
+          );
 
       final provider = GoogleCredentialProvider(
         serverClientId: 'sc',

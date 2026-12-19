@@ -17,12 +17,11 @@ class OAuthResult {
 
 /// Function that drives the system-browser leg. Defaults to
 /// [FlutterWebAuth2.authenticate]; tests inject a fake.
-typedef WebAuthFn =
-    Future<String> Function({
-      required String url,
-      required String callbackUrlScheme,
-      FlutterWebAuth2Options options,
-    });
+typedef WebAuthFn = Future<String> Function({
+  required String url,
+  required String callbackUrlScheme,
+  FlutterWebAuth2Options options,
+});
 
 /// Drives the OAuth browser leg cross-platform.
 ///
