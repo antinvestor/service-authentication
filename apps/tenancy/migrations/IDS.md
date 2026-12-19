@@ -57,6 +57,8 @@ configuration.
 ## Clients (OAuth2)
 | xid | client_id (xid) | partition | file |
 |-----|-----------------|-----------|------|
+| dcinh94pf2tc541s3740 | service-overdo | (SA: service_overdo) | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37b0 | bot-overdo | (SA: bot_overdo) | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dchut1spf2t1vemum16g | dchut1spf2t1vemum170 | dchut1spf2t1vemum14g | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
 | dchut14pf2t1tsu24sqg | dchut14pf2t1tsu24sr0 | dchut14pf2t1tsu24sog | apps/tenancy/migrations/0001/20261217_partition_daymark.sql |
 | dc90q2bfukkn4jaqk0pg | stawi-dev-billing-sandbox | (SA: stawi_dev_billing_sandbox) | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
@@ -117,6 +119,8 @@ configuration.
 ## Service accounts
 | xid | profile_id (placeholder) | client | file |
 |-----|--------------------------|--------|------|
+| dcinh94pf2tc541s374g | dcinh94pf2tc541s3750 | dcinh94pf2tc541s3740 | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37bg | dcinh94pf2tc541s37c0 | dcinh94pf2tc541s37b0 | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dc90q2bfukkn4jaqk0qg | dc90q2bfukkn3np2h1s0 | dc90q2bfukkn4jaqk0pg | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
 | dc8pksrfukkkrchk8khg | dc8pksrfukkkrchk8ki0 | dc8pksrfukkkrchk8kh0 | apps/tenancy/migrations/0001/20261204_05_service_payment_paysafe.sql |
 | dc689rjfukkntmrkk3bg | dc689pjfukknnoahohm0 | dc689rjfukkntmrkk3ag | apps/tenancy/migrations/0001/20261130_03_service_payment_fincra.sql |
@@ -1191,6 +1195,40 @@ configuration.
 | xid | purpose | file |
 |-----|---------|------|
 | dcij4krfukko3hia17fg | service_payment_dodo SA permission service_setting.setting_secret_read | apps/tenancy/migrations/0001/20261218_01_service_payment_dodo_secret_read.sql |
+
+## Overdo conversations: service_overdo and bot_overdo SAs, notification → trustage, trustage and Stawi app → overdo (2026-12-18)
+| xid | purpose | file |
+|-----|---------|------|
+| dcinh94pf2tc541s3750 | service_overdo bot profile | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37c0 | bot_overdo bot profile (the Overdo bot in the Stawi app) | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s375g | service_overdo SA recipient https://api.stawi.org/notification | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s3760 | service_overdo SA recipient https://api.stawi.org/trustage | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s376g | service_overdo SA authorization policy | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s3770 | service_overdo SA grant service_notification partition_only @ Stawi partition | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s3780 | service_overdo SA grant service_trustage partition_only @ root | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s378g | service_overdo SA permission notification_send @ Stawi partition | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s3790 | service_overdo SA permission template_manage @ Stawi partition | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s379g | service_overdo SA permission event_ingest @ root | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37a0 | service_overdo SA permission workflow_manage @ root | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37ag | service_overdo SA permission workflow_view @ root | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37cg | bot_overdo SA recipient https://api.stawi.org/chat-drone | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37d0 | bot_overdo SA recipient https://api.stawi.org/notification | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37dg | bot_overdo SA authorization policy | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37e0 | bot_overdo SA grant service_chat partition_only @ Stawi partition | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37eg | bot_overdo SA grant service_notification partition_only @ Stawi partition | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37f0 | bot_overdo SA permission room_create | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37fg | bot_overdo SA permission stawi_room_resolve | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37g0 | bot_overdo SA permission event_send | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37gg | bot_overdo SA permission stawi_card_post | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37h0 | bot_overdo SA permission notification_send | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37hg | bot_overdo SA permission notification_status_update | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37i0 | trustage SA recipient https://api.stawi.org/overdo | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37ig | service-notification SA recipient https://api.stawi.org/trustage | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37j0 | service-notification SA grant service_trustage partition_only @ root | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37jg | service-notification SA permission service_trustage.workflow_manage | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37k0 | service-notification SA permission service_trustage.workflow_view | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37kg | Stawi chat app (prod) recipient https://api.stawi.org/overdo | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
+| dcinh94pf2tc541s37l0 | Stawi chat app (dev) recipient https://api.stawi.org/overdo | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 
 ## Tenancy ensures bot profiles: service-tenancy → service_profile bot_profile_ensure (2026-12-18)
 | xid | purpose | file |
