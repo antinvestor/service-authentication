@@ -92,3 +92,9 @@ func (k *fedcmRevocationKV) Get(ctx context.Context, key string) (string, bool, 
 	}
 	return c.Get(ctx, key)
 }
+
+// UseFedCMSessionMarks keeps the FedCM session revocation marks (a
+// profile's sessions before a time are signed out) in marks, durably.
+func (h *AuthServer) UseFedCMSessionMarks(marks fedcm.SessionMarks) {
+	h.fedcmRevocation = h.fedcmRevocation.WithMarks(marks)
+}

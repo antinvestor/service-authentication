@@ -56,9 +56,9 @@ func fedcmSessionCookie(t *testing.T, h *AuthServer, profileID, contactID string
 // TestFedCMSessionsRecheckTheirContact: every FedCM assertion re-checks the
 // contact its session signed in with. The contact is recorded when the
 // session is written. A session whose contact no longer signs the profile
-// in is refused; one with no contact recorded is refused while the profile
-// holds a legacy link that sign-in refuses, as it may have come through it;
-// a profile service that cannot answer refuses too.
+// in is refused; one with no contact recorded is refused while legacy links
+// are refused, whatever the profile holds; a profile service that cannot
+// answer refuses too.
 func TestFedCMSessionsRecheckTheirContact(t *testing.T) {
 	proven := func() *profilev1.ContactObject {
 		return linkedContact(t, signInEmail, true, contactLinkedAfterVerification)
@@ -89,7 +89,9 @@ func TestFedCMSessionsRecheckTheirContact(t *testing.T) {
 		{name: "no contact recorded, a legacy link on the profile, strict", profile: profileWith(proven(), legacy()),
 			strict: true, wantStatus: http.StatusUnauthorized},
 		{name: "no contact recorded, a legacy link on the profile", profile: profileWith(proven(), legacy())},
-		{name: "no contact recorded, only proven links, strict", profile: profileWith(proven()), strict: true},
+		{name: "no contact recorded, only proven links, strict", profile: profileWith(proven()), strict: true,
+			wantStatus: http.StatusUnauthorized},
+		{name: "no contact recorded, only proven links", profile: profileWith(proven())},
 		{name: "profile service unreachable", profile: profileWith(proven()),
 			contactID: "c-" + signInEmail, strict: true, unreachable: true,
 			wantStatus: http.StatusInternalServerError},

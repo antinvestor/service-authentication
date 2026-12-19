@@ -141,3 +141,17 @@ type Session struct {
 	ProfileID    string `gorm:"type:varchar(50)"`
 	data.BaseModel
 }
+
+// FedCMSessionRevocation records that a profile's FedCM sessions added
+// before RevokedBefore are signed out, for every client. It is kept in the
+// database, not the cache, so it survives restarts and holds across
+// replicas; RevokedBefore only ever moves later.
+type FedCMSessionRevocation struct {
+	tenancy.UnscopedMarker
+	data.BaseModel
+	ProfileID     string    `gorm:"type:varchar(50);not null;uniqueIndex"`
+	RevokedBefore time.Time `gorm:"not null"`
+}
+
+// TableName names the FedCM session revocation table.
+func (FedCMSessionRevocation) TableName() string { return "fedcm_session_revocations" }

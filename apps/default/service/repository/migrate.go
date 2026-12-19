@@ -30,5 +30,6 @@ func Migrate(ctx context.Context, dbManager datastore.Manager, migrationPath str
 	}
 
 	return dbManager.Migrate(ctx, pool, migrationPath,
-		&models.Login{}, &models.LoginEvent{}, &models.ExternalIdentity{})
+		&models.Login{}, &models.LoginEvent{}, &models.ExternalIdentity{},
+		&models.FedCMSessionRevocation{})
 }

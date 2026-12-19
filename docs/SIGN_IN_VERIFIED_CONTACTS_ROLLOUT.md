@@ -68,12 +68,35 @@ kill "$PF"
 echo "failures: ${failed}"
 ```
 
-Re-run with only the failed subjects until there are none, then
-`shred -u /dev/shm/legacy-profiles.txt`.
+Re-run with only the failed subjects until there are none.
 
-FedCM sessions need no step: each assertion re-checks the session's contact,
-and a session with no contact recorded is refused while its profile holds a
-legacy link.
+### 4. Sign out their FedCM sessions
+
+With the flag on, every FedCM assertion already re-checks its session's
+contact and refuses sessions that record none. As a second line, mark each
+listed profile's FedCM sessions added before now as signed out, in the
+authentication database (`fedcm_session_revocations`; a mark only ever moves
+later, so re-running is safe):
+
+```sh
+kubectl -n "${ENV}-identity" get secret db-credentials-authentication \
+  -o jsonpath='{.data.DATABASE_URL_DIRECT}' | base64 -d > /dev/shm/auth-db-url
+psql "$(cat /dev/shm/auth-db-url)" -v ON_ERROR_STOP=1 <<'SQL'
+CREATE TEMP TABLE legacy_profiles (profile_id varchar(50) PRIMARY KEY);
+\copy legacy_profiles FROM '/dev/shm/legacy-profiles.txt'
+INSERT INTO fedcm_session_revocations
+  (id, profile_id, revoked_before, version, created_at, modified_at,
+   tenant_id, partition_id, access_id, created_by, modified_by)
+SELECT 'rollout-' || md5(profile_id), profile_id, now(), 1, now(), now(),
+       '', '', '', '', ''
+FROM legacy_profiles
+ON CONFLICT (profile_id) DO UPDATE
+  SET revoked_before = GREATEST(fedcm_session_revocations.revoked_before,
+                                excluded.revoked_before);
+SQL
+shred -u /dev/shm/auth-db-url /dev/shm/legacy-profiles.txt
+```
+
 
 ## Afterwards
 
