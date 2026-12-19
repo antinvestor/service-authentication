@@ -1239,3 +1239,10 @@ configuration.
 | xid | purpose | file |
 |-----|---------|------|
 | dcirpnrfukknocc146d0 | service_authentication SA permission service_profile contact_reclaim | apps/tenancy/migrations/0001/20261219_01_sign_in_contact_reclaim.sql |
+
+## Checkout reads partition payment-method settings: service-payment-checkout → service_setting setting_view (2026-12-19)
+| xid | purpose | file |
+|-----|---------|------|
+| dcj1ikjfukkjc9323q4g | service_checkout SA recipient https://api.stawi.org/settings | apps/tenancy/migrations/0001/20261219_03_checkout_settings_view.sql |
+| dcj1ikjfukkjc9323q50 | service_checkout SA grant service_setting partition_tree @ root | apps/tenancy/migrations/0001/20261219_03_checkout_settings_view.sql |
+| dcj1ikjfukkjc9323q5g | service_checkout SA permission service_setting setting_view | apps/tenancy/migrations/0001/20261219_03_checkout_settings_view.sql |
