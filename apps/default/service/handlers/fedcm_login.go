@@ -239,7 +239,10 @@ func (h *AuthServer) FedCMVerifySubmit(rw http.ResponseWriter, req *http.Request
 
 	contactDetail, contactTypeStr, name := h.fedcmEnrichFromProfile(ctx, loginEvent, profileID, contactType, profileName)
 
-	h.fedcmWriteIdPSession(ctx, rw, req, profileID, contactDetail, contactTypeStr, name, loginEventID, "contact")
+	h.fedcmWriteIdPSession(ctx, rw, req, fedcmSignIn{
+		profileID: profileID, contactID: loginEvent.ContactID, contact: contactDetail,
+		contactType: contactTypeStr, name: name, loginEventID: loginEventID, authMethod: "contact",
+	})
 
 	log.WithFields(map[string]any{
 		"profile_id":     profileID,
@@ -258,6 +261,7 @@ func (h *AuthServer) FedCMLoginComplete(
 	rw http.ResponseWriter,
 	req *http.Request,
 	profileID string,
+	contactID string,
 	contact string,
 	contactType string,
 	name string,
@@ -265,7 +269,10 @@ func (h *AuthServer) FedCMLoginComplete(
 	authMethod string,
 ) error {
 	ctx := req.Context()
-	h.fedcmWriteIdPSession(ctx, rw, req, profileID, contact, contactType, name, loginEventID, authMethod)
+	h.fedcmWriteIdPSession(ctx, rw, req, fedcmSignIn{
+		profileID: profileID, contactID: contactID, contact: contact,
+		contactType: contactType, name: name, loginEventID: loginEventID, authMethod: authMethod,
+	})
 	setLoginStatusLoggedIn(rw)
 	return fedcmCloseTmpl.Execute(rw, nil)
 }
@@ -433,12 +440,17 @@ func (h *AuthServer) fedcmEnrichFromProfile(ctx context.Context, loginEvent *mod
 	return contactDetail, contactTypeStr, name
 }
 
+// fedcmSignIn is a completed sign-in recorded in the idp_session cookie.
+type fedcmSignIn struct {
+	profileID, contactID, contact, contactType, name, loginEventID, authMethod string
+}
+
 // fedcmWriteIdPSession upserts the account entry into the idp_session cookie.
 func (h *AuthServer) fedcmWriteIdPSession(
 	ctx context.Context,
 	rw http.ResponseWriter,
 	req *http.Request,
-	profileID, contact, contactType, name, loginEventID, authMethod string,
+	signIn fedcmSignIn,
 ) {
 	if h.fedcmSession == nil {
 		return
@@ -458,14 +470,15 @@ func (h *AuthServer) fedcmWriteIdPSession(
 	}
 	idpSession.LastActive = now
 	idpSession.Upsert(models.IdPSessionEntry{
-		ProfileID:    profileID,
-		Contact:      contact,
-		ContactType:  contactType,
-		Name:         name,
+		ProfileID:    signIn.profileID,
+		Contact:      signIn.contact,
+		ContactID:    signIn.contactID,
+		ContactType:  signIn.contactType,
+		Name:         signIn.name,
 		AddedAt:      now,
 		LastUsedAt:   now,
-		LoginEventID: loginEventID,
-		AuthMethod:   authMethod,
+		LoginEventID: signIn.loginEventID,
+		AuthMethod:   signIn.authMethod,
 	})
 	if writeErr := h.fedcmSession.Write(rw, req, idpSession); writeErr != nil {
 		log.WithError(writeErr).Error("fedcm: failed to write idp_session cookie")

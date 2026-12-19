@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -91,6 +92,9 @@ func (h *AuthServer) FedCMIdAssertionEndpoint(w http.ResponseWriter, r *http.Req
 		return writeFedCMError(w, http.StatusUnauthorized, "not_signed_in")
 	}
 	if status, code := h.fedcmRevokedStatus(ctx, body.ClientID, entry); status != 0 {
+		return writeFedCMError(w, status, code)
+	}
+	if status, code := h.fedcmEntryStillSignsIn(ctx, entry); status != 0 {
 		return writeFedCMError(w, status, code)
 	}
 
@@ -229,6 +233,29 @@ func (h *AuthServer) fedcmExchangeCache() (cache.Cache[string, string], error) {
 // errFedCMCacheUnavailable is returned when the underlying cache backend is
 // not yet available, allowing the caller to log and skip non-critical stash ops.
 var errFedCMCacheUnavailable = fmt.Errorf("fedcm exchange cache backend unavailable")
+
+// fedcmEntryStillSignsIn re-checks, at every use of a session entry, that
+// the contact it signed in with still may sign the profile in, as a resumed
+// login session is re-checked. An entry with no contact recorded (written
+// before contacts were recorded) is refused while the profile holds a
+// legacy link that sign-in refuses, as it may have come through it. It
+// returns the error status and code, or 0 when the entry may be used.
+func (h *AuthServer) fedcmEntryStillSignsIn(ctx context.Context, entry models.IdPSessionEntry) (int, string) {
+	err := h.recheckSignInLink(ctx, entry.ProfileID, entry.ContactID)
+	switch {
+	case err == nil:
+		return 0, ""
+	case errors.Is(err, errContactNotUsableForSignIn):
+		util.Log(ctx).WithFields(map[string]any{
+			"profile_id": entry.ProfileID,
+			"contact_id": entry.ContactID,
+		}).Warn("fedcm: session refused: its contact no longer signs the profile in")
+		return http.StatusUnauthorized, "not_signed_in"
+	default:
+		util.Log(ctx).WithError(err).Warn("fedcm: session contact could not be re-checked")
+		return http.StatusInternalServerError, "server_error"
+	}
+}
 
 // fedcmRevokedStatus returns the error status and code for a session entry
 // that may not sign in to clientID, or 0 when it may: the person
