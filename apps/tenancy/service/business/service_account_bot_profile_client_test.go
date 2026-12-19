@@ -79,9 +79,27 @@ func (s *countingEnsureServer) EnsureBotProfile(
 	return nil, s.err
 }
 
+// legacyRefusingEnsureServer answers as a profile service released before
+// it admitted the legacy synchronise_partitions id.
+type legacyRefusingEnsureServer struct {
+	profilev1connect.UnimplementedProfileServiceHandler
+	calls int
+}
+
+func (s *legacyRefusingEnsureServer) EnsureBotProfile(
+	_ context.Context, req *profilev1.EnsureBotProfileRequest,
+) (*profilev1.EnsureBotProfileResponse, error) {
+	s.calls++
+	if req.GetId() == "synchronise_partitions" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "id: value does not match regex pattern")
+	}
+	return &profilev1.EnsureBotProfileResponse{Data: &profilev1.ProfileObject{Id: req.GetId()}, Created: true}, nil
+}
+
 // TestEnsureMissingBotProfiles_ProfileServiceUnavailable checks that a
-// profile service answering the same refusal for every id is called once per
-// run: the findings all stay (counted by the audit gauge) and nothing panics.
+// profile service answering the same refusal for every id, or an outage
+// (Unavailable), is called once per run: the findings all stay (counted by
+// the audit gauge) and nothing panics.
 func TestEnsureMissingBotProfiles_ProfileServiceUnavailable(t *testing.T) {
 	newAudit := func() *business.ServiceAccountProfileAudit {
 		return &business.ServiceAccountProfileAudit{Findings: []business.ServiceAccountProfileFinding{
@@ -109,6 +127,7 @@ func TestEnsureMissingBotProfiles_ProfileServiceUnavailable(t *testing.T) {
 
 	for _, code := range []connect.Code{
 		connect.CodeUnimplemented, connect.CodePermissionDenied, connect.CodeUnauthenticated,
+		connect.CodeUnavailable,
 	} {
 		t.Run("stops after "+code.String(), func(t *testing.T) {
 			impl := &countingEnsureServer{err: connect.NewError(code, "refused")}
@@ -119,6 +138,23 @@ func TestEnsureMissingBotProfiles_ProfileServiceUnavailable(t *testing.T) {
 			require.Zero(t, audit.Ensured)
 		})
 	}
+
+	t.Run("a profile release that refuses the legacy id does not stop the others", func(t *testing.T) {
+		// A profile service released before it admitted the legacy id
+		// refuses it with InvalidArgument; that answer is about the id, so
+		// the generated ids after it are still ensured.
+		impl := &legacyRefusingEnsureServer{}
+		audit := &business.ServiceAccountProfileAudit{Findings: []business.ServiceAccountProfileFinding{
+			notFoundFinding("synchronise_partitions", "synchronise-partitions"),
+			notFoundFinding(util.IDString(), "svc-a"),
+			notFoundFinding(util.IDString(), "svc-b"),
+		}}
+		business.EnsureMissingBotProfiles(t.Context(), audit, clientFor(impl))
+		require.Equal(t, 3, impl.calls)
+		require.Equal(t, 2, audit.Ensured)
+		require.Len(t, audit.Findings, 1)
+		require.Equal(t, "synchronise_partitions", audit.Findings[0].ProfileID)
+	})
 
 	t.Run("a per-id failure does not stop the others", func(t *testing.T) {
 		impl := &countingEnsureServer{err: connect.NewError(connect.CodeFailedPrecondition, "not a bot")}
