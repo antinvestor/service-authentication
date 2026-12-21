@@ -54,7 +54,7 @@ INSERT INTO clients (
     '{"types": ["code"]}',
     'openid offline_access profile',
     '{"uris": ["org.stawi.daymark://sso/redirect", "https://accounts.stawi.org/_internal/fedcm-callback"]}',
-    'https://static.stawi.org/logo.png',
+    'https://stawi.org/images/logo.png',
     '{"uris": ["org.stawi.daymark://sso/logout"]}',
     'none',
     1

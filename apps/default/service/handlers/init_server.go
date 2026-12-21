@@ -425,6 +425,11 @@ func (h *AuthServer) initTemplatePayloadWithI18n(ctx context.Context, req *http.
 	// Build translation map for templates
 	payload["t"] = h.buildTranslationMap(ctx, req)
 
+	// Every auth page (including errors and FedCM cold-start) gets at least
+	// the platform branding; partition-specific pages overwrite this with
+	// signInBranding.
+	addBrandPayload(payload, defaultBranding(h.config))
+
 	return payload
 }
 

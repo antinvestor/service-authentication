@@ -114,19 +114,20 @@ type AuthenticationConfig struct {
 	FedCMPublicOrigin   string `envDefault:"https://accounts.stawi.org" env:"FEDCM_PUBLIC_ORIGIN"`
 	// Sign-in page branding when the login's partition sets none (the
 	// partition's branding_* properties in tenancy come first, then the
-	// OAuth client's name, logo and policy links). Terms and privacy fall
-	// back to FEDCM_DEFAULT_TOS_URL / FEDCM_DEFAULT_PRIVACY_URL and the logo
-	// to FEDCM_DEFAULT_ICON_URL.
-	AuthBrandName         string `envDefault:"" env:"AUTH_BRAND_NAME"`
-	AuthBrandWebsiteURL   string `envDefault:"" env:"AUTH_BRAND_WEBSITE_URL"`
-	AuthBrandPrimary      string `envDefault:"" env:"AUTH_BRAND_PRIMARY_COLOUR"`
-	AuthBrandSupportEmail string `envDefault:"" env:"AUTH_BRAND_SUPPORT_EMAIL"`
+	// OAuth client's name, logo and policy links). The defaults are Stawi's,
+	// so pages without product-specific branding never fall back to a generic
+	// purple page. Terms and privacy fall back to FEDCM_DEFAULT_TOS_URL /
+	// FEDCM_DEFAULT_PRIVACY_URL and the logo to FEDCM_DEFAULT_ICON_URL.
+	AuthBrandName         string `envDefault:"Stawi" env:"AUTH_BRAND_NAME"`
+	AuthBrandWebsiteURL   string `envDefault:"https://stawi.org/" env:"AUTH_BRAND_WEBSITE_URL"`
+	AuthBrandPrimary      string `envDefault:"#0f8534" env:"AUTH_BRAND_PRIMARY_COLOUR"`
+	AuthBrandSupportEmail string `envDefault:"info@stawi.org" env:"AUTH_BRAND_SUPPORT_EMAIL"`
 	// AuthBrandCacheSeconds is how long a partition's branding is cached.
 	AuthBrandCacheSeconds int `envDefault:"300" env:"AUTH_BRAND_CACHE_SECONDS"`
 
-	FedCMDefaultPrivacyURL string `envDefault:"" env:"FEDCM_DEFAULT_PRIVACY_URL"`
-	FedCMDefaultToSURL     string `envDefault:"" env:"FEDCM_DEFAULT_TOS_URL"`
-	FedCMDefaultIconURL    string `envDefault:"" env:"FEDCM_DEFAULT_ICON_URL"`
+	FedCMDefaultPrivacyURL string `envDefault:"https://stawi.org/legal/privacy/" env:"FEDCM_DEFAULT_PRIVACY_URL"`
+	FedCMDefaultToSURL     string `envDefault:"https://stawi.org/legal/terms/" env:"FEDCM_DEFAULT_TOS_URL"`
+	FedCMDefaultIconURL    string `envDefault:"https://stawi.org/images/logo.png" env:"FEDCM_DEFAULT_ICON_URL"`
 	FedCMDefaultBgColor    string `envDefault:"#ffffff" env:"FEDCM_DEFAULT_BACKGROUND_COLOUR"`
 	// FedCMIdPSessionCookieKey is the codec key label used by the StateCodec
 	// when encrypting/decrypting the idp_session cookie. Rotating this value

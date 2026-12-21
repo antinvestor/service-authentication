@@ -57,16 +57,17 @@ func TestLoginPageShowsPartitionBranding(t *testing.T) {
 	require.Contains(t, html, "opens in a new tab")
 }
 
-func TestLoginPageWithoutBrandingKeepsTheGenericLook(t *testing.T) {
+func TestLoginPageWithoutBrandingFallsBackToStawi(t *testing.T) {
 	html := renderLoginPage(t, baseLoginPayload())
 
-	require.Contains(t, html, `<title>Sign In | Authentication</title>`)
+	require.Contains(t, html, `<title>Sign In | Stawi</title>`)
 	require.Contains(t, html, `class="auth-brand-icon"`)
+	require.Contains(t, html, `src="/static/favicon.svg?v=2.1.0"`)
 	require.NotContains(t, html, "data-brand-back")
 	require.NotContains(t, html, "data-brand-logo")
 	require.NotContains(t, html, "data-brand-terms")
 	require.NotContains(t, html, "--auth-primary: #")
-	require.Contains(t, html, "mailto:support@antinvestor.com")
+	require.Contains(t, html, "mailto:info@stawi.org")
 }
 
 func TestLoginPageBrandingIsEscaped(t *testing.T) {
