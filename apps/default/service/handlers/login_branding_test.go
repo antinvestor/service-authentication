@@ -91,11 +91,15 @@ func (s *LoginBrandingTestSuite) TestLoginPageShowsThePartitionsBranding() {
 	})
 }
 
-func (s *LoginBrandingTestSuite) TestLoginPageWithoutBrandingUsesThePartitionName() {
+func (s *LoginBrandingTestSuite) TestLoginPageWithoutPartitionBrandingUsesStawiDefaults() {
 	s.WithTestDependancies(s.T(), func(t *testing.T, dep *definition.DependencyOption) {
 		html := s.loginPageFor(t, dep, nil)
-		require.Contains(t, html, "You are signing in to <strong>")
-		require.NotContains(t, html, "--auth-primary: #")
-		require.NotContains(t, html, "data-brand-terms")
+		require.Contains(t, html, "You are signing in to <strong>brand-")
+		require.Contains(t, html, `src="https://stawi.org/images/logo.png"`)
+		require.Contains(t, html, "Back to brand-")
+		require.Contains(t, html, "--auth-primary: #0f8534")
+		require.Contains(t, html, `href="https://stawi.org/legal/terms/"`)
+		require.Contains(t, html, `href="https://stawi.org/legal/privacy/"`)
+		require.Contains(t, html, "mailto:info@stawi.org")
 	})
 }

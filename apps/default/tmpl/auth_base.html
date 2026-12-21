@@ -5,10 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Secure authentication portal">
     <meta name="robots" content="noindex, nofollow">
-    <title>{{ template "title" .}} | {{ if .brand.Name }}{{ .brand.Name }}{{ else if .t.page_title_suffix }}{{ .t.page_title_suffix }}{{ else }}Authentication{{ end }}</title>
+    <title>{{ template "title" .}} | {{ if .brand.Name }}{{ .brand.Name }}{{ else if .t.page_title_suffix }}{{ .t.page_title_suffix }}{{ else }}Stawi{{ end }}</title>
 
-    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/static/css/auth.css?v=2.0.0">
+    <link rel="icon" href="/static/favicon.svg?v=2.1.0" type="image/svg+xml">
+    <link rel="stylesheet" href="/static/css/auth.css?v=2.1.0">
     {{- with .brandTheme }}{{ if .Primary }}
     <style>
         /* The product's own colour (partition branding_primary_colour). */
@@ -237,9 +237,7 @@
                 <img class="auth-brand-logo" src="{{ .brand.LogoURL }}" alt="{{ if not .brand.Name }}Logo{{ end }}" height="48" referrerpolicy="no-referrer" data-brand-logo>
                 {{- else }}
                 <div class="auth-brand-icon" aria-hidden="true">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-                        <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="var(--auth-primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
+                    <img src="/static/favicon.svg?v=2.1.0" width="24" height="24" alt="">
                 </div>
                 {{- end }}
                 {{- if .brand.Name }}
@@ -260,7 +258,7 @@
     </main>
 
     <footer class="auth-footer">
-        <p>{{ if .t.help_contact_support }}{{ .t.help_contact_support }}{{ else }}Need help?{{ end }} <a href="mailto:{{ if .brand.SupportEmail }}{{ .brand.SupportEmail }}{{ else }}support@antinvestor.com{{ end }}">{{ if .t.footer_contact_support }}{{ .t.footer_contact_support }}{{ else }}Contact Support{{ end }}</a></p>
+        <p>{{ if .t.help_contact_support }}{{ .t.help_contact_support }}{{ else }}Need help?{{ end }} <a href="mailto:{{ if .brand.SupportEmail }}{{ .brand.SupportEmail }}{{ else }}info@stawi.org{{ end }}">{{ if .t.footer_contact_support }}{{ .t.footer_contact_support }}{{ else }}Contact Support{{ end }}</a></p>
         {{- if or .brand.TermsURL .brand.PrivacyURL }}
         <ul class="auth-legal">
             {{- if .brand.TermsURL }}

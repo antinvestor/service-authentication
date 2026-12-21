@@ -1,4 +1,4 @@
-/* Authentication Service Styles v2.0.0 */
+/* Authentication Service Styles v2.1.0 */
 /* Stripe-inspired clean aesthetic with full accessibility support */
 
 /* ==========================================================================
@@ -6,19 +6,19 @@
    ========================================================================== */
 
 :root {
-    --auth-primary: #635bff;
-    --auth-primary-hover: #5046e5;
-    --auth-primary-active: #4338ca;
+    --auth-primary: #0f8534;
+    --auth-primary-hover: #0d712c;
+    --auth-primary-active: #0b6025;
     --auth-success: #10b981;
     --auth-success-light: rgba(16, 185, 129, 0.08);
     --auth-error: #dc2626;
     --auth-error-light: rgba(220, 38, 38, 0.08);
     --auth-warning: #f59e0b;
-    --auth-info: #635bff;
+    --auth-info: #0f8534;
     --auth-radius: 0.375rem;
     --auth-radius-lg: 0.75rem;
     --auth-max-width: 400px;
-    --auth-focus-ring: 0 0 0 3px rgba(99, 91, 255, 0.35);
+    --auth-focus-ring: 0 0 0 3px rgba(15, 133, 52, 0.35);
     --auth-min-touch-target: 44px;
 
     /* Surface & text */
@@ -34,15 +34,15 @@
     --auth-input-border: #d1d5db;
     --auth-input-border-hover: #9ca3af;
     --auth-divider: #e5e7eb;
-    --auth-brand-bg: rgba(99, 91, 255, 0.08);
+    --auth-brand-bg: rgba(15, 133, 52, 0.08);
 }
 
 @media (prefers-color-scheme: dark) {
     :root {
-        --auth-primary: #818cf8;
-        --auth-primary-hover: #a5b4fc;
-        --auth-primary-active: #6366f1;
-        --auth-focus-ring: 0 0 0 3px rgba(129, 140, 248, 0.35);
+        --auth-primary: #57aa71;
+        --auth-primary-hover: #70b686;
+        --auth-primary-active: #86c299;
+        --auth-focus-ring: 0 0 0 3px rgba(87, 170, 113, 0.45);
 
         --auth-page-bg: #0f1117;
         --auth-card-bg: #1a1d2e;
@@ -56,7 +56,7 @@
         --auth-input-border: #2d3348;
         --auth-input-border-hover: #475569;
         --auth-divider: #2d3348;
-        --auth-brand-bg: rgba(129, 140, 248, 0.1);
+        --auth-brand-bg: rgba(87, 170, 113, 0.1);
 
         --auth-error-light: rgba(220, 38, 38, 0.12);
         --auth-success-light: rgba(16, 185, 129, 0.12);
@@ -515,7 +515,7 @@ a:focus-visible,
 
 .resend-link:hover:not(:disabled) {
     color: var(--auth-primary-hover);
-    background: rgba(99, 91, 255, 0.05);
+    background: rgba(15, 133, 52, 0.05);
 }
 
 .resend-link:disabled {
@@ -596,8 +596,8 @@ a:focus-visible,
 }
 
 .alert-info {
-    background: rgba(99, 91, 255, 0.08);
-    border: 1px solid rgba(99, 91, 255, 0.2);
+    background: rgba(15, 133, 52, 0.08);
+    border: 1px solid rgba(15, 133, 52, 0.2);
     color: var(--auth-primary);
 }
 
