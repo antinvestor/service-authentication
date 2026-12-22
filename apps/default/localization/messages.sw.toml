@@ -13,6 +13,9 @@ one = "Kamilisha Kuingia Kwako"
 [page_title_signed_in]
 one = "Umeingia"
 
+[page_title_signed_out]
+one = "Umetoka"
+
 [page_title_error]
 one = "Hitilafu"
 
@@ -126,6 +129,9 @@ one = "Unaingia..."
 # Success messages
 [success_signed_in]
 one = "Umeingia kwa mafanikio."
+
+[success_signed_out]
+one = "Umetoka kwa mafanikio."
 
 [success_close_tab]
 one = "Unaweza kufunga kichupo hiki sasa."

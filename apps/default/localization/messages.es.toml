@@ -13,6 +13,9 @@ one = "Complete Su Inicio de Sesión"
 [page_title_signed_in]
 one = "Sesión Iniciada"
 
+[page_title_signed_out]
+one = "Sesión Cerrada"
+
 [page_title_error]
 one = "Error"
 
@@ -126,6 +129,9 @@ one = "Iniciando sesión..."
 # Success messages
 [success_signed_in]
 one = "Ha iniciado sesión exitosamente."
+
+[success_signed_out]
+one = "Ha cerrado sesión exitosamente."
 
 [success_close_tab]
 one = "Puede cerrar esta pestaña ahora."

@@ -11,6 +11,9 @@ one = "Complete Your Sign In"
 [page_title_signed_in]
 one = "Signed In"
 
+[page_title_signed_out]
+one = "Signed Out"
+
 [page_title_error]
 one = "Error"
 
@@ -124,6 +127,9 @@ one = "Signing you in..."
 # Success messages
 [success_signed_in]
 one = "You have been signed in successfully."
+
+[success_signed_out]
+one = "You have been signed out successfully."
 
 [success_close_tab]
 one = "You can close this tab now."

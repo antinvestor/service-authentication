@@ -469,7 +469,7 @@ func (h *AuthServer) buildTranslationMap(ctx context.Context, req *http.Request)
 	// List of all translation keys used in templates
 	keys := []string{
 		"page_title_sign_in", "page_title_verification", "page_title_complete_sign_in",
-		"page_title_signed_in", "page_title_error", "page_title_not_found", "page_title_suffix",
+		"page_title_signed_in", "page_title_signed_out", "page_title_error", "page_title_not_found", "page_title_suffix",
 		"noscript_notice",
 		"label_email_or_phone", "label_email", "label_your_name", "label_verification_code", "label_error", "label_details",
 		"placeholder_email_phone", "placeholder_email", "placeholder_name", "placeholder_code",
@@ -481,7 +481,7 @@ func (h *AuthServer) buildTranslationMap(ctx context.Context, req *http.Request)
 		"provider_google", "provider_facebook", "provider_apple", "provider_microsoft",
 		"aria_continue_with_provider",
 		"overlay_signing_in",
-		"success_signed_in", "success_close_tab", "success_code_sent", "success_verification_sent",
+		"success_signed_in", "success_signed_out", "success_close_tab", "success_code_sent", "success_verification_sent",
 		"error_generic", "error_something_wrong", "error_unexpected", "error_page_not_found",
 		"error_close_and_retry", "error_no_signin_methods", "error_contact_required",
 		"error_invalid_phone", "error_invalid_email", "error_invalid_code", "error_enter_name",
@@ -534,6 +534,15 @@ func (h *AuthServer) NotFoundEndpoint(rw http.ResponseWriter, req *http.Request)
 	rw.Header().Set("Content-Type", "text/html")
 	rw.WriteHeader(http.StatusNotFound)
 	return notFoundTmpl.Execute(rw, h.initTemplatePayloadWithI18n(req.Context(), req))
+}
+
+// LogoutSuccessfulEndpoint is Hydra's post-logout landing page
+// (urls.post_logout_redirect, https://accounts.<zone>/logout-successful).
+// It must exist: without it every completed logout ends on a 404.
+func (h *AuthServer) LogoutSuccessfulEndpoint(rw http.ResponseWriter, req *http.Request) error {
+	rw.Header().Set("Content-Type", "text/html")
+	rw.Header().Set("Cache-Control", "no-store")
+	return logoutSuccessfulTmpl.Execute(rw, h.initTemplatePayloadWithI18n(req.Context(), req))
 }
 
 // deviceIDMiddleware to ensure secure cookie and session handling

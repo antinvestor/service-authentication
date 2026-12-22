@@ -13,6 +13,9 @@ one = "Maliriza Okuyingira Kwo"
 [page_title_signed_in]
 one = "Oyingidde"
 
+[page_title_signed_out]
+one = "Ofulumye"
+
 [page_title_error]
 one = "Ensobi"
 
@@ -126,6 +129,9 @@ one = "Tukuyingiza..."
 # Success messages
 [success_signed_in]
 one = "Oyingidde bulungi."
+
+[success_signed_out]
+one = "Ofulumye bulungi."
 
 [success_close_tab]
 one = "Osobola okuggalawo tab eno kati."

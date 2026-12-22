@@ -13,6 +13,9 @@ one = "أكمل تسجيل الدخول"
 [page_title_signed_in]
 one = "تم تسجيل الدخول"
 
+[page_title_signed_out]
+one = "تم تسجيل الخروج"
+
 [page_title_error]
 one = "خطأ"
 
@@ -126,6 +129,9 @@ one = "جارٍ تسجيل دخولك..."
 # Success messages
 [success_signed_in]
 one = "تم تسجيل دخولك بنجاح."
+
+[success_signed_out]
+one = "تم تسجيل خروجك بنجاح."
 
 [success_close_tab]
 one = "يمكنك إغلاق علامة التبويب هذه الآن."

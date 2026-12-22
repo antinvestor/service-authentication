@@ -98,6 +98,13 @@ func (h *AuthServer) SetupRouterV1(ctx context.Context) *http.ServeMux {
 
 	// Public routes (no auth, no CSRF)
 	h.addHandler(router, h.ErrorEndpoint, "/error", "ErrorEndpoint")
+	// Hydra sends the browser here after a completed logout
+	// (urls.post_logout_redirect in the Hydra configuration).
+	router.HandleFunc("GET /logout-successful", func(w http.ResponseWriter, r *http.Request) {
+		if err := h.LogoutSuccessfulEndpoint(w, r); err != nil {
+			h.redirectToErrorPage(w, r, err, "LogoutSuccessfulEndpoint")
+		}
+	})
 	h.addHandler(router, h.SwaggerEndpoint, "/swagger.json", "SwaggerEndpoint")
 	router.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		setOAuthPublicCORSHeaders(w, r)
