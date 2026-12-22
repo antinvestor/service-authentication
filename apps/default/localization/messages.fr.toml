@@ -13,6 +13,9 @@ one = "Terminez Votre Connexion"
 [page_title_signed_in]
 one = "Connecté"
 
+[page_title_signed_out]
+one = "Déconnecté"
+
 [page_title_error]
 one = "Erreur"
 
@@ -126,6 +129,9 @@ one = "Connexion en cours..."
 # Success messages
 [success_signed_in]
 one = "Vous êtes connecté avec succès."
+
+[success_signed_out]
+one = "Vous avez été déconnecté avec succès."
 
 [success_close_tab]
 one = "Vous pouvez fermer cet onglet maintenant."

@@ -925,6 +925,40 @@ func (suite *HandlersTestSuite) TestNotFoundEndpoint() {
 	})
 }
 
+func (suite *HandlersTestSuite) TestLogoutSuccessfulEndpoint() {
+	suite.WithTestDependancies(suite.T(), func(t *testing.T, dep *definition.DependencyOption) {
+		testCtx, testCancel := context.WithTimeout(context.Background(), HandlerTestTimeout)
+		defer testCancel()
+
+		ctx, authServer, _ := suite.CreateService(t, dep)
+
+		handler := handlers2.RecoveryHandler(
+			handlers2.PrintRecoveryStack(true))(
+			authServer.SetupRouterV1(ctx))
+		server := httptest.NewServer(handler)
+		defer server.Close()
+
+		opCtx, opCancel := context.WithTimeout(testCtx, HandlerOperationTimeout)
+		defer opCancel()
+
+		client := &http.Client{Timeout: HandlerOperationTimeout}
+		req, err := http.NewRequestWithContext(opCtx, http.MethodGet, server.URL+"/logout-successful", nil)
+		require.NoError(t, err)
+
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		defer util.CloseAndLogOnError(ctx, resp.Body)
+
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Contains(t, resp.Header.Get("Content-Type"), "text/html")
+		assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+
+		body := make([]byte, 4096)
+		n, _ := resp.Body.Read(body)
+		assert.Contains(t, string(body[:n]), "Signed Out")
+	})
+}
+
 func (suite *HandlersTestSuite) TestProviderEndpoints() {
 	testCases := []struct {
 		name           string

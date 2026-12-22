@@ -25,6 +25,7 @@ import (
 var (
 	errorTmpl              *template.Template
 	notFoundTmpl           *template.Template
+	logoutSuccessfulTmpl   *template.Template
 	loginTmpl              *template.Template
 	verifyContactTmpl      *template.Template
 	loginCompleteTmpl      *template.Template
@@ -145,6 +146,7 @@ func init() {
 	// Load templates from found directory
 	errorTmpl = loadTemplate("error")
 	notFoundTmpl = loadTemplate("not_found")
+	logoutSuccessfulTmpl = loadTemplate("logout_successful")
 	loginTmpl = loadTemplate("login")
 	verifyContactTmpl = loadTemplate("contact_verification")
 	loginCompleteTmpl = loadTemplate("login_complete")
