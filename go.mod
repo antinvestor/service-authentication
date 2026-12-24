@@ -11,7 +11,7 @@ require (
 	buf.build/gen/go/antinvestor/device/connectrpc/go/v2 v2.2.0-20261219044045-644ab83fd8a6.1
 	buf.build/gen/go/antinvestor/device/protocolbuffers/go v1.36.12-20261219044045-644ab83fd8a6.2
 	buf.build/gen/go/antinvestor/files/connectrpc/go/v2 v2.2.0-20261219060037-83f4258aa44f.1
-	buf.build/gen/go/antinvestor/files/protocolbuffers/go v1.36.12-20261219060037-83f4258aa44f.2
+	buf.build/gen/go/antinvestor/files/protocolbuffers/go v1.36.12-20261221063035-ec5987225a6f.2
 	buf.build/gen/go/antinvestor/notification/connectrpc/go/v2 v2.2.0-20261219001158-e027451ab335.1
 	buf.build/gen/go/antinvestor/notification/protocolbuffers/go v1.36.12-20261219001158-e027451ab335.2
 	buf.build/gen/go/antinvestor/profile/connectrpc/go/v2 v2.2.0-20261219044045-f90d94f7f3d9.1
