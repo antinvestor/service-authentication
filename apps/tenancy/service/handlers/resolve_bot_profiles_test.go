@@ -65,6 +65,9 @@ func TestIsPlaceholderProfileID(t *testing.T) {
 		{"real xid 1", "c2f4j7au6s7f91uqnolg", false},
 		{"real xid 2", "9bsv0s3pbdv002o80qhg", false},
 		{"bootstrap xid", "d75qclkpf2t1uum8ij40", false},
+		{"legacy synchronise_partitions is kept", "synchronise_partitions", false},
+		{"near miss of the legacy id", "synchronise_partitions2", true},
+		{"hyphenated legacy id", "synchronise-partitions", true},
 	}
 
 	for _, tt := range tests {
