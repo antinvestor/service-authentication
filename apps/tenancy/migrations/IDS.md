@@ -1257,3 +1257,25 @@ configuration.
 | ID | Purpose | File |
 |----|---------|------|
 | dcj4hsrfukkgckdo4ci0 | service_checkout SA permission service_payment payment_refund | apps/tenancy/migrations/0001/20261219_04_checkout_payment_refund.sql |
+
+## Service-affiliate account, policy and trustage grants; service-redirect trustage grant (2026-12-25)
+| xid | purpose | file |
+|-----|---------|------|
+| dcn90c3fukkm4f5ct150 | service_affiliate SA authorization policy | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct15g | service_affiliate SA grant service_trustage partition_tree @ root | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct160 | service_affiliate SA grant service_notification partition_tree @ root | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct16g | service_affiliate SA grant service_ledger partition_tree @ root | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct170 | service_affiliate SA grant service_payment partition_tree @ root | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct17g | service_affiliate SA grant service_profile partition_tree @ root | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct180 | trustage SA grant service_affiliate partition_tree @ root | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct18g | service_affiliate SA permission service_trustage workflow_manage | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct190 | service_affiliate SA permission service_trustage workflow_view | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct19g | service_affiliate SA permission service_notification template_manage | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct1a0 | service_affiliate SA permission service_ledger transaction_manage | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct1ag | service_affiliate SA permission service_payment payment_send | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct1b0 | service_affiliate SA permission service_payment payment_status_view | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct1bg | service_affiliate SA permission service_profile profile_view | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct1c0 | trustage SA permission service_affiliate job_run | apps/tenancy/migrations/0001/20261225_01_service_affiliate_grants.sql |
+| dcn90c3fukkm4f5ct1cg | service_redirect SA grant service_trustage partition_tree @ root | apps/tenancy/migrations/0001/20261225_02_service_redirect_trustage.sql |
+| dcn90c3fukkm4f5ct1d0 | service_redirect SA permission service_trustage workflow_manage | apps/tenancy/migrations/0001/20261225_02_service_redirect_trustage.sql |
+| dcn90c3fukkm4f5ct1dg | service_redirect SA permission service_trustage workflow_view | apps/tenancy/migrations/0001/20261225_02_service_redirect_trustage.sql |

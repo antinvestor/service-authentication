@@ -214,7 +214,13 @@ func testPermissionCatalog() map[string][]string {
 			"account_manage", "account_view", "book_manage", "book_view", "ledger_manage", "ledger_view",
 			"report_view", "transaction_manage", "transaction_view",
 		},
-		"service_payment": {"payment_refund", "payment_status_update", "payment_status_view", "prompt_initiate"},
+		"service_affiliate": {
+			"affiliate_enroll", "affiliate_view", "attribution_view", "chain_verify", "code_resolve",
+			"commission_view", "conversion_record", "dispute_open", "dispute_resolve", "job_run",
+			"link_manage", "payout_method_manage", "payout_view", "profile_attach", "program_manage",
+			"review_decide", "tier_manage", "touch_record",
+		},
+		"service_payment": {"payment_refund", "payment_send", "payment_status_update", "payment_status_view", "prompt_initiate"},
 		"service_profile": {
 			"contact_manage", "profile_create", "profile_merge", "profile_update", "profile_view",
 		},
