@@ -142,7 +142,7 @@ var paymentAccountFlows = map[string][]security.CheckRequest{
 // least-privilege tests register. A payment account is refused every one of
 // them its flows do not list.
 var peerNamespacePermissions = map[string][]string{
-	"service_payment": {"payment_refund", "payment_status_update", "payment_status_view", "prompt_initiate"},
+	"service_payment": {"payment_refund", "payment_send", "payment_status_update", "payment_status_view", "prompt_initiate"},
 	"service_ledger": {
 		"account_manage", "account_view", "book_manage", "book_view", "ledger_manage", "ledger_view",
 		"report_view", "transaction_manage", "transaction_view",
