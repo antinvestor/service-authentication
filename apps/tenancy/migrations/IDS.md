@@ -23,6 +23,7 @@ configuration.
 ## Tenants
 | xid | name | file |
 |-----|------|------|
+| dcnsjsjfukklbt5vbg90 | Tradeflow | apps/tenancy/migrations/0001/20261226_partition_tradeflow.sql |
 | dchut1spf2t1vemum140 | Daymark Development | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
 | dchut14pf2t1tsu24so0 | Daymark | apps/tenancy/migrations/0001/20261217_partition_daymark.sql |
 | d8gueekpf2tfslum7lmg | Thesa Development | apps/tenancy/migrations/0001/20260704_01_greenfield_seed.sql |
@@ -39,6 +40,7 @@ configuration.
 ## Partitions
 | xid | tenant | parent | file |
 |-----|--------|--------|------|
+| dcnsjsjfukklbt5vbg9g | dcnsjsjfukklbt5vbg90 | c2f4j7au6s7f91uqnokg | apps/tenancy/migrations/0001/20261226_partition_tradeflow.sql |
 | dchut1spf2t1vemum14g | dchut1spf2t1vemum140 | c2f4j7au6s7f91uqnokg | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
 | dchut14pf2t1tsu24sog | dchut14pf2t1tsu24so0 | c2f4j7au6s7f91uqnokg | apps/tenancy/migrations/0001/20261217_partition_daymark.sql |
 | d8gueekpf2tfslum7ln0 | d8gueekpf2tfslum7lmg | d8gueekpf2tfslum7ln0 | apps/tenancy/migrations/0001/20260704_01_greenfield_seed.sql |
@@ -57,6 +59,8 @@ configuration.
 ## Clients (OAuth2)
 | xid | client_id (xid) | partition | file |
 |-----|-----------------|-----------|------|
+| dcnsjsjfukklbt5vbgbg | dcnsjsjfukklbt5vbgc0 | dcnsjsjfukklbt5vbg9g | apps/tenancy/migrations/0001/20261226_partition_tradeflow.sql |
+| dcnsk03fukklf9iu9gig | service-tradeflow | (SA: service_tradeflow) | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
 | dcinh94pf2tc541s3740 | service-overdo | (SA: service_overdo) | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dcinh94pf2tc541s37b0 | bot-overdo | (SA: bot_overdo) | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dchut1spf2t1vemum16g | dchut1spf2t1vemum170 | dchut1spf2t1vemum14g | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
@@ -119,6 +123,7 @@ configuration.
 ## Service accounts
 | xid | profile_id (placeholder) | client | file |
 |-----|--------------------------|--------|------|
+| dcnsk03fukklf9iu9gj0 | dcnsk03fukklf9iu9gjg | dcnsk03fukklf9iu9gig | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
 | dcinh94pf2tc541s374g | dcinh94pf2tc541s3750 | dcinh94pf2tc541s3740 | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dcinh94pf2tc541s37bg | dcinh94pf2tc541s37c0 | dcinh94pf2tc541s37b0 | apps/tenancy/migrations/0001/20261219_01_overdo_conversations.sql |
 | dc90q2bfukkn4jaqk0qg | dc90q2bfukkn3np2h1s0 | dc90q2bfukkn4jaqk0pg | apps/tenancy/migrations/0001/20261204_07_stawi_dev_billing_sandbox.sql |
@@ -188,6 +193,9 @@ configuration.
 ## Partition roles
 | xid | role | partition | file |
 |-----|------|-----------|------|
+| dcnsjsjfukklbt5vbgb0 | member | dcnsjsjfukklbt5vbg9g | apps/tenancy/migrations/0001/20261226_partition_tradeflow.sql |
+| dcnsjsjfukklbt5vbgag | admin  | dcnsjsjfukklbt5vbg9g | apps/tenancy/migrations/0001/20261226_partition_tradeflow.sql |
+| dcnsjsjfukklbt5vbga0 | owner  | dcnsjsjfukklbt5vbg9g | apps/tenancy/migrations/0001/20261226_partition_tradeflow.sql |
 | dchut1spf2t1vemum160 | member | dchut1spf2t1vemum14g | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
 | dchut1spf2t1vemum15g | admin  | dchut1spf2t1vemum14g | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
 | dchut1spf2t1vemum150 | owner  | dchut1spf2t1vemum14g | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
@@ -1279,3 +1287,35 @@ configuration.
 | dcn90c3fukkm4f5ct1cg | service_redirect SA grant service_trustage partition_tree @ root | apps/tenancy/migrations/0001/20261225_02_service_redirect_trustage.sql |
 | dcn90c3fukkm4f5ct1d0 | service_redirect SA permission service_trustage workflow_manage | apps/tenancy/migrations/0001/20261225_02_service_redirect_trustage.sql |
 | dcn90c3fukkm4f5ct1dg | service_redirect SA permission service_trustage workflow_view | apps/tenancy/migrations/0001/20261225_02_service_redirect_trustage.sql |
+
+## service_tradeflow SA and Tradeflow reminder automation (2026-12-26)
+| xid | purpose | file |
+|-----|---------|------|
+| dcnsk03fukklf9iu9gig | service_tradeflow SA client | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gj0 | service_tradeflow service account | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gjg | service_tradeflow SA placeholder profile | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gk0 | service_tradeflow SA authorization policy | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gkg | service_tradeflow SA recipient https://api.stawi.org/tradeflow | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gl0 | service_tradeflow SA recipient https://api.stawi.org/profile | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9glg | service_tradeflow SA recipient https://api.stawi.org/tenancy | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gm0 | service_tradeflow SA recipient https://api.stawi.org/notification | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gmg | service_tradeflow SA recipient https://api.stawi.org/trustage | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gu0 | trustage client recipient https://api.stawi.org/tradeflow | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gn0 | service_tradeflow SA grant service_trustage partition_tree | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gng | service_tradeflow SA grant service_notification partition_tree | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9go0 | service_tradeflow SA grant service_profile partition_tree | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gog | service_tradeflow SA grant service_tenancy partition_tree | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gp0 | service_tradeflow SA permit workflow_view | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gpg | service_tradeflow SA permit workflow_manage | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gq0 | service_tradeflow SA permit notification_send | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gqg | service_tradeflow SA permit template_manage | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gr0 | service_tradeflow SA permit template_view | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9grg | service_tradeflow SA permit profile_view | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gs0 | service_tradeflow SA permit partition_view | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+| dcnsk03fukklf9iu9gsg | service_tradeflow SA permit partition_manage | apps/tenancy/migrations/0001/20261226_02_service_tradeflow.sql |
+
+## Tradeflow public client (2026-12-26)
+| xid | purpose | file |
+|-----|---------|------|
+| dcnsjsrfukkldad99j3g | Tradeflow public client recipient https://api.stawi.org/profile | apps/tenancy/migrations/0001/20261226_partition_tradeflow.sql |
+| dcnsjsrfukkldad99j40 | Tradeflow public client recipient https://api.stawi.org/tradeflow | apps/tenancy/migrations/0001/20261226_partition_tradeflow.sql |
