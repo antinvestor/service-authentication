@@ -7,7 +7,7 @@
 INSERT INTO clients (
     id, tenant_id, partition_id, name, client_id, client_secret,
     type, grant_types, scopes,
-    token_endpoint_auth_method, service_account_id, properties
+    token_endpoint_auth_method, service_account_id, properties, version
 ) VALUES (
     'dcnsk03fukklf9iu9gig',
     'c2f4j7au6s7f91uqnojg',
@@ -20,12 +20,13 @@ INSERT INTO clients (
     'system_int openid',
     'private_key_jwt',
     'dcnsk03fukklf9iu9gj0',
-    '{"jwks_uri": "https://oauth2.stawi.org/.well-known/jwks.json"}'
+    '{"jwks_uri": "https://oauth2.stawi.org/.well-known/jwks.json"}',
+    1
 ) ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO service_accounts (
     id, tenant_id, partition_id, name, profile_id,
-    client_id, client_ref, type, properties
+    client_id, client_ref, type, properties, version
 ) VALUES (
     'dcnsk03fukklf9iu9gj0',
     'c2f4j7au6s7f91uqnojg',
@@ -35,7 +36,8 @@ INSERT INTO service_accounts (
     'service-tradeflow',
     'dcnsk03fukklf9iu9gig',
     'internal',
-    '{}'
+    '{}',
+    1
 ) ON CONFLICT (id) DO NOTHING;
 
 -- Token audiences the service requests.

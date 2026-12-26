@@ -4,18 +4,19 @@
 -- All IDs are stable xids registered in apps/tenancy/migrations/IDS.md.
 -- Re-seeding is a no-op (ON CONFLICT DO NOTHING).
 
-INSERT INTO tenants (id, tenant_id, partition_id, name, description, environment)
+INSERT INTO tenants (id, tenant_id, partition_id, name, description, environment, version)
 VALUES (
     'dcnsjsjfukklbt5vbg90',
     'dcnsjsjfukklbt5vbg90',
     'dcnsjsjfukklbt5vbg9g',
     'Tradeflow',
     'Offline-first operations and finance app for businesses and service providers.',
-    'production'
+    'production',
+    1
 )
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO partitions (id, tenant_id, partition_id, parent_id, name, description, allow_auto_access, properties)
+INSERT INTO partitions (id, tenant_id, partition_id, parent_id, name, description, allow_auto_access, properties, version)
 VALUES (
     'dcnsjsjfukklbt5vbg9g',
     'dcnsjsjfukklbt5vbg90',
@@ -28,7 +29,8 @@ VALUES (
       "default_role": "user",
       "allow_auto_access": true,
       "support_contacts": {"msisdn": "+256757546244", "email": "info@stawi.org"}
-    }'
+    }',
+    1
 )
 ON CONFLICT (id) DO NOTHING;
 
@@ -41,7 +43,7 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO clients (
     id, tenant_id, partition_id, name, client_id,
     type, grant_types, response_types, scopes, redirect_uris,
-    logo_uri, post_logout_redirect_uris, token_endpoint_auth_method
+    logo_uri, post_logout_redirect_uris, token_endpoint_auth_method, version
 ) VALUES (
     'dcnsjsjfukklbt5vbgbg',
     'dcnsjsjfukklbt5vbg90', 'dcnsjsjfukklbt5vbg9g',
@@ -54,9 +56,10 @@ INSERT INTO clients (
     '{"uris": ["org.stawi.tradeflow://sso/redirect", "https://accounts.stawi.org/_internal/fedcm-callback"]}',
     'https://stawi.org/images/logo.png',
     '{"uris": ["org.stawi.tradeflow://sso/logout"]}',
-    'none'
+    'none',
+    1
 ) ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO oauth_client_recipients (id, tenant_id, partition_id, client_ref, resource_audience) VALUES ('dcnsjsrfukkldad99j3g', 'dcnsjsjfukklbt5vbg90', 'dcnsjsjfukklbt5vbg9g', 'dcnsjsjfukklbt5vbgbg', 'https://api.stawi.org/profile') ON CONFLICT (id) DO NOTHING;
+INSERT INTO oauth_client_recipients (id, tenant_id, partition_id, client_ref, resource_audience, version) VALUES ('dcnsjsrfukkldad99j3g', 'dcnsjsjfukklbt5vbg90', 'dcnsjsjfukklbt5vbg9g', 'dcnsjsjfukklbt5vbgbg', 'https://api.stawi.org/profile', 1) ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO oauth_client_recipients (id, tenant_id, partition_id, client_ref, resource_audience) VALUES ('dcnsjsrfukkldad99j40', 'dcnsjsjfukklbt5vbg90', 'dcnsjsjfukklbt5vbg9g', 'dcnsjsjfukklbt5vbgbg', 'https://api.stawi.org/tradeflow') ON CONFLICT (id) DO NOTHING;
+INSERT INTO oauth_client_recipients (id, tenant_id, partition_id, client_ref, resource_audience, version) VALUES ('dcnsjsrfukkldad99j40', 'dcnsjsjfukklbt5vbg90', 'dcnsjsjfukklbt5vbg9g', 'dcnsjsjfukklbt5vbgbg', 'https://api.stawi.org/tradeflow', 1) ON CONFLICT (id) DO NOTHING;
