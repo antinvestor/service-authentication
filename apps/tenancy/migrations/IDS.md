@@ -41,6 +41,7 @@ configuration.
 | xid | tenant | parent | file |
 |-----|--------|--------|------|
 | dcnsjsjfukklbt5vbg9g | dcnsjsjfukklbt5vbg90 | c2f4j7au6s7f91uqnokg | apps/tenancy/migrations/0001/20261226_partition_tradeflow.sql |
+| dcoc8gbfukknrk9l2is0 | dcnsjsjfukklbt5vbg90 | (container, no parent) | apps/tenancy/migrations/0001/20261227_01_tradeflow_workspaces.sql |
 | dchut1spf2t1vemum14g | dchut1spf2t1vemum140 | c2f4j7au6s7f91uqnokg | apps/tenancy/migrations/0001/20261217_partition_daymark_development.sql |
 | dchut14pf2t1tsu24sog | dchut14pf2t1tsu24so0 | c2f4j7au6s7f91uqnokg | apps/tenancy/migrations/0001/20261217_partition_daymark.sql |
 | d8gueekpf2tfslum7ln0 | d8gueekpf2tfslum7lmg | d8gueekpf2tfslum7ln0 | apps/tenancy/migrations/0001/20260704_01_greenfield_seed.sql |
@@ -1319,3 +1320,11 @@ configuration.
 |-----|---------|------|
 | dcnsjsrfukkldad99j3g | Tradeflow public client recipient https://api.stawi.org/profile | apps/tenancy/migrations/0001/20261226_partition_tradeflow.sql |
 | dcnsjsrfukkldad99j40 | Tradeflow public client recipient https://api.stawi.org/tradeflow | apps/tenancy/migrations/0001/20261226_partition_tradeflow.sql |
+
+## Tradeflow business workspaces (2026-12-27)
+| xid | purpose | file |
+|-----|---------|------|
+| dcoc8gbfukknrk9l2is0 | Tradeflow workspaces container partition (parent of every business) | apps/tenancy/migrations/0001/20261227_01_tradeflow_workspaces.sql |
+| dcoc8gbfukknrk9l2isg | service_tradeflow SA permit access_manage | apps/tenancy/migrations/0001/20261227_01_tradeflow_workspaces.sql |
+| dcoc8gbfukknrk9l2it0 | service_tradeflow SA permit role_manage | apps/tenancy/migrations/0001/20261227_01_tradeflow_workspaces.sql |
+| dcoc8gbfukknrk9l2itg | service_tradeflow SA permit permission_grant | apps/tenancy/migrations/0001/20261227_01_tradeflow_workspaces.sql |

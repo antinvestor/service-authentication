@@ -146,12 +146,7 @@ func (h *AuthServer) workspaceSelectionOptions(
 		return nil, nil, err
 	}
 
-	accesses, err := h.listTenancyAccessByProfileID(ctx, loginEvent.ProfileID)
-	if err != nil {
-		return nil, requestedPartition, err
-	}
-
-	accessibleChildren, err := h.filterAccessibleChildPartitions(ctx, requestedPartition.GetId(), accesses)
+	accessibleChildren, err := h.selectablePartitions(ctx, requestedPartition, loginEvent.ProfileID)
 	if err != nil {
 		return nil, requestedPartition, err
 	}
