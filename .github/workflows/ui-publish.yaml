@@ -6,6 +6,10 @@ on:
   push:
     tags:
       - 'ui/*/v[0-9]+.[0-9]+.[0-9]+*'
+  # Used by auto-tag-packages.yaml (`gh workflow run ui-publish.yaml --ref <tag>`).
+  # The reusable publish workflow still verifies the ref is a ui/<name>/v<version>
+  # tag on main before any job receives an OIDC token.
+  workflow_dispatch:
 
 permissions:
   contents: read
