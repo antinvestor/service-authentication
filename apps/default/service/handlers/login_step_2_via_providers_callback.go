@@ -16,6 +16,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -328,9 +329,14 @@ func (h *AuthServer) completeProviderLogin(
 	// ensureLoginEventTenancyAccess returns nil on failure — keep the original
 	// loginEvent so the soft-fail path below never dereferences a nil event.
 	enrichedEvent, ensureErr := h.ensureLoginEventTenancyAccess(withUserLoginTenancy(ctx, loginEvent), loginEvent, loginEvt.ClientID, profileID)
+	var accessRedirect *accessInstructionsRedirectError
 	switch {
 	case ensureErr == nil:
 		loginEvent = enrichedEvent
+	case errors.As(ensureErr, &accessRedirect):
+		// Workspace selection must reach redirectToErrorPage; continuing with
+		// soft tenancy here would bind the onboarding container instead.
+		return "", ensureErr
 	case ValidTenancyPair(loginEvent.GetTenantID(), loginEvent.GetPartitionID()):
 		// Soft-fail when we already have a tenancy pair from soft enrich —
 		// consent re-resolves under its own budget.

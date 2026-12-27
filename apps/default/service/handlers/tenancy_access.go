@@ -89,6 +89,92 @@ func partitionSupportContacts(partition *tenancyv1.PartitionObject) map[string]s
 	return partitionpolicy.SupportContacts(partition.GetProperties().AsMap())
 }
 
+// partitionPropertyBool reports whether the partition carries a true boolean
+// property. Missing properties and non-boolean values are false.
+func partitionPropertyBool(partition *tenancyv1.PartitionObject, key string) bool {
+	if partition == nil || partition.GetProperties() == nil || key == "" {
+		return false
+	}
+	value, ok := partition.GetProperties().AsMap()[key].(bool)
+	return ok && value
+}
+
+// partitionUsesWorkspaceSelector reports whether sign-in at this partition
+// should offer the caller's workspace partitions of the same tenant before
+// auto-accessing this partition. Used by containers that only onboard users
+// (for example Tradeflow's root partition).
+func partitionUsesWorkspaceSelector(partition *tenancyv1.PartitionObject) bool {
+	return partitionPropertyBool(partition, "workspace_selector")
+}
+
+// partitionIsWorkspace reports whether the partition is a selectable workspace
+// (a business or a branch) in a workspace-selector tenant.
+func partitionIsWorkspace(partition *tenancyv1.PartitionObject) bool {
+	return partitionPropertyBool(partition, "workspace")
+}
+
+// filterWorkspacePartitions picks the workspace partitions of the same tenant
+// the profile has access to, excluding the requested onboarding partition.
+func filterWorkspacePartitions(
+	requested *tenancyv1.PartitionObject,
+	accesses []*tenancyv1.AccessObject,
+) []*tenancyv1.AccessObject {
+	if requested == nil {
+		return nil
+	}
+	result := make([]*tenancyv1.AccessObject, 0, len(accesses))
+	seen := make(map[string]struct{}, len(accesses))
+	for _, access := range accesses {
+		if access == nil || access.GetPartition() == nil {
+			continue
+		}
+		partition := access.GetPartition()
+		partitionID := strings.TrimSpace(partition.GetId())
+		if partitionID == "" || partitionID == requested.GetId() {
+			continue
+		}
+		if partition.GetTenantId() != requested.GetTenantId() || !partitionIsWorkspace(partition) {
+			continue
+		}
+		if _, duplicate := seen[partitionID]; duplicate {
+			continue
+		}
+		seen[partitionID] = struct{}{}
+		result = append(result, access)
+	}
+	sortAccessesByName(result)
+	return result
+}
+
+func sortAccessesByName(accesses []*tenancyv1.AccessObject) {
+	slices.SortFunc(accesses, func(a, b *tenancyv1.AccessObject) int {
+		aName := strings.ToLower(strings.TrimSpace(a.GetPartition().GetName()))
+		bName := strings.ToLower(strings.TrimSpace(b.GetPartition().GetName()))
+		if aName == bName {
+			return strings.Compare(a.GetPartition().GetId(), b.GetPartition().GetId())
+		}
+		return strings.Compare(aName, bName)
+	})
+}
+
+// selectablePartitions returns the partition accesses a login may switch to:
+// workspace-flagged partitions of the same tenant for a workspace-selector
+// client partition, otherwise the accessible child partitions of the hierarchy.
+func (h *AuthServer) selectablePartitions(
+	ctx context.Context,
+	requestedPartition *tenancyv1.PartitionObject,
+	profileID string,
+) ([]*tenancyv1.AccessObject, error) {
+	accesses, err := h.listTenancyAccessByProfileID(ctx, profileID)
+	if err != nil {
+		return nil, err
+	}
+	if partitionUsesWorkspaceSelector(requestedPartition) {
+		return filterWorkspacePartitions(requestedPartition, accesses), nil
+	}
+	return h.filterAccessibleChildPartitions(ctx, requestedPartition.GetId(), accesses)
+}
+
 func loginEventIDFromContext(ctx context.Context) string {
 	if ctx == nil {
 		return ""
@@ -329,22 +415,7 @@ func (h *AuthServer) resolveEffectivePartitionForLoginEvent(
 		return nil, err
 	}
 
-	isAllowed, err := h.isSameOrDescendantPartition(ctx, requestedPartition.GetId(), selectedPartition.GetId())
-	if err != nil || !isAllowed {
-		util.Log(ctx).WithError(err).WithFields(map[string]any{
-			"login_event_id":         loginEvent.GetID(),
-			"requested_partition_id": requestedPartition.GetId(),
-			"selected_partition_id":  selectedPartition.GetId(),
-		}).Warn("selected partition is no longer within the requested partition hierarchy")
-		return requestedPartition, nil
-	}
-
-	accesses, err := h.listTenancyAccessByProfileID(ctx, profileID)
-	if err != nil {
-		return nil, err
-	}
-
-	allowedAccesses, err := h.filterAccessibleChildPartitions(ctx, requestedPartition.GetId(), accesses)
+	allowedAccesses, err := h.selectablePartitions(ctx, requestedPartition, profileID)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +431,7 @@ func (h *AuthServer) resolveEffectivePartitionForLoginEvent(
 		"requested_partition_id": requestedPartition.GetId(),
 		"selected_partition_id":  selectedPartition.GetId(),
 		"profile_id":             profileID,
-	}).Warn("selected partition is no longer accessible to the profile")
+	}).Warn("selected partition is no longer an accessible workspace for the profile")
 
 	return requestedPartition, nil
 }
@@ -574,6 +645,69 @@ func (h *AuthServer) getOrCreateTenancyAccessByPartitionID(ctx context.Context, 
 	return h.createTenancyAccessByPartitionID(ctx, partition.GetId(), profileID)
 }
 
+// workspaceSelectionRequired returns a redirect to the workspace selector when
+// the client's partition is a workspace-selector onboarding container and the
+// profile already has a business or branch workspace in that tenant. With no
+// workspace yet (or a selected workspace already on the event) it returns nil,
+// so a first-time user receives the container's normal onboarding token.
+func (h *AuthServer) workspaceSelectionRequired(
+	ctx context.Context,
+	loginEvent *models.LoginEvent,
+	clientID string,
+	profileID string,
+) (*accessInstructionsRedirectError, error) {
+	if loginEvent == nil || selectedPartitionIDFromLoginEvent(loginEvent) != "" {
+		return nil, nil
+	}
+	requested, err := h.resolvePartitionByClientID(ctx, clientID)
+	if err != nil || !partitionUsesWorkspaceSelector(requested) {
+		return nil, nil //nolint:nilerr // unresolved partition falls through to existing handling
+	}
+	workspaces, err := h.selectablePartitions(ctx, requested, profileID)
+	if err != nil || len(workspaces) == 0 {
+		return nil, err
+	}
+	return &accessInstructionsRedirectError{
+		LoginEventID:         loginEvent.GetID(),
+		PartitionName:        requested.GetName(),
+		SupportContacts:      partitionSupportContacts(requested),
+		AccessiblePartitions: workspaces,
+	}, nil
+}
+
+// recoverLoginEventTenancyAccess applies the login event's existing or
+// partition-stub tenancy when access resolution fails, except for an access
+// redirect (which must reach the workspace selector / access help page).
+func (h *AuthServer) recoverLoginEventTenancyAccess(
+	ctx context.Context,
+	log *util.LogEntry,
+	loginEvent *models.LoginEvent,
+	partitionObj *tenancyv1.PartitionObject,
+	accessErr error,
+) (*models.LoginEvent, bool) {
+	var redirectErr *accessInstructionsRedirectError
+	if errors.As(accessErr, &redirectErr) {
+		return nil, false
+	}
+	// When tenancy ReBAC blocks access APIs but the login event already
+	// has a valid tenant/partition pair (e.g. from Hydra client metadata),
+	// continue with that pair so OAuth consent can still mint tokens.
+	if ValidTenancyPair(loginEvent.GetTenantID(), loginEvent.GetPartitionID()) {
+		log.WithError(accessErr).Warn("tenancy access resolve/create failed; continuing with login event tenancy pair")
+		return loginEvent, true
+	}
+	if !ValidTenancyPair(partitionObj.GetTenantId(), partitionObj.GetId()) {
+		return nil, false
+	}
+	log.WithError(accessErr).Warn("tenancy access resolve/create failed; applying partition stub tenancy to login event")
+	loginEvent.TenantID = partitionObj.GetTenantId()
+	loginEvent.PartitionID = partitionObj.GetId()
+	if cacheErr := h.setLoginEventToCache(ctx, loginEvent); cacheErr != nil {
+		log.WithError(cacheErr).Debug("failed to cache login event after tenancy stub apply")
+	}
+	return loginEvent, true
+}
+
 // ensureLoginEventTenancyAccess guarantees that login_event has tenant/partition/access context.
 // It persists any missing values so downstream token issuance remains auditable.
 func (h *AuthServer) ensureLoginEventTenancyAccess(
@@ -595,6 +729,12 @@ func (h *AuthServer) ensureLoginEventTenancyAccess(
 	ctx = withLoginEventID(ctx, loginEvent.GetID())
 	log := util.Log(ctx).WithField("login_event_id", loginEvent.GetID())
 
+	if redirect, wsErr := h.workspaceSelectionRequired(ctx, loginEvent, clientID, profileID); wsErr != nil {
+		return nil, fmt.Errorf("resolve selectable workspaces: %w", wsErr)
+	} else if redirect != nil {
+		return nil, redirect
+	}
+
 	// Resolve OAuth ownership before using partition_id for access operations.
 	partitionObj, err := h.resolveEffectivePartitionForLoginEvent(ctx, loginEvent, clientID, profileID)
 	if err != nil {
@@ -606,27 +746,11 @@ func (h *AuthServer) ensureLoginEventTenancyAccess(
 
 	accessObj, err := h.getOrCreateTenancyAccessByPartitionID(ctx, partitionObj, profileID)
 	if err != nil {
-		var redirectErr *accessInstructionsRedirectError
-		if errors.As(err, &redirectErr) {
+		recovered, ok := h.recoverLoginEventTenancyAccess(ctx, log, loginEvent, partitionObj, err)
+		if !ok {
 			return nil, err
 		}
-		// When tenancy ReBAC blocks access APIs but the login event already
-		// has a valid tenant/partition pair (e.g. from Hydra client metadata),
-		// continue with that pair so OAuth consent can still mint tokens.
-		if ValidTenancyPair(loginEvent.GetTenantID(), loginEvent.GetPartitionID()) {
-			log.WithError(err).Warn("tenancy access resolve/create failed; continuing with login event tenancy pair")
-			return loginEvent, nil
-		}
-		if ValidTenancyPair(partitionObj.GetTenantId(), partitionObj.GetId()) {
-			log.WithError(err).Warn("tenancy access resolve/create failed; applying partition stub tenancy to login event")
-			loginEvent.TenantID = partitionObj.GetTenantId()
-			loginEvent.PartitionID = partitionObj.GetId()
-			if cacheErr := h.setLoginEventToCache(ctx, loginEvent); cacheErr != nil {
-				log.WithError(cacheErr).Debug("failed to cache login event after tenancy stub apply")
-			}
-			return loginEvent, nil
-		}
-		return nil, err
+		return recovered, nil
 	}
 
 	accessPartition := accessObj.GetPartition()
