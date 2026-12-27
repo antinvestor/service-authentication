@@ -675,6 +675,39 @@ func (h *AuthServer) workspaceSelectionRequired(
 	}, nil
 }
 
+// recoverLoginEventTenancyAccess applies the login event's existing or
+// partition-stub tenancy when access resolution fails, except for an access
+// redirect (which must reach the workspace selector / access help page).
+func (h *AuthServer) recoverLoginEventTenancyAccess(
+	ctx context.Context,
+	log *util.LogEntry,
+	loginEvent *models.LoginEvent,
+	partitionObj *tenancyv1.PartitionObject,
+	accessErr error,
+) (*models.LoginEvent, bool) {
+	var redirectErr *accessInstructionsRedirectError
+	if errors.As(accessErr, &redirectErr) {
+		return nil, false
+	}
+	// When tenancy ReBAC blocks access APIs but the login event already
+	// has a valid tenant/partition pair (e.g. from Hydra client metadata),
+	// continue with that pair so OAuth consent can still mint tokens.
+	if ValidTenancyPair(loginEvent.GetTenantID(), loginEvent.GetPartitionID()) {
+		log.WithError(accessErr).Warn("tenancy access resolve/create failed; continuing with login event tenancy pair")
+		return loginEvent, true
+	}
+	if !ValidTenancyPair(partitionObj.GetTenantId(), partitionObj.GetId()) {
+		return nil, false
+	}
+	log.WithError(accessErr).Warn("tenancy access resolve/create failed; applying partition stub tenancy to login event")
+	loginEvent.TenantID = partitionObj.GetTenantId()
+	loginEvent.PartitionID = partitionObj.GetId()
+	if cacheErr := h.setLoginEventToCache(ctx, loginEvent); cacheErr != nil {
+		log.WithError(cacheErr).Debug("failed to cache login event after tenancy stub apply")
+	}
+	return loginEvent, true
+}
+
 // ensureLoginEventTenancyAccess guarantees that login_event has tenant/partition/access context.
 // It persists any missing values so downstream token issuance remains auditable.
 func (h *AuthServer) ensureLoginEventTenancyAccess(
@@ -713,27 +746,11 @@ func (h *AuthServer) ensureLoginEventTenancyAccess(
 
 	accessObj, err := h.getOrCreateTenancyAccessByPartitionID(ctx, partitionObj, profileID)
 	if err != nil {
-		var redirectErr *accessInstructionsRedirectError
-		if errors.As(err, &redirectErr) {
+		recovered, ok := h.recoverLoginEventTenancyAccess(ctx, log, loginEvent, partitionObj, err)
+		if !ok {
 			return nil, err
 		}
-		// When tenancy ReBAC blocks access APIs but the login event already
-		// has a valid tenant/partition pair (e.g. from Hydra client metadata),
-		// continue with that pair so OAuth consent can still mint tokens.
-		if ValidTenancyPair(loginEvent.GetTenantID(), loginEvent.GetPartitionID()) {
-			log.WithError(err).Warn("tenancy access resolve/create failed; continuing with login event tenancy pair")
-			return loginEvent, nil
-		}
-		if ValidTenancyPair(partitionObj.GetTenantId(), partitionObj.GetId()) {
-			log.WithError(err).Warn("tenancy access resolve/create failed; applying partition stub tenancy to login event")
-			loginEvent.TenantID = partitionObj.GetTenantId()
-			loginEvent.PartitionID = partitionObj.GetId()
-			if cacheErr := h.setLoginEventToCache(ctx, loginEvent); cacheErr != nil {
-				log.WithError(cacheErr).Debug("failed to cache login event after tenancy stub apply")
-			}
-			return loginEvent, nil
-		}
-		return nil, err
+		return recovered, nil
 	}
 
 	accessPartition := accessObj.GetPartition()
