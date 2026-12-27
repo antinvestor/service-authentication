@@ -6,6 +6,7 @@ import 'package:antinvestor_auth_runtime/src/auth_runtime.dart';
 import 'package:antinvestor_auth_runtime/src/config/resolve_config.dart';
 import 'package:antinvestor_auth_runtime/src/credentials/credential_event.dart';
 import 'package:antinvestor_auth_runtime/src/credentials/native_credential.dart';
+import 'package:antinvestor_auth_runtime/src/errors/auth_error.dart';
 import 'package:antinvestor_auth_runtime/src/models/api_response.dart';
 import 'package:antinvestor_auth_runtime/src/models/auth_state.dart';
 import 'package:antinvestor_auth_runtime/src/models/security_event.dart';
@@ -57,9 +58,17 @@ class AuthRuntimeImpl implements AuthRuntime {
   Future<void>? _initFuture;
   Future<void>? _inflightEnsureAuthenticated;
 
-  /// Kicks off the worker's initial reload. Idempotent: every caller
-  /// awaits the same future so first-use races settle correctly.
-  Future<void> init() => _initFuture ??= _runInit();
+  /// Kicks off the worker's reload. Idempotent while a restore is in flight
+  /// or has settled; if the last restore failed for a transient reason
+  /// (`AuthState.error`), the next call retries the stored-session restore
+  /// without requiring a fresh sign-in.
+  Future<void> init() {
+    final existing = _initFuture;
+    if (existing != null && worker.state != AuthState.error) return existing;
+    final future = _runInit();
+    _initFuture = future;
+    return future;
+  }
 
   Future<void> _runInit() async {
     // Probe providers in parallel before the worker settles so callers
@@ -98,11 +107,24 @@ class AuthRuntimeImpl implements AuthRuntime {
     return base64Url.encode(bytes).replaceAll('=', '');
   }
 
+  static bool _sessionActive(AuthState state) =>
+      state == AuthState.authenticated || state == AuthState.refreshing;
+
   @override
   Future<void> ensureAuthenticated() async {
     _ensureAlive();
     await init();
-    if (worker.state == AuthState.authenticated) return;
+    if (_sessionActive(worker.state)) return;
+    if (worker.state == AuthState.error) {
+      // A stored session could not be restored because of a transient
+      // platform/storage problem. Launching a fresh OAuth flow here would
+      // bounce a signed-in person to login; surface the infrastructure error
+      // instead.
+      throw AuthError(
+        AuthErrorCode.storageUnavailable,
+        'session restore failed; retry before signing in',
+      );
+    }
 
     // Collapse concurrent callers onto a single OAuth flow so two
     // simultaneous "ensure" calls don't open two browsers.
@@ -128,7 +150,7 @@ class AuthRuntimeImpl implements AuthRuntime {
   /// existing OAuth2 popup path.
   Future<void> _runWaterfall() async {
     for (final p in _nativeProviders) {
-      if (worker.state == AuthState.authenticated) return;
+      if (_sessionActive(worker.state)) return;
       bool available;
       try {
         available = await p.isAvailable();
@@ -186,8 +208,9 @@ class AuthRuntimeImpl implements AuthRuntime {
     Map<String, String>? headers,
     Object? body,
     Duration? timeout,
-  }) {
+  }) async {
     _ensureAlive();
+    await init();
     return worker.fetch(
       path: path,
       method: method,
@@ -245,8 +268,9 @@ class AuthRuntimeImpl implements AuthRuntime {
     required int length,
     Map<String, String>? headers,
     Duration? timeout,
-  }) {
+  }) async {
     _ensureAlive();
+    await init();
     return worker.upload(
       path: path,
       fieldName: fieldName,
@@ -262,7 +286,8 @@ class AuthRuntimeImpl implements AuthRuntime {
   @override
   Future<Map<String, dynamic>> getClaims() async {
     _ensureAlive();
-    if (worker.state != AuthState.authenticated) {
+    await init();
+    if (!_sessionActive(worker.state)) {
       return const <String, dynamic>{};
     }
     return worker.getClaims();
@@ -278,7 +303,8 @@ class AuthRuntimeImpl implements AuthRuntime {
   @override
   Future<List<String>> getRoles() async {
     _ensureAlive();
-    if (worker.state != AuthState.authenticated) return const <String>[];
+    await init();
+    if (!_sessionActive(worker.state)) return const <String>[];
     return worker.getRoles();
   }
 
@@ -333,7 +359,7 @@ class AuthRuntimeImpl implements AuthRuntime {
   AuthState get state => worker.state;
 
   @override
-  bool get isAuthenticated => worker.state == AuthState.authenticated;
+  bool get isAuthenticated => _sessionActive(worker.state);
 
   @override
   Future<void> prefetchDiscovery() async {

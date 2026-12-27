@@ -105,7 +105,8 @@ abstract class AuthRuntime {
   /// Synchronous snapshot of [authStateStream]'s latest value.
   AuthState get state;
 
-  /// Synchronous convenience for `state == AuthState.authenticated`.
+  /// Synchronous convenience for an active session: `authenticated`, or
+  /// `refreshing` while a background token refresh is in flight.
   ///
   /// Useful in background-task contexts (e.g. Android WorkManager callbacks)
   /// where the caller wants to bail out early without spinning up the
@@ -138,4 +139,4 @@ abstract class AuthRuntime {
 /// Version of the runtime. Callers include this in telemetry / bug
 /// reports. Kept as a bare constant for now; wired through
 /// `--dart-define=AUTH_RUNTIME_VERSION=...` in a follow-up task.
-const String authRuntimeVersion = '0.6.0';
+const String authRuntimeVersion = '0.7.0';

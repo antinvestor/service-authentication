@@ -75,6 +75,40 @@ void main() {
     expect(h.runtime.state, AuthState.unauthenticated);
     expect(await h.tokenStore.load(h.config.namespace), isNull);
   });
+
+  test(
+    'plain invalid_grant (unknown/expired RT) ends session without reuse wipe',
+    () async {
+      final mock = MockIdp(tokenLifetime: const Duration(seconds: 30));
+      h = await buildHarness(mock: mock);
+      await h.runtime.ensureAuthenticated();
+
+      await _rewriteStoredRefreshToken(
+        sessionKv: h.sessionKv,
+        rootKv: h.rootKv,
+        namespace: h.config.namespace,
+        replacement: 'rt-never-issued',
+      );
+      final sessionKv = h.sessionKv;
+      final rootKv = h.rootKv;
+      await h.runtime.dispose();
+      h = await buildHarness(mock: mock, sessionKv: sessionKv, rootKv: rootKv);
+      final events = <SecurityEvent>[];
+      h.runtime.securityEventStream.listen(events.add);
+      expect(h.runtime.state, AuthState.authenticated);
+
+      try {
+        await h.runtime.fetch('/ping');
+        fail('expected AuthError(tokenExpired)');
+      } on AuthError catch (e) {
+        expect(e.code, AuthErrorCode.tokenExpired);
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(events, isEmpty);
+      expect(h.runtime.state, AuthState.unauthenticated);
+      expect(await h.tokenStore.load(h.config.namespace), isNull);
+    },
+  );
 }
 
 /// Rewrites the stored refresh token ciphertext so that decrypting it

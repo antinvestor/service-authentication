@@ -35,14 +35,18 @@ final authStateProvider = StreamProvider<AuthState>(
   (ref) => ref.watch(authRuntimeProvider).authStateStream,
 );
 
-/// `true` iff the current [AuthState] is [AuthState.authenticated].
+bool _sessionActive(AuthState? state) =>
+    state == AuthState.authenticated || state == AuthState.refreshing;
+
+/// `true` iff a session is active: [AuthState.authenticated], or
+/// [AuthState.refreshing] while a background token refresh is in flight.
 ///
 /// While the stream is loading (pre-first-event) we conservatively
 /// report `false`: widgets built on this provider should assume the user
 /// is not signed in until the stream emits.
 final isAuthenticatedProvider = Provider<bool>((ref) {
   final snap = ref.watch(authStateProvider);
-  return snap.value == AuthState.authenticated;
+  return _sessionActive(snap.value);
 });
 
 /// Decoded ID-token claims. Returns `{}` while unauthenticated so
@@ -50,7 +54,7 @@ final isAuthenticatedProvider = Provider<bool>((ref) {
 final userClaimsProvider = FutureProvider<Map<String, dynamic>>((ref) async {
   final rt = ref.watch(authRuntimeProvider);
   final snap = ref.watch(authStateProvider);
-  if (snap.value != AuthState.authenticated) {
+  if (!_sessionActive(snap.value)) {
     return const <String, dynamic>{};
   }
   return rt.getClaims();
@@ -61,7 +65,7 @@ final userClaimsProvider = FutureProvider<Map<String, dynamic>>((ref) async {
 final rolesProvider = FutureProvider<List<String>>((ref) async {
   final rt = ref.watch(authRuntimeProvider);
   final snap = ref.watch(authStateProvider);
-  if (snap.value != AuthState.authenticated) {
+  if (!_sessionActive(snap.value)) {
     return const <String>[];
   }
   return rt.getRoles();

@@ -122,6 +122,58 @@ class _FakeTokenExchange extends TokenExchange {
   }
 }
 
+class _ThrowingLoadTokenStore implements TokenStore {
+  _ThrowingLoadTokenStore(this._inner, {this.failures = -1});
+
+  final TokenStore _inner;
+
+  /// How many `load` calls throw; negative means every call throws.
+  int failures;
+  int loadCalls = 0;
+  int clearCalls = 0;
+  int saveCalls = 0;
+
+  @override
+  Future<StoredSession?> load(String namespace) async {
+    loadCalls++;
+    if (failures < 0 || loadCalls <= failures) {
+      throw StateError('keychain temporarily unavailable');
+    }
+    return _inner.load(namespace);
+  }
+
+  @override
+  Future<void> save(String namespace, StoredSession session) async {
+    saveCalls++;
+    await _inner.save(namespace, session);
+  }
+
+  @override
+  Future<void> clear(String namespace) async {
+    clearCalls++;
+    await _inner.clear(namespace);
+  }
+}
+
+class _ThrowingRootKeyStore implements RootKeyStore {
+  _ThrowingRootKeyStore(this._inner);
+
+  final RootKeyStore _inner;
+  int getCalls = 0;
+
+  @override
+  Future<Uint8List> getOrCreate(String namespace) async {
+    getCalls++;
+    throw StateError('keystore unavailable');
+  }
+
+  @override
+  Future<void> rotate(String namespace) => _inner.rotate(namespace);
+
+  @override
+  Future<void> clear(String namespace) => _inner.clear(namespace);
+}
+
 class _FakeApiProxy extends ApiProxy {
   _FakeApiProxy();
 
@@ -441,6 +493,279 @@ void main() {
     expect(await d.tokenStore.load(d.config.namespace), isNull);
     await w.destroy();
   });
+
+  test(
+    'transient refresh failure keeps session authenticated and preserves RT',
+    () async {
+      final d = _Deps();
+      final w = d.build();
+      d.tokenExchange.rotateQueue.add(
+        _tokens(
+          access: 'at-1',
+          refresh: 'rt-1',
+          expiresAt: _fixedNow().add(const Duration(seconds: 5)),
+        ),
+      );
+      d.tokenExchange.refreshQueue.add(
+        RefreshOutcome.networkError(
+          AuthError(AuthErrorCode.networkTimeout, 'offline'),
+        ),
+      );
+
+      final events = <SecurityEvent>[];
+      w.securityEventStream.listen(events.add);
+      final states = <AuthState>[];
+      w.authStateStream.listen(states.add);
+
+      await w.init();
+      await w.completeAuth(
+        code: 'c',
+        verifier: 'v',
+        state: 's',
+        nonce: 'n',
+        expectedState: 's',
+      );
+      await Future<void>.delayed(Duration.zero);
+      final afterSignIn = states.length;
+
+      await expectLater(
+        w.ensureFresh(),
+        throwsA(
+          isA<AuthError>().having(
+            (e) => e.code,
+            'code',
+            AuthErrorCode.networkTimeout,
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(w.state, AuthState.authenticated);
+      expect(states.sublist(afterSignIn), [
+        AuthState.refreshing,
+        AuthState.authenticated,
+      ]);
+      expect(events, isEmpty);
+      expect(await d.tokenStore.load(d.config.namespace), isNotNull);
+
+      // A later attempt can succeed without re-authenticating.
+      d.tokenExchange.refreshQueue.add(
+        RefreshOutcome.rotated(
+          _tokens(
+            access: 'at-2',
+            refresh: 'rt-2',
+            expiresAt: _fixedNow().add(const Duration(minutes: 10)),
+          ),
+        ),
+      );
+      final snap = await w.ensureFresh();
+      expect(snap.accessToken, 'at-2');
+      expect(w.state, AuthState.authenticated);
+      await w.destroy();
+    },
+  );
+
+  test(
+    'session-rejected refresh signs out without reuse security event',
+    () async {
+      final rootKv = InMemoryKeyValueStore();
+      final d = _Deps(rootKv: rootKv);
+      final w = d.build();
+      d.tokenExchange.rotateQueue.add(
+        _tokens(expiresAt: _fixedNow().add(const Duration(seconds: 5))),
+      );
+      d.tokenExchange.refreshQueue.add(
+        RefreshOutcome.sessionRejected(
+          AuthError(AuthErrorCode.tokenExpired, 'invalid_grant'),
+        ),
+      );
+      final events = <SecurityEvent>[];
+      w.securityEventStream.listen(events.add);
+
+      await w.init();
+      await w.completeAuth(
+        code: 'c',
+        verifier: 'v',
+        state: 's',
+        nonce: 'n',
+        expectedState: 's',
+      );
+      final rootKeyBefore = await rootKv.read(
+        '${d.config.namespace}::root-key',
+      );
+      expect(rootKeyBefore, isNotNull);
+
+      await expectLater(
+        w.ensureFresh(),
+        throwsA(
+          isA<AuthError>().having(
+            (e) => e.code,
+            'code',
+            AuthErrorCode.tokenExpired,
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(w.state, AuthState.unauthenticated);
+      expect(await d.tokenStore.load(d.config.namespace), isNull);
+      expect(events, isEmpty);
+      expect(
+        await rootKv.read('${d.config.namespace}::root-key'),
+        rootKeyBefore,
+      );
+      await w.destroy();
+    },
+  );
+
+  test(
+    'late authStateStream subscriber receives current settled state once',
+    () async {
+      final d = _Deps();
+      final w = d.build();
+      d.tokenExchange.rotateQueue.add(_tokens());
+      await w.init();
+      await w.completeAuth(
+        code: 'c',
+        verifier: 'v',
+        state: 's',
+        nonce: 'n',
+        expectedState: 's',
+      );
+      expect(w.state, AuthState.authenticated);
+
+      final first = <AuthState>[];
+      final sub = w.authStateStream.listen(first.add);
+      await Future<void>.delayed(Duration.zero);
+      expect(first, [AuthState.authenticated]);
+
+      final second = <AuthState>[];
+      final sub2 = w.authStateStream.listen(second.add);
+      await Future<void>.delayed(Duration.zero);
+      expect(second, [AuthState.authenticated]);
+      expect(first, [AuthState.authenticated]);
+
+      await w.logout();
+      await Future<void>.delayed(Duration.zero);
+      expect(first, [AuthState.authenticated, AuthState.unauthenticated]);
+      expect(second, [AuthState.authenticated, AuthState.unauthenticated]);
+      await sub.cancel();
+      await sub2.cancel();
+      await w.destroy();
+    },
+  );
+
+  test(
+    'transient token-store load failure preserves stored session and errors',
+    () async {
+      final sessionKv = InMemoryKeyValueStore();
+      final rootKv = InMemoryKeyValueStore();
+      final backing = SecureTokenStore(kv: sessionKv);
+      final d1 = _Deps(store: backing, rootKv: rootKv);
+      final w1 = d1.build();
+      d1.tokenExchange.rotateQueue.add(_tokens());
+      await w1.init();
+      await w1.completeAuth(
+        code: 'c',
+        verifier: 'v',
+        state: 's',
+        nonce: 'n',
+        expectedState: 's',
+      );
+      await w1.destroy();
+
+      final failing = _ThrowingLoadTokenStore(backing);
+      final d2 = _Deps(store: failing, rootKv: rootKv);
+      final w2 = d2.build();
+      final events = <SecurityEvent>[];
+      w2.securityEventStream.listen(events.add);
+      final states = <AuthState>[];
+      w2.authStateStream.listen(states.add);
+
+      await w2.init();
+      await Future<void>.delayed(Duration.zero);
+      expect(w2.state, AuthState.error);
+      expect(states, [AuthState.error]);
+      expect(events, isEmpty);
+      expect(failing.loadCalls, 1);
+      expect(failing.clearCalls, 0);
+      expect(await backing.load(d2.config.namespace), isNotNull);
+      await w2.destroy();
+    },
+  );
+
+  test(
+    'failed session restore can be retried without a fresh sign-in',
+    () async {
+      final sessionKv = InMemoryKeyValueStore();
+      final rootKv = InMemoryKeyValueStore();
+      final backing = SecureTokenStore(kv: sessionKv);
+      final d1 = _Deps(store: backing, rootKv: rootKv);
+      final w1 = d1.build();
+      d1.tokenExchange.rotateQueue.add(_tokens());
+      await w1.init();
+      await w1.completeAuth(
+        code: 'c',
+        verifier: 'v',
+        state: 's',
+        nonce: 'n',
+        expectedState: 's',
+      );
+      await w1.destroy();
+
+      // First init fails transiently; the next one finds the stored session
+      // intact and restores it.
+      final flaky = _ThrowingLoadTokenStore(backing, failures: 1);
+      final d2 = _Deps(store: flaky, rootKv: rootKv);
+      final w2 = d2.build();
+      await w2.init();
+      expect(w2.state, AuthState.error);
+      expect(await backing.load(d2.config.namespace), isNotNull);
+
+      await w2.init();
+      expect(w2.state, AuthState.authenticated);
+      expect(flaky.loadCalls, 2);
+      await w2.destroy();
+    },
+  );
+
+  test(
+    'transient root-key-store failure preserves stored session and errors',
+    () async {
+      final sessionKv = InMemoryKeyValueStore();
+      final rootKv = InMemoryKeyValueStore();
+      final rootStore = DefaultRootKeyStore(kv: rootKv);
+      final d1 = _Deps(
+        store: SecureTokenStore(kv: sessionKv),
+        rootKeyStore: rootStore,
+      );
+      final w1 = d1.build();
+      d1.tokenExchange.rotateQueue.add(_tokens());
+      await w1.init();
+      await w1.completeAuth(
+        code: 'c',
+        verifier: 'v',
+        state: 's',
+        nonce: 'n',
+        expectedState: 's',
+      );
+      await w1.destroy();
+
+      final failingRoot = _ThrowingRootKeyStore(rootStore);
+      final d2 = _Deps(
+        store: SecureTokenStore(kv: sessionKv),
+        rootKeyStore: failingRoot,
+      );
+      final w2 = d2.build();
+      final events = <SecurityEvent>[];
+      w2.securityEventStream.listen(events.add);
+      await w2.init();
+      await Future<void>.delayed(Duration.zero);
+      expect(w2.state, AuthState.error);
+      expect(events, isEmpty);
+      expect(failingRoot.getCalls, 1);
+      expect(await d2.tokenStore.load(d2.config.namespace), isNotNull);
+      await w2.destroy();
+    },
+  );
 
   test('ensureFresh returns cached token when not near expiry', () async {
     final d = _Deps();

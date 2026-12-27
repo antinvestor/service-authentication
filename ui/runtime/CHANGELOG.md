@@ -3,6 +3,30 @@
 All notable changes to `antinvestor_auth_runtime` are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.7.0 — 2026-12-27
+
+### Fixed
+- Transient token-refresh failures (offline, timeouts, discovery errors, 5xx,
+  429, malformed responses, non-grant OAuth errors) no longer clear the
+  session or flip the runtime to `unauthenticated`. The existing session and
+  stored tokens are kept so the app continues working offline; only an
+  explicit `invalid_grant`/`invalid_token` rejection from the token endpoint
+  ends the session.
+- Refresh-token reuse detection now requires an explicit reuse indication
+  (for example `refresh token reuse detected`) instead of triggering the
+  security wipe and root-key rotation for every `invalid_grant`.
+- Session restore distinguishes cryptographic corruption (wipe +
+  `storageCorruption`) from transient keystore/storage failures (state
+  becomes `error`, stored session is preserved).
+- `authStateStream` replays the current settled state to late subscribers, so
+  providers created after startup no longer wait forever for a transition.
+- `isAuthenticated`, `getClaims`, `getRoles`, `AuthGate`, `isAuthenticatedProvider`,
+  `userClaimsProvider` and `rolesProvider` treat `refreshing` as an active
+  session. `fetch`, `upload`, `getClaims` and `getRoles` await initial session
+  restore before running.
+- `ensureAuthenticated` refuses to launch a fresh OAuth flow when session
+  restore failed with an infrastructure error.
+
 ## 0.6.1 — 2026-12-19
 
 ### Fixed

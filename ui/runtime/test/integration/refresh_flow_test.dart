@@ -44,6 +44,50 @@ void main() {
     expect(refreshCalls.single.form['refresh_token'], 'rt-1');
   });
 
+  test(
+    'transient IdP failure during refresh keeps session and stored RT',
+    () async {
+      final mock = MockIdp(tokenLifetime: const Duration(seconds: 30));
+      h = await buildHarness(mock: mock);
+      await h.runtime.ensureAuthenticated();
+      expect(h.runtime.state, AuthState.authenticated);
+
+      final states = <AuthState>[];
+      h.runtime.authStateStream.listen(states.add);
+      mock.refreshFailureStatus = 503;
+
+      try {
+        await h.runtime.fetch('/ping');
+        fail('expected refresh failure');
+      } on AuthError catch (e) {
+        expect(e.code, AuthErrorCode.tokenRefreshFailed);
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(h.runtime.state, AuthState.authenticated);
+      expect(h.runtime.isAuthenticated, isTrue);
+      expect(states, [
+        AuthState.authenticated,
+        AuthState.refreshing,
+        AuthState.authenticated,
+      ]);
+      expect(await h.tokenStore.load(h.config.namespace), isNotNull);
+
+      // Recovery: the same RT is still valid, so the next attempt rotates.
+      mock.refreshFailureStatus = null;
+      try {
+        await h.runtime.fetch('/ping');
+      } catch (_) {
+        // 404 from mock API is fine.
+      }
+      final refreshCalls = h.mock.tokenRequests
+          .where((r) => r.grantType == 'refresh_token')
+          .toList();
+      expect(refreshCalls, hasLength(2));
+      expect(refreshCalls[1].form['refresh_token'], 'rt-1');
+      expect(h.runtime.state, AuthState.authenticated);
+    },
+  );
+
   test('second near-expiry fetch uses the rotated RT', () async {
     final mock = MockIdp(tokenLifetime: const Duration(seconds: 30));
     h = await buildHarness(mock: mock);

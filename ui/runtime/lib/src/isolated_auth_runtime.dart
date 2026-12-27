@@ -150,7 +150,20 @@ class IsolatedAuthRuntime implements AuthRuntime {
   }
 
   @override
-  Stream<AuthState> get authStateStream => _stateController.stream;
+  Stream<AuthState> get authStateStream =>
+      Stream<AuthState>.multi((controller) {
+        if (_state != AuthState.initializing) {
+          controller.add(_state);
+        }
+        final sub = _stateController.stream.listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: controller.close,
+        );
+        controller.onPause = sub.pause;
+        controller.onResume = sub.resume;
+        controller.onCancel = sub.cancel;
+      });
 
   @override
   Stream<SecurityEvent> get securityEventStream => _securityController.stream;
@@ -159,7 +172,8 @@ class IsolatedAuthRuntime implements AuthRuntime {
   AuthState get state => _state;
 
   @override
-  bool get isAuthenticated => _state == AuthState.authenticated;
+  bool get isAuthenticated =>
+      _state == AuthState.authenticated || _state == AuthState.refreshing;
 
   @override
   Future<Set<NativeCredentialProviderKind>> availableNativeProviders() async {

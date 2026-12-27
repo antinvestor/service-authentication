@@ -34,6 +34,13 @@ void main() {
       );
     });
 
+    test('init_fail -> error (keeps stored session intact)', () {
+      expect(
+        reduce(AuthState.initializing, StateInput.initFail(_dummyError)),
+        AuthState.error,
+      );
+    });
+
     test('sign_in_fail -> unauthenticated', () {
       expect(
         reduce(AuthState.initializing, StateInput.signInFail(_dummyError)),
@@ -103,13 +110,13 @@ void main() {
       );
     });
 
-    test('refresh_fail without wipe -> unauthenticated', () {
+    test('refresh_fail without wipe keeps session authenticated', () {
       expect(
         reduce(
           AuthState.refreshing,
           StateInput.refreshFail(error: _dummyError, wipe: false),
         ),
-        AuthState.unauthenticated,
+        AuthState.authenticated,
       );
     });
 
@@ -173,6 +180,20 @@ void main() {
       expect(
         reduce(AuthState.error, const StateInput.signInStart()),
         AuthState.initializing,
+      );
+    });
+
+    test('init_done with tokens retries restore -> authenticated', () {
+      expect(
+        reduce(AuthState.error, const StateInput.initDone(hasTokens: true)),
+        AuthState.authenticated,
+      );
+    });
+
+    test('init_done without tokens -> unauthenticated', () {
+      expect(
+        reduce(AuthState.error, const StateInput.initDone(hasTokens: false)),
+        AuthState.unauthenticated,
       );
     });
 

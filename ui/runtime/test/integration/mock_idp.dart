@@ -47,6 +47,10 @@ class MockIdp {
   /// The `DPoP-Nonce` value handed back during a nonce challenge.
   String currentNonce = 'nonce-from-idp';
 
+  /// When non-null, `refresh_token` grants fail with this HTTP status
+  /// (simulating an IdP outage / rate limit) without consuming the RT.
+  int? refreshFailureStatus;
+
   /// Used RTs and their issuing JTI — re-submitting a consumed RT triggers
   /// reuse detection. Map value is the RT family id.
   final Map<String, String> _consumedRefreshTokens = <String, String>{};
@@ -123,6 +127,7 @@ class MockIdp {
     clockSkewChallengeArmed = false;
     _consumedRefreshTokens.clear();
     _liveRefreshTokens.clear();
+    refreshFailureStatus = null;
     _rotationCounter = 0;
     _allowedExchangeIssuers = const <String>[
       'https://appleid.apple.com',
@@ -203,6 +208,14 @@ class MockIdp {
     }
 
     final grant = form['grant_type'];
+    final failureStatus = refreshFailureStatus;
+    if (grant == 'refresh_token' && failureStatus != null) {
+      return Response(
+        failureStatus,
+        headers: <String, String>{'Content-Type': 'application/json'},
+        body: json.encode(<String, String>{'error': 'temporarily_unavailable'}),
+      );
+    }
     switch (grant) {
       case 'authorization_code':
         return _issueTokens(newFamily: true);

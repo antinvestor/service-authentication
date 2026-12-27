@@ -105,7 +105,9 @@ void main() {
     expect(find.text('booting…'), findsOneWidget);
   });
 
-  testWidgets('refreshing state uses the loading builder', (tester) async {
+  testWidgets('refreshing state keeps showing authenticated child', (
+    tester,
+  ) async {
     final fake = FakeAuthRuntime(initialState: AuthState.authenticated);
     addTearDown(fake.dispose);
 
@@ -118,8 +120,8 @@ void main() {
 
     fake.emitState(AuthState.refreshing);
     await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(find.text('protected'), findsNothing);
+    expect(find.text('protected'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
   testWidgets('error state renders the default error UI with retry', (
