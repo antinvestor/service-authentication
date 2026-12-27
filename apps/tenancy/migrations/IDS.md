@@ -1328,3 +1328,8 @@ configuration.
 | dcoc8gbfukknrk9l2isg | service_tradeflow SA permit access_manage | apps/tenancy/migrations/0001/20261227_01_tradeflow_workspaces.sql |
 | dcoc8gbfukknrk9l2it0 | service_tradeflow SA permit role_manage | apps/tenancy/migrations/0001/20261227_01_tradeflow_workspaces.sql |
 | dcoc8gbfukknrk9l2itg | service_tradeflow SA permit permission_grant | apps/tenancy/migrations/0001/20261227_01_tradeflow_workspaces.sql |
+
+## Tradeflow staff member access_view (2026-12-27)
+| xid | purpose | file |
+|-----|---------|------|
+| dcoh0irfukki672igp5g | service_tradeflow SA permit access_view | apps/tenancy/migrations/0001/20261227_02_tradeflow_member_access_view.sql |
