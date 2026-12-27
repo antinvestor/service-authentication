@@ -47,9 +47,11 @@ class AuthGate extends ConsumerWidget {
       data: (state) {
         switch (state) {
           case AuthState.authenticated:
+          // A background refresh keeps the existing session active; keep
+          // rendering the authenticated UI instead of flashing a loader.
+          case AuthState.refreshing:
             return child;
           case AuthState.initializing:
-          case AuthState.refreshing:
             return (loadingBuilder ?? _defaultLoading)(context);
           case AuthState.error:
             return (errorBuilder ?? _defaultError)(

@@ -9,6 +9,7 @@ sealed class StateInput {
   const StateInput();
 
   const factory StateInput.initDone({required bool hasTokens}) = InitDone;
+  const factory StateInput.initFail(AuthError error) = InitFail;
   const factory StateInput.signInStart() = SignInStart;
   const factory StateInput.signInDone() = SignInDone;
   const factory StateInput.signInFail(AuthError error) = SignInFail;
@@ -26,6 +27,16 @@ final class InitDone extends StateInput {
   const InitDone({required this.hasTokens});
 
   final bool hasTokens;
+}
+
+/// Initial session restore failed for an infrastructure reason (for example,
+/// the platform keystore is temporarily unavailable). Distinct from
+/// [InitDone(hasTokens: false)]: the stored session must be kept so the user
+/// can retry without being signed out.
+final class InitFail extends StateInput {
+  const InitFail(this.error);
+
+  final AuthError error;
 }
 
 final class SignInStart extends StateInput {
@@ -88,6 +99,7 @@ AuthState reduce(AuthState state, StateInput input) {
       return switch (input) {
         InitDone(hasTokens: final t) =>
           t ? AuthState.authenticated : AuthState.unauthenticated,
+        InitFail() => AuthState.error,
         SignInDone() => AuthState.authenticated,
         SignInFail() => AuthState.unauthenticated,
         // Ignore stray inputs while initializing.
@@ -112,7 +124,11 @@ AuthState reduce(AuthState state, StateInput input) {
     case AuthState.refreshing:
       return switch (input) {
         RefreshDone() => AuthState.authenticated,
-        RefreshFail() => AuthState.unauthenticated,
+        // A transient refresh failure keeps the existing session active so
+        // offline users are never bounced to sign-in. Only a failure that
+        // invalidates the stored session (`wipe: true`) ends it.
+        RefreshFail(wipe: true) => AuthState.unauthenticated,
+        RefreshFail(wipe: false) => AuthState.authenticated,
         Logout() => AuthState.unauthenticated,
         _ => state,
       };

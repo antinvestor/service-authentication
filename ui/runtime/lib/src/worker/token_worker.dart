@@ -107,7 +107,25 @@ class TokenWorker implements TokenProvider {
   WrapKey? _wrapKey;
   bool _destroyed = false;
 
-  Stream<AuthState> get authStateStream => _stateController.stream;
+  /// Replays the latest settled state to each new subscriber before
+  /// forwarding future transitions. Without this, a late subscriber (for
+  /// example a Riverpod provider created after `init()` completed) waits for
+  /// a transition that may never come.
+  Stream<AuthState> get authStateStream =>
+      Stream<AuthState>.multi((controller) {
+        final current = _state;
+        if (current != AuthState.initializing) {
+          controller.add(current);
+        }
+        final sub = _stateController.stream.listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: controller.close,
+        );
+        controller.onPause = sub.pause;
+        controller.onResume = sub.resume;
+        controller.onCancel = sub.cancel;
+      });
   Stream<SecurityEvent> get securityEventStream => _securityController.stream;
   AuthState get state => _state;
 
@@ -124,18 +142,25 @@ class TokenWorker implements TokenProvider {
   ///    [StoredSession.refreshTokenCiphertext] under the wrap key.
   /// 4. Rehydrate the [DpopContext] from the `d` scalar.
   ///
-  /// Any failure along the way is treated as storage corruption: the
-  /// session is wiped, a [SecurityEvent.storageCorruption] is emitted,
-  /// and the runtime settles in `unauthenticated` so the caller can
-  /// prompt a fresh sign-in.
+  /// Cryptographic corruption of the stored session wipes it, emits
+  /// [SecurityEvent.storageCorruption], and settles in `unauthenticated`.
+  /// Transient storage/platform failures instead settle in
+  /// [AuthState.error] and leave the stored session untouched so a later
+  /// launch can restore it without forcing a fresh sign-in.
   Future<void> init() async {
     _ensureAlive();
+    final StoredSession? stored;
     try {
-      final stored = await tokenStore.load(config.namespace);
-      if (stored == null) {
-        _transition(const StateInput.initDone(hasTokens: false));
-        return;
-      }
+      stored = await tokenStore.load(config.namespace);
+    } catch (err) {
+      _transition(StateInput.initFail(_restoreError(err)));
+      return;
+    }
+    if (stored == null) {
+      _transition(const StateInput.initDone(hasTokens: false));
+      return;
+    }
+    try {
       final restored = await _rehydrate(stored);
       if (restored == null) {
         await _wipeCorruptSession();
@@ -146,49 +171,63 @@ class TokenWorker implements TokenProvider {
       final kp = restored.dpopKeyPair;
       _dpop = await makeDpopContextAsync(kp, keyManager: keyManager);
       _transition(const StateInput.initDone(hasTokens: true));
-    } catch (_) {
-      await _wipeCorruptSession();
+    } on AuthError catch (err) {
+      if (err.code == AuthErrorCode.storageCorruption) {
+        await _wipeCorruptSession();
+      } else {
+        _transition(StateInput.initFail(err));
+      }
+    } catch (err) {
+      _transition(StateInput.initFail(_restoreError(err)));
     }
   }
 
-  Future<_RehydratedSession?> _rehydrate(StoredSession stored) async {
-    final rootKey = await rootKeyStore.getOrCreate(config.namespace);
-    final rootKeyAsWrap = await keyManager.importWrapKey(rootKey);
-    Uint8List wrapKeyBytes;
-    try {
-      wrapKeyBytes = await keyManager.unwrap(
-        rootKeyAsWrap,
-        stored.wrapKeyCiphertext,
-      );
-    } catch (_) {
-      return null;
-    }
-    if (wrapKeyBytes.length != 32) return null;
-    final wrapKey = await keyManager.importWrapKey(wrapKeyBytes);
+  AuthError _restoreError(Object err) => err is AuthError
+      ? err
+      : AuthError(
+          AuthErrorCode.storageUnavailable,
+          'failed to restore session',
+          cause: err,
+        );
 
-    final Uint8List dScalar;
-    final Uint8List refreshBytes;
-    try {
-      dScalar = await keyManager.unwrap(
-        wrapKey,
-        stored.dpopPrivateKeyCiphertext,
-      );
-      refreshBytes = await keyManager.unwrap(
-        wrapKey,
-        stored.refreshTokenCiphertext,
-      );
-    } catch (_) {
-      return null;
-    }
+  Future<_RehydratedSession?> _rehydrate(StoredSession stored) async {
+    // Platform keystore access failures propagate as infrastructure errors
+    // (not corruption) so the stored session is preserved.
+    final rootKeyRaw = await rootKeyStore.getOrCreate(config.namespace);
+    final rootKeyAsWrap = await _importWrapKeyOrNull(rootKeyRaw);
+    if (rootKeyAsWrap == null) return null;
+    final wrapKeyBytes = await _unwrapOrNull(
+      rootKeyAsWrap,
+      stored.wrapKeyCiphertext,
+    );
+    if (wrapKeyBytes == null || wrapKeyBytes.length != 32) return null;
+    final wrapKey = await _importWrapKeyOrNull(wrapKeyBytes);
+    if (wrapKey == null) return null;
+
+    final dScalar = await _unwrapOrNull(
+      wrapKey,
+      stored.dpopPrivateKeyCiphertext,
+    );
+    final refreshBytes = await _unwrapOrNull(
+      wrapKey,
+      stored.refreshTokenCiphertext,
+    );
+    if (dScalar == null || refreshBytes == null) return null;
     if (dScalar.length != 32) return null;
 
     final DpopKeyPair kp;
     try {
       kp = await keyManager.importDpopPrivateKey(dScalar);
-    } catch (_) {
+    } on AuthError catch (err) {
+      if (err.code == AuthErrorCode.storageCorruption) return null;
+      rethrow;
+    }
+    final String refreshToken;
+    try {
+      refreshToken = utf8.decode(refreshBytes, allowMalformed: false);
+    } on FormatException {
       return null;
     }
-    final refreshToken = utf8.decode(refreshBytes, allowMalformed: false);
     final tokens = TokenSet(
       accessToken: stored.accessToken,
       refreshToken: refreshToken,
@@ -201,6 +240,24 @@ class TokenWorker implements TokenProvider {
       wrapKey: wrapKey,
       dpopKeyPair: kp,
     );
+  }
+
+  Future<WrapKey?> _importWrapKeyOrNull(Uint8List bytes) async {
+    try {
+      return await keyManager.importWrapKey(bytes);
+    } on AuthError catch (err) {
+      if (err.code == AuthErrorCode.storageCorruption) return null;
+      rethrow;
+    }
+  }
+
+  Future<Uint8List?> _unwrapOrNull(WrapKey key, WrappedBlob blob) async {
+    try {
+      return await keyManager.unwrap(key, blob);
+    } on AuthError catch (err) {
+      if (err.code == AuthErrorCode.storageCorruption) return null;
+      rethrow;
+    }
   }
 
   Future<void> _wipeCorruptSession() async {
@@ -621,23 +678,59 @@ class TokenWorker implements TokenProvider {
       throw AuthError(AuthErrorCode.tokenExpired, 'no refresh token');
     }
     _transition(const StateInput.refreshStart());
-    final ctx = await _ensureDpop();
-    final outcome = await tokenExchange.refresh(config, ctx, refresh);
-    switch (outcome) {
-      case RefreshRotated(:final tokens):
-        _tokens = tokens;
-        await _persistSession(tokens);
-        _transition(const StateInput.refreshDone());
-      case RefreshReuseDetectedOutcome():
-        await _securityWipe('refresh-reuse');
-        throw AuthError(
-          AuthErrorCode.refreshReuseDetected,
-          'refresh token reuse detected',
-        );
-      case RefreshNetworkError(:final error):
-        _transition(StateInput.refreshFail(error: error, wipe: false));
-        throw error;
+    try {
+      final ctx = await _ensureDpop();
+      final outcome = await tokenExchange.refresh(config, ctx, refresh);
+      switch (outcome) {
+        case RefreshRotated(:final tokens):
+          _tokens = tokens;
+          await _persistSession(tokens);
+          _transition(const StateInput.refreshDone());
+        case RefreshReuseDetectedOutcome():
+          await _securityWipe('refresh-reuse');
+          throw AuthError(
+            AuthErrorCode.refreshReuseDetected,
+            'refresh token reuse detected',
+          );
+        case RefreshSessionRejected(:final error):
+          await _clearRejectedSession();
+          _transition(StateInput.refreshFail(error: error, wipe: true));
+          throw error;
+        case RefreshNetworkError(:final error):
+          _transition(StateInput.refreshFail(error: error, wipe: false));
+          throw error;
+      }
+    } on AuthError catch (err) {
+      // Anything unexpected before a transition was recorded is transient:
+      // keep the existing session rather than leaving `refreshing` stuck or
+      // signing the user out.
+      if (_state == AuthState.refreshing) {
+        _transition(StateInput.refreshFail(error: err, wipe: false));
+      }
+      rethrow;
+    } catch (err) {
+      final ae = AuthError(
+        AuthErrorCode.tokenRefreshFailed,
+        'refresh failed',
+        cause: err,
+      );
+      if (_state == AuthState.refreshing) {
+        _transition(StateInput.refreshFail(error: ae, wipe: false));
+      }
+      throw ae;
     }
+  }
+
+  Future<void> _clearRejectedSession() async {
+    try {
+      await tokenStore.clear(config.namespace);
+    } catch (_) {
+      // Best-effort: memory is still cleared so the caller sees a signed-out
+      // state; the IdP already rejected this refresh token.
+    }
+    _tokens = null;
+    _dpop = null;
+    _wrapKey = null;
   }
 
   Future<void> _persistSession(TokenSet tokens) async {

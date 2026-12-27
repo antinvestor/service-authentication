@@ -267,6 +267,87 @@ void main() {
       expect(outcome, isA<RefreshReuseDetectedOutcome>());
     });
 
+    test(
+      'ordinary invalid_grant without reuse signal is sessionRejected',
+      () async {
+        final cfg = _cfg();
+        final client = MockClient((req) async {
+          if (req.url.path.endsWith('/.well-known/openid-configuration')) {
+            return http.Response(jsonEncode(_discoveryDoc()), 200);
+          }
+          return http.Response(jsonEncode({'error': 'invalid_grant'}), 400);
+        });
+        final kp = generateDpopKeyPair();
+        final ctx = makeDpopContext(kp);
+        final exchange = TokenExchange(client: client, timeout: _timeout);
+        final outcome = await exchange.refresh(cfg, ctx, 'rt-expired');
+        expect(outcome, isA<RefreshSessionRejected>());
+        final err = outcome as RefreshSessionRejected;
+        expect(err.error.code, AuthErrorCode.tokenExpired);
+        expect(err.error.retryable, isTrue);
+      },
+    );
+
+    test('invalid_grant with "already used" description is reuse', () async {
+      final cfg = _cfg();
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/.well-known/openid-configuration')) {
+          return http.Response(jsonEncode(_discoveryDoc()), 200);
+        }
+        return http.Response(
+          jsonEncode({
+            'error': 'invalid_grant',
+            'error_description': 'refresh token was already used',
+          }),
+          400,
+        );
+      });
+      final kp = generateDpopKeyPair();
+      final ctx = makeDpopContext(kp);
+      final exchange = TokenExchange(client: client, timeout: _timeout);
+      final outcome = await exchange.refresh(cfg, ctx, 'rt');
+      expect(outcome, isA<RefreshReuseDetectedOutcome>());
+    });
+
+    test(
+      'non-grant 400 (invalid_client) stays retryable networkError',
+      () async {
+        final cfg = _cfg();
+        final client = MockClient((req) async {
+          if (req.url.path.endsWith('/.well-known/openid-configuration')) {
+            return http.Response(jsonEncode(_discoveryDoc()), 200);
+          }
+          return http.Response(
+            jsonEncode({
+              'error': 'invalid_client',
+              'error_description': 'client authentication failed',
+            }),
+            400,
+          );
+        });
+        final kp = generateDpopKeyPair();
+        final ctx = makeDpopContext(kp);
+        final exchange = TokenExchange(client: client, timeout: _timeout);
+        final outcome = await exchange.refresh(cfg, ctx, 'rt');
+        expect(outcome, isA<RefreshNetworkError>());
+      },
+    );
+
+    test('429 rate limit wraps as networkError', () async {
+      final cfg = _cfg();
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/.well-known/openid-configuration')) {
+          return http.Response(jsonEncode(_discoveryDoc()), 200);
+        }
+        return http.Response('slow down', 429);
+      });
+      final kp = generateDpopKeyPair();
+      final ctx = makeDpopContext(kp);
+      final exchange = TokenExchange(client: client, timeout: _timeout);
+      final outcome = await exchange.refresh(cfg, ctx, 'rt');
+      expect(outcome, isA<RefreshNetworkError>());
+    });
+
     test('other server failure wraps as networkError', () async {
       final cfg = _cfg();
       final client = MockClient((req) async {
@@ -299,6 +380,7 @@ void main() {
       final label = switch (outcome) {
         RefreshRotated() => 'rotated',
         RefreshReuseDetectedOutcome() => 'reuse',
+        RefreshSessionRejected() => 'rejected',
         RefreshNetworkError() => 'err',
       };
       expect(label, 'rotated');

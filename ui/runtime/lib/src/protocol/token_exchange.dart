@@ -14,6 +14,8 @@ sealed class RefreshOutcome {
 
   const factory RefreshOutcome.rotated(TokenSet tokens) = RefreshRotated;
   const factory RefreshOutcome.reuseDetected() = RefreshReuseDetectedOutcome;
+  const factory RefreshOutcome.sessionRejected(AuthError error) =
+      RefreshSessionRejected;
   const factory RefreshOutcome.networkError(AuthError error) =
       RefreshNetworkError;
 }
@@ -28,6 +30,17 @@ final class RefreshReuseDetectedOutcome extends RefreshOutcome {
   const RefreshReuseDetectedOutcome();
 }
 
+/// The IdP explicitly rejected the refresh token as invalid/expired/revoked.
+/// This is the only non-reuse outcome that ends the local session.
+final class RefreshSessionRejected extends RefreshOutcome {
+  const RefreshSessionRejected(this.error);
+
+  final AuthError error;
+}
+
+/// Any transient failure: offline, timeout, discovery error, 5xx, 429,
+/// malformed response, or an OAuth error that does not reject the presented
+/// refresh token. The existing session must be kept.
 final class RefreshNetworkError extends RefreshOutcome {
   const RefreshNetworkError(this.error);
 
@@ -126,8 +139,22 @@ class TokenExchange {
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return RefreshOutcome.rotated(_parseTokenBody(res.body));
       }
-      if (res.statusCode == 400 && _mentionsReuse(res.body)) {
-        return const RefreshOutcome.reuseDetected();
+      final parsed = _parseOAuthError(res.body);
+      final errorCode = parsed?['error'];
+      final isGrantRejection =
+          res.statusCode == 400 &&
+          (errorCode == 'invalid_grant' || errorCode == 'invalid_token');
+      if (isGrantRejection) {
+        final description = _oauthErrorDescription(res.body, parsed);
+        if (_mentionsReuse(description)) {
+          return const RefreshOutcome.reuseDetected();
+        }
+        return RefreshOutcome.sessionRejected(
+          AuthError(
+            AuthErrorCode.tokenExpired,
+            'refresh token rejected: ${_truncate(res.body)}',
+          ),
+        );
       }
       return RefreshOutcome.networkError(
         AuthError(
@@ -263,8 +290,34 @@ TokenSet _parseTokenBody(String body) {
   );
 }
 
-bool _mentionsReuse(String body) {
-  return RegExp(r'invalid_grant|reuse', caseSensitive: false).hasMatch(body);
+Map<String, dynamic>? _parseOAuthError(String body) {
+  try {
+    final decoded = json.decode(body);
+    if (decoded is! Map) return null;
+    return decoded.cast<String, dynamic>();
+  } catch (_) {
+    return null;
+  }
+}
+
+String _oauthErrorDescription(String body, Map<String, dynamic>? parsed) {
+  if (parsed == null) return body;
+  final description = parsed['error_description'];
+  final uri = parsed['error_uri'];
+  return <String>[
+    if (description is String) description,
+    if (uri is String) uri,
+  ].join(' ');
+}
+
+/// Reuse detection requires an explicit reuse signal. A bare
+/// `invalid_grant` is an ordinary expired/revoked/unknown refresh token and
+/// must not trigger the security wipe + root-key rotation path.
+bool _mentionsReuse(String text) {
+  return RegExp(
+    r'\breuse|already\s+(?:been\s+)?used',
+    caseSensitive: false,
+  ).hasMatch(text);
 }
 
 bool _mentionsInvalidDpopProof(String body) {
