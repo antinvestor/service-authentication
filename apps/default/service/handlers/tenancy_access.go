@@ -645,6 +645,36 @@ func (h *AuthServer) getOrCreateTenancyAccessByPartitionID(ctx context.Context, 
 	return h.createTenancyAccessByPartitionID(ctx, partition.GetId(), profileID)
 }
 
+// workspaceSelectionRequired returns a redirect to the workspace selector when
+// the client's partition is a workspace-selector onboarding container and the
+// profile already has a business or branch workspace in that tenant. With no
+// workspace yet (or a selected workspace already on the event) it returns nil,
+// so a first-time user receives the container's normal onboarding token.
+func (h *AuthServer) workspaceSelectionRequired(
+	ctx context.Context,
+	loginEvent *models.LoginEvent,
+	clientID string,
+	profileID string,
+) (*accessInstructionsRedirectError, error) {
+	if loginEvent == nil || selectedPartitionIDFromLoginEvent(loginEvent) != "" {
+		return nil, nil
+	}
+	requested, err := h.resolvePartitionByClientID(ctx, clientID)
+	if err != nil || !partitionUsesWorkspaceSelector(requested) {
+		return nil, nil //nolint:nilerr // unresolved partition falls through to existing handling
+	}
+	workspaces, err := h.selectablePartitions(ctx, requested, profileID)
+	if err != nil || len(workspaces) == 0 {
+		return nil, err
+	}
+	return &accessInstructionsRedirectError{
+		LoginEventID:         loginEvent.GetID(),
+		PartitionName:        requested.GetName(),
+		SupportContacts:      partitionSupportContacts(requested),
+		AccessiblePartitions: workspaces,
+	}, nil
+}
+
 // ensureLoginEventTenancyAccess guarantees that login_event has tenant/partition/access context.
 // It persists any missing values so downstream token issuance remains auditable.
 func (h *AuthServer) ensureLoginEventTenancyAccess(
@@ -666,26 +696,10 @@ func (h *AuthServer) ensureLoginEventTenancyAccess(
 	ctx = withLoginEventID(ctx, loginEvent.GetID())
 	log := util.Log(ctx).WithField("login_event_id", loginEvent.GetID())
 
-	// A workspace-selector container (Tradeflow's onboarding root) never binds
-	// a user who already has a business or branch workspace of that tenant.
-	// Show the workspace selector first; with no workspace yet the caller falls
-	// through to the container's normal auto-access onboarding token.
-	if selectedPartitionIDFromLoginEvent(loginEvent) == "" {
-		if requested, resolveErr := h.resolvePartitionByClientID(ctx, clientID); resolveErr == nil &&
-			partitionUsesWorkspaceSelector(requested) {
-			workspaces, listErr := h.selectablePartitions(ctx, requested, profileID)
-			if listErr != nil {
-				return nil, fmt.Errorf("resolve selectable workspaces: %w", listErr)
-			}
-			if len(workspaces) > 0 {
-				return nil, &accessInstructionsRedirectError{
-					LoginEventID:         loginEvent.GetID(),
-					PartitionName:        requested.GetName(),
-					SupportContacts:      partitionSupportContacts(requested),
-					AccessiblePartitions: workspaces,
-				}
-			}
-		}
+	if redirect, wsErr := h.workspaceSelectionRequired(ctx, loginEvent, clientID, profileID); wsErr != nil {
+		return nil, fmt.Errorf("resolve selectable workspaces: %w", wsErr)
+	} else if redirect != nil {
+		return nil, redirect
 	}
 
 	// Resolve OAuth ownership before using partition_id for access operations.
