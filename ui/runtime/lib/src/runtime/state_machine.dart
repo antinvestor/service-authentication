@@ -134,9 +134,11 @@ AuthState reduce(AuthState state, StateInput input) {
       };
 
     case AuthState.error:
-      // Error is a terminal-ish state — only securityWipe (handled
-      // above) or an explicit sign-in start can leave it.
+      // A failed session restore can be retried (`initDone`), and an
+      // explicit sign-in start still leaves the state.
       return switch (input) {
+        InitDone(hasTokens: final t) =>
+          t ? AuthState.authenticated : AuthState.unauthenticated,
         SignInStart() => AuthState.initializing,
         _ => state,
       };

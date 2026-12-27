@@ -158,14 +158,38 @@ String _makeJwt(Map<String, dynamic> payload) {
   return '$header.$body.$sig';
 }
 
+class _FlakyKeyValueStore implements KeyValueStore {
+  _FlakyKeyValueStore(this._inner, {this.failures = 0});
+
+  final KeyValueStore _inner;
+  int failures;
+
+  @override
+  Future<String?> read(String key) async {
+    if (failures > 0) {
+      failures--;
+      throw StateError('keychain temporarily unavailable');
+    }
+    return _inner.read(key);
+  }
+
+  @override
+  Future<void> write(String key, String value) => _inner.write(key, value);
+
+  @override
+  Future<void> delete(String key) => _inner.delete(key);
+}
+
 class _Harness {
   _Harness({
     TokenSet? initialTokens,
     _FakeOAuthFlow? flow,
     InMemoryKeyValueStore? sessionKv,
     InMemoryKeyValueStore? rootKv,
+    KeyValueStore? sessionStoreKv,
   }) : sessionKv = sessionKv ?? InMemoryKeyValueStore(),
        rootKv = rootKv ?? InMemoryKeyValueStore(),
+       _sessionStoreKv = sessionStoreKv,
        oauthFlow = flow ?? _FakeOAuthFlow(code: 'code-1') {
     exchange = _FakeTokenExchange();
     if (initialTokens != null) exchange.queue.add(initialTokens);
@@ -174,6 +198,7 @@ class _Harness {
   final _FakeOAuthFlow oauthFlow;
   final InMemoryKeyValueStore sessionKv;
   final InMemoryKeyValueStore rootKv;
+  final KeyValueStore? _sessionStoreKv;
   late final _FakeTokenExchange exchange;
   final _FakeApiProxy apiProxy = _FakeApiProxy();
 
@@ -181,7 +206,7 @@ class _Harness {
     _config,
     keyManager: DefaultKeyManager(),
     rootKeyStore: DefaultRootKeyStore(kv: rootKv),
-    tokenStore: SecureTokenStore(kv: sessionKv),
+    tokenStore: SecureTokenStore(kv: _sessionStoreKv ?? sessionKv),
     discoveryClient: _FakeDiscoveryClient(),
     tokenExchange: exchange,
     apiProxy: apiProxy,
@@ -297,6 +322,52 @@ void main() {
     expect(h2.exchange.calls, 0);
     await rt2.dispose();
   });
+
+  test(
+    'transient restore error does not start OAuth and retries on next call',
+    () async {
+      final sessionKv = InMemoryKeyValueStore();
+      final rootKv = InMemoryKeyValueStore();
+
+      final h1 = _Harness(
+        initialTokens: _tokens(access: 'at-persisted'),
+        sessionKv: sessionKv,
+        rootKv: rootKv,
+      );
+      final rt1 = h1.build();
+      await rt1.ensureAuthenticated();
+      expect(rt1.state, AuthState.authenticated);
+      await rt1.dispose();
+
+      final flaky = _FlakyKeyValueStore(sessionKv, failures: 2);
+      final h2 = _Harness(rootKv: rootKv, sessionStoreKv: flaky);
+      final rt2 = h2.build();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(rt2.state, AuthState.error);
+
+      // ensureAuthenticated must not open the interactive login flow while
+      // the stored session failed to restore for an infrastructure reason.
+      await expectLater(
+        rt2.ensureAuthenticated(),
+        throwsA(
+          isA<AuthError>().having(
+            (e) => e.code,
+            'code',
+            AuthErrorCode.storageUnavailable,
+          ),
+        ),
+      );
+      expect(h2.oauthFlow.authorizeCalls, 0);
+
+      // The next attempt retries the restore and finds the stored session.
+      await rt2.ensureAuthenticated();
+      expect(rt2.state, AuthState.authenticated);
+      expect(h2.oauthFlow.authorizeCalls, 0);
+      expect(h2.exchange.calls, 0);
+      await rt2.dispose();
+    },
+  );
 
   test('fetch proxies through to the worker/ApiProxy', () async {
     final h = _Harness(initialTokens: _tokens());

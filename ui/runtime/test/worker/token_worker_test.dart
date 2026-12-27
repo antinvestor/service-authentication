@@ -123,9 +123,12 @@ class _FakeTokenExchange extends TokenExchange {
 }
 
 class _ThrowingLoadTokenStore implements TokenStore {
-  _ThrowingLoadTokenStore(this._inner);
+  _ThrowingLoadTokenStore(this._inner, {this.failures = -1});
 
   final TokenStore _inner;
+
+  /// How many `load` calls throw; negative means every call throws.
+  int failures;
   int loadCalls = 0;
   int clearCalls = 0;
   int saveCalls = 0;
@@ -133,7 +136,10 @@ class _ThrowingLoadTokenStore implements TokenStore {
   @override
   Future<StoredSession?> load(String namespace) async {
     loadCalls++;
-    throw StateError('keychain temporarily unavailable');
+    if (failures < 0 || loadCalls <= failures) {
+      throw StateError('keychain temporarily unavailable');
+    }
+    return _inner.load(namespace);
   }
 
   @override
@@ -682,6 +688,41 @@ void main() {
       expect(failing.loadCalls, 1);
       expect(failing.clearCalls, 0);
       expect(await backing.load(d2.config.namespace), isNotNull);
+      await w2.destroy();
+    },
+  );
+
+  test(
+    'failed session restore can be retried without a fresh sign-in',
+    () async {
+      final sessionKv = InMemoryKeyValueStore();
+      final rootKv = InMemoryKeyValueStore();
+      final backing = SecureTokenStore(kv: sessionKv);
+      final d1 = _Deps(store: backing, rootKv: rootKv);
+      final w1 = d1.build();
+      d1.tokenExchange.rotateQueue.add(_tokens());
+      await w1.init();
+      await w1.completeAuth(
+        code: 'c',
+        verifier: 'v',
+        state: 's',
+        nonce: 'n',
+        expectedState: 's',
+      );
+      await w1.destroy();
+
+      // First init fails transiently; the next one finds the stored session
+      // intact and restores it.
+      final flaky = _ThrowingLoadTokenStore(backing, failures: 1);
+      final d2 = _Deps(store: flaky, rootKv: rootKv);
+      final w2 = d2.build();
+      await w2.init();
+      expect(w2.state, AuthState.error);
+      expect(await backing.load(d2.config.namespace), isNotNull);
+
+      await w2.init();
+      expect(w2.state, AuthState.authenticated);
+      expect(flaky.loadCalls, 2);
       await w2.destroy();
     },
   );

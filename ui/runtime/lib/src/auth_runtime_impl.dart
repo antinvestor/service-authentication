@@ -58,9 +58,17 @@ class AuthRuntimeImpl implements AuthRuntime {
   Future<void>? _initFuture;
   Future<void>? _inflightEnsureAuthenticated;
 
-  /// Kicks off the worker's initial reload. Idempotent: every caller
-  /// awaits the same future so first-use races settle correctly.
-  Future<void> init() => _initFuture ??= _runInit();
+  /// Kicks off the worker's reload. Idempotent while a restore is in flight
+  /// or has settled; if the last restore failed for a transient reason
+  /// (`AuthState.error`), the next call retries the stored-session restore
+  /// without requiring a fresh sign-in.
+  Future<void> init() {
+    final existing = _initFuture;
+    if (existing != null && worker.state != AuthState.error) return existing;
+    final future = _runInit();
+    _initFuture = future;
+    return future;
+  }
 
   Future<void> _runInit() async {
     // Probe providers in parallel before the worker settles so callers

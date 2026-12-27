@@ -183,6 +183,20 @@ void main() {
       );
     });
 
+    test('init_done with tokens retries restore -> authenticated', () {
+      expect(
+        reduce(AuthState.error, const StateInput.initDone(hasTokens: true)),
+        AuthState.authenticated,
+      );
+    });
+
+    test('init_done without tokens -> unauthenticated', () {
+      expect(
+        reduce(AuthState.error, const StateInput.initDone(hasTokens: false)),
+        AuthState.unauthenticated,
+      );
+    });
+
     test('refresh_done is a no-op', () {
       expect(
         reduce(AuthState.error, const StateInput.refreshDone()),
