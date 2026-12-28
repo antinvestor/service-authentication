@@ -37,19 +37,20 @@ var atsProfileContactsRowIDs = struct {
 	permissions: []string{"dcd4g9rfukkpsio67u5g", "dcd4g9rfukkpsio67u60"},
 }
 
-// atsProfilePermissions are the service_profile permissions 20261210_02
-// grants service-ats on its home partition (the root): CreateContact and
-// GetById.
-var atsProfilePermissions = []string{"contact_manage", "profile_view"}
+// atsProfilePermissions are the service_profile permissions service-ats
+// holds on its home partition (the root): CreateContact and GetById
+// (20261210_02) plus the company-profile create and update (20261227_03).
+var atsProfilePermissions = []string{"contact_manage", "profile_create", "profile_update", "profile_view"}
 
 // TestServiceATSProfileContactsGrants starts from production before
 // 20261210_02 (service-ats's policy applied, none of its rows present), runs
 // it and tenancy's setup reconciliation, and checks that the policy moves to
-// exactly one new pending generation, that service-ats then holds
-// contact_manage and profile_view on the root and nowhere else (not on
-// another tenant's partition, no profile_update), that its client is not
-// queued for a Hydra re-sync (it already has the profile audience), and that
-// a re-run of the migration and the reconciliation changes nothing.
+// exactly one new pending generation, that service-ats then holds its
+// profile permissions (contact_manage, profile_create, profile_update and
+// profile_view) on the root and nowhere else (not on another tenant's
+// partition), that its client is not queued for a Hydra re-sync (it already
+// has the profile audience), and that a re-run of the migration and the
+// reconciliation changes nothing.
 func (s *BusinessTestSuite) TestServiceATSProfileContactsGrants() {
 	ctx := security.SkipTenancyChecksOnClaims(s.SuiteCtx)
 	deps := s.SuiteDeps
@@ -96,9 +97,9 @@ func (s *BusinessTestSuite) TestServiceATSProfileContactsGrants() {
 	s.assertATSProfileAccess(ctx, auth, sa.ProfileID, otherPath, true)
 }
 
-// assertATSProfileAccess checks contact_manage and profile_view pass on the
-// root (granted) or are refused there (!granted). Another tenant's partition
-// and profile_update are refused either way.
+// assertATSProfileAccess checks service-ats's profile permissions pass on the
+// root (granted) or are refused there (!granted), and are always refused on
+// another tenant's partition.
 func (s *BusinessTestSuite) assertATSProfileAccess(
 	ctx context.Context,
 	auth security.Authorizer,
@@ -111,10 +112,6 @@ func (s *BusinessTestSuite) assertATSProfileAccess(
 		s.False(s.allowed(ctx, auth, "service_profile", otherPath, permission, profileID),
 			"service-ats is refused service_profile/%s on another tenant's partition", permission)
 	}
-	for _, path := range []string{rootPath, otherPath} {
-		s.False(s.allowed(ctx, auth, "service_profile", path, "profile_update", profileID),
-			"service-ats is refused service_profile/profile_update on %s", path)
-	}
 	// The root grant does not widen the Stawi CV partition grants
 	// (profile_view only).
 	for _, path := range []string{
@@ -126,8 +123,8 @@ func (s *BusinessTestSuite) assertATSProfileAccess(
 }
 
 // assertATSProfileGrantRows checks service-ats's service_profile grants: the
-// new home-anchored one carries exactly the two permissions, and the
-// Stawi CV partition grants of 20261129_04 are untouched.
+// home-anchored one carries its profile permissions, and the Stawi CV
+// partition grants of 20261129_04 are untouched.
 func (s *BusinessTestSuite) assertATSProfileGrantRows(ctx context.Context) {
 	sa, err := s.SuiteDeps.ServiceAccountRepo.GetByClientID(ctx, atsClientID)
 	s.Require().NoError(err)

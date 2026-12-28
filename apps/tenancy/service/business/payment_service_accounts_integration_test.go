@@ -148,7 +148,7 @@ var peerNamespacePermissions = map[string][]string{
 		"report_view", "transaction_manage", "transaction_view",
 	},
 	"service_notification": {"notification_send", "notification_status_update", "template_manage"},
-	"service_profile":      {"contact_manage", "profile_update", "profile_view"},
+	"service_profile":      {"contact_manage", "profile_create", "profile_update", "profile_view"},
 	"service_setting":      {"setting_secret_manage", "setting_secret_read", "setting_view"},
 	"service_checkout": {
 		"checkout_link_create", "checkout_session_cancel", "checkout_session_create", "checkout_session_view",
