@@ -12,7 +12,7 @@
 INSERT INTO public.oauth_client_recipients (
   id, created_at, modified_at, version, tenant_id, partition_id, client_ref, resource_audience
 )
-SELECT 'dcpatssfileaud0000001', NOW(), NOW(), 1, c.tenant_id, c.partition_id, c.id, 'https://api.stawi.org/files'
+SELECT 'dcpatssfileaud000001', NOW(), NOW(), 1, c.tenant_id, c.partition_id, c.id, 'https://api.stawi.org/files'
 FROM public.clients c
 WHERE c.client_id = 'service-ats'
   AND c.deleted_at IS NULL
@@ -22,7 +22,7 @@ ON CONFLICT (client_ref, resource_audience) DO NOTHING;
 INSERT INTO public.service_account_authorization_grants (
   id, created_at, modified_at, version, tenant_id, partition_id, policy_id, namespace, scope
 )
-SELECT 'dcpatssfilegrt0000001', NOW(), NOW(), 1, pol.tenant_id, pol.partition_id, pol.id, 'service_file', 'partition_tree'
+SELECT 'dcpatssfilegrt000001', NOW(), NOW(), 1, pol.tenant_id, pol.partition_id, pol.id, 'service_file', 'partition_tree'
 FROM public.service_account_authorization_policies pol
 JOIN public.service_accounts sa ON sa.id = pol.service_account_id
 WHERE sa.client_id = 'service-ats'
@@ -39,7 +39,7 @@ WITH added AS (
   INSERT INTO public.service_account_authorization_permissions (
     id, created_at, modified_at, version, tenant_id, partition_id, grant_id, permission
   )
-  SELECT 'dcpatssfileprm0000001', NOW(), NOW(), 1, g.tenant_id, g.partition_id, g.id, 'content_upload'
+  SELECT 'dcpatssfileprm000001', NOW(), NOW(), 1, g.tenant_id, g.partition_id, g.id, 'content_upload'
   FROM public.service_account_authorization_grants g
   JOIN public.service_account_authorization_policies pol ON pol.id = g.policy_id
   JOIN public.service_accounts sa ON sa.id = pol.service_account_id

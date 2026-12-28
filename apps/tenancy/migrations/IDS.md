@@ -1333,3 +1333,12 @@ configuration.
 | xid | purpose | file |
 |-----|---------|------|
 | dcoh0irfukki672igp5g | service_tradeflow SA permit access_view | apps/tenancy/migrations/0001/20261227_02_tradeflow_member_access_view.sql |
+
+## Stawi CV company profiles (2026-12-27)
+| xid | purpose | file |
+|-----|---------|------|
+| dcpatsprof0000000001 | service_ats SA permit profile_create | apps/tenancy/migrations/0001/20261227_03_service_ats_company_profiles.sql |
+| dcpatsprof0000000002 | service_ats SA permit profile_update | apps/tenancy/migrations/0001/20261227_03_service_ats_company_profiles.sql |
+| dcpatssfileaud000001 | service_ats client recipient https://api.stawi.org/files | apps/tenancy/migrations/0001/20261227_04_service_ats_company_logo_files.sql |
+| dcpatssfilegrt000001 | service_ats SA grant service_file partition_tree | apps/tenancy/migrations/0001/20261227_04_service_ats_company_logo_files.sql |
+| dcpatssfileprm000001 | service_ats SA permit content_upload | apps/tenancy/migrations/0001/20261227_04_service_ats_company_logo_files.sql |
