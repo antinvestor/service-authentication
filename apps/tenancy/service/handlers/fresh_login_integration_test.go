@@ -307,6 +307,40 @@ func (s *FreshLoginTestSuite) TestOwnerChanges_ServiceAccountIsExempt() {
 	s.Require().Error(err, "the owner's access is gone")
 }
 
+// A service account with permission_grant only on the target partition can
+// grant the owner role there (workspace provisioning), with no fresh login.
+func (s *FreshLoginTestSuite) TestOwnerChanges_ServiceAccountTargetGrantCanGrantOwner() {
+	partition := s.newPartition()
+	plain := s.seedMember(partition, authz.RoleMember)
+	ownerRole := &models.PartitionRole{
+		Name: authz.RoleOwner,
+		BaseModel: data.BaseModel{
+			ID: util.IDString(), TenantID: partition.TenantID, PartitionID: partition.GetID(),
+		},
+	}
+	s.Require().NoError(s.SuiteDeps.PartitionRoleRepo.Create(s.skip(), ownerRole))
+	botID := util.IDString()
+	path := partition.TenantID + "/" + partition.GetID()
+	auth := s.SuiteSvc.SecurityManager().GetAuthorizer(s.SuiteCtx)
+	s.Require().NoError(auth.WriteTuples(s.SuiteCtx, authz.BuildServicePermissionTuples(
+		path, botID, authz.NamespaceTenancy,
+		[]string{authz.PermissionPermissionGrant, authz.PermissionAccessManage},
+	)))
+	claims := &security.AuthenticationClaims{
+		TenantID: partition.TenantID, PartitionID: partition.GetID(), ProfileID: botID,
+		AccessID: util.IDString(), SessionID: "sa_sess_" + botID, Roles: []string{"internal"},
+		Ext: map[string]any{"profile_id": botID, "service_account_id": "sa-" + botID},
+	}
+	claims.Subject = botID
+	cli := s.client(s.register(claims))
+
+	resp, err := cli.CreateAccessRole(context.Background(), &tenancyv1.CreateAccessRoleRequest{
+		AccessId: plain.GetId(), PartitionRoleId: ownerRole.GetID(),
+	})
+	s.Require().NoError(err)
+	s.Equal([]string{authz.RoleOwner}, sorted([]string{resp.GetData().GetRole().GetName()}))
+}
+
 // rootToken registers a human platform operator's token (root owner,
 // internal role) whose login is loginAge old.
 func (s *FreshLoginTestSuite) rootToken(loginAge time.Duration) string {

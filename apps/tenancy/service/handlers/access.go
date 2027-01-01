@@ -25,6 +25,7 @@ import (
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/business"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/repository"
 	"github.com/pitabwire/frame/v3/data"
+	"github.com/pitabwire/frame/v3/security"
 	"github.com/pitabwire/frame/v3/security/authorizer"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -293,6 +294,16 @@ func (prtSrv *TenancyServer) memberAuthority(ctx context.Context, partitionID st
 	owns, err := prtSrv.partitionAuthz.permits(ctx, authz.RoleOwner, target)
 	if err != nil || owns {
 		return business.MemberAuthority{ManagesOwners: owns}, err
+	}
+	// A service account holding permission_grant on this partition (for
+	// example service-tradeflow provisioning a workspace owner) may manage
+	// owners there. Human admins still need owner or platform authority, so a
+	// partition admin cannot promote themselves to owner.
+	if claims := security.ClaimsFromContext(ctx); claims != nil && serviceAccountIDFromClaims(claims) != "" {
+		granted, grantErr := prtSrv.partitionAuthz.permits(ctx, authz.PermissionPermissionGrant, target)
+		if grantErr != nil || granted {
+			return business.MemberAuthority{ManagesOwners: granted}, grantErr
+		}
 	}
 	platform, err := prtSrv.partitionAuthz.platform(ctx, authz.PermissionPermissionGrant)
 	return business.MemberAuthority{ManagesOwners: platform}, err
