@@ -454,6 +454,20 @@ var targetAuthorizedProcedures = []string{
 	tenancyv1connect.TenancyServiceUpdatePartitionRoleProcedure,
 	tenancyv1connect.TenancyServiceRemovePartitionRoleProcedure,
 	tenancyv1connect.TenancyServiceCheckPartitionSetupProcedure,
+	// Access and member RPCs authorize in their handlers on the access's or
+	// requested partition (access_manage / access_view / permission_grant).
+	// A service account may hold those permissions only on a target subtree
+	// (partition_descendants), not on its own tenancy path, so the caller-path
+	// function-access check must not pre-empt the target check.
+	tenancyv1connect.TenancyServiceCreateAccessProcedure,
+	tenancyv1connect.TenancyServiceGetAccessProcedure,
+	tenancyv1connect.TenancyServiceListAccessProcedure,
+	tenancyv1connect.TenancyServiceRemoveAccessProcedure,
+	tenancyv1connect.TenancyServiceCreateAccessRoleProcedure,
+	tenancyv1connect.TenancyServiceListAccessRoleProcedure,
+	tenancyv1connect.TenancyServiceRemoveAccessRoleProcedure,
+	tenancyv1connect.TenancyServiceInviteMemberProcedure,
+	tenancyv1connect.TenancyServiceSetAccessRolesProcedure,
 }
 
 // FunctionAccessProcedures removes the target-authorised procedures from a
