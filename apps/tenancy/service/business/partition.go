@@ -241,6 +241,9 @@ func (pb *partitionBusiness) CreatePartition(
 	}
 
 	allowAutoAccess := partitionpolicy.AllowAutoAccess(reqProperties, true)
+	if partitionpolicy.InvitationOnly(reqProperties) {
+		allowAutoAccess = false
+	}
 	reqProperties[partitionpolicy.PropertyAllowAutoAccess] = allowAutoAccess
 	delete(reqProperties, partitionpolicy.PropertyAllowAutoAccessSetup)
 
@@ -329,6 +332,9 @@ func (pb *partitionBusiness) UpdatePartition(
 	// must not be blocked by a stored value that predates the rules.
 	if err = ValidatePartitionProperties(changedPropertyValues(stored, changes), merged); err != nil {
 		return nil, err
+	}
+	if partitionpolicy.InvitationOnly(merged) {
+		partition.SetAllowAutoAccess(false)
 	}
 	merged[partitionpolicy.PropertyAllowAutoAccess] = partition.AutoAccessAllowed()
 

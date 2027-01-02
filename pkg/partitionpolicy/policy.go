@@ -31,6 +31,25 @@ const (
 	PropertyAuthorityBoundary = "authority_boundary"
 )
 
+// InvitationOnly reports whether the properties describe a Tradeflow business
+// or branch workspace. Those partitions are invitation-only: membership comes
+// from an access an owner or admin created, never from signing in or a party
+// association, so allow_auto_access is forced off.
+func InvitationOnly(properties map[string]any) bool {
+	if len(properties) == 0 {
+		return false
+	}
+	if product, ok := stringProperty(properties, "product"); ok && strings.EqualFold(strings.TrimSpace(product), "tradeflow") {
+		return true
+	}
+	kind, _ := properties["kind"].(string)
+	switch strings.TrimSpace(kind) {
+	case "tradeflow_business", "tradeflow_branch":
+		return true
+	}
+	return false
+}
+
 // AuthorityBoundary reports whether the partition properties mark an
 // authority boundary.
 func AuthorityBoundary(properties map[string]any) bool {
