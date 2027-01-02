@@ -1342,3 +1342,8 @@ configuration.
 | dcpatssfileaud000001 | service_ats client recipient https://api.stawi.org/files | apps/tenancy/migrations/0001/20261227_04_service_ats_company_logo_files.sql |
 | dcpatssfilegrt000001 | service_ats SA grant service_file partition_tree | apps/tenancy/migrations/0001/20261227_04_service_ats_company_logo_files.sql |
 | dcpatssfileprm000001 | service_ats SA permit content_upload | apps/tenancy/migrations/0001/20261227_04_service_ats_company_logo_files.sql |
+
+## Tradeflow ATS hire import audience (2027-01-02)
+| xid | purpose | file |
+|-----|---------|------|
+| dctfatsaud0000000001 | service-tradeflow client recipient https://api.stawi.org/ats | apps/tenancy/migrations/0001/20270102_01_tradeflow_ats_audience.sql |
