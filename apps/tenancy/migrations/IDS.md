@@ -1374,3 +1374,11 @@ configuration.
 |-----|---------|------|
 | dcmrefundprod0000001 | opportunities-matching SA permit invoice_refund (prod Stawi CV partition) | apps/tenancy/migrations/0001/20270102_05_matching_billing_refund_grant.sql |
 | dcmrefunddev00000002 | opportunities-matching SA permit invoice_refund (dev Stawi CV partition) | apps/tenancy/migrations/0001/20270102_05_matching_billing_refund_grant.sql |
+
+## Service identity relationship ownership for Tradeflow (2027-01-02)
+| xid | purpose | file |
+|-----|---------|------|
+| dctfidaud00000000001 | service-tradeflow client recipient https://api.stawi.org/identity | apps/tenancy/migrations/0001/20270102_06_service_identity_relationships.sql |
+| dctfidgrant000000001 | service_tradeflow SA grant service_identity partition_descendants @ Tradeflow workspaces container | apps/tenancy/migrations/0001/20270102_06_service_identity_relationships.sql |
+| dctfidperm0000000001 | service_tradeflow SA permit business_relationship_view | apps/tenancy/migrations/0001/20270102_06_service_identity_relationships.sql |
+| dctfidperm0000000002 | service_tradeflow SA permit business_relationship_manage | apps/tenancy/migrations/0001/20270102_06_service_identity_relationships.sql |
