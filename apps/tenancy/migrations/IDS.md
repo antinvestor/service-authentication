@@ -1363,3 +1363,14 @@ configuration.
 | dctfprofrootperm00001 | service_tradeflow SA permit profile_create | apps/tenancy/migrations/0001/20270102_03_tradeflow_root_profile_grants.sql |
 | dctfprofrootperm00002 | service_tradeflow SA permit profile_update | apps/tenancy/migrations/0001/20270102_03_tradeflow_root_profile_grants.sql |
 | dctfprofrootperm00003 | service_tradeflow SA permit contact_manage | apps/tenancy/migrations/0001/20270102_03_tradeflow_root_profile_grants.sql |
+
+## Trustage ATS admin audience (2027-01-02)
+| xid | purpose | file |
+|-----|---------|------|
+| dctrustats0000000001 | trustage client recipient https://api.stawi.org/ats | apps/tenancy/migrations/0001/20270102_04_trustage_ats_audience.sql |
+
+## Matching billing refund grant (2027-01-02)
+| xid | purpose | file |
+|-----|---------|------|
+| dcmrefundprod0000001 | opportunities-matching SA permit invoice_refund (prod Stawi CV partition) | apps/tenancy/migrations/0001/20270102_05_matching_billing_refund_grant.sql |
+| dcmrefunddev00000002 | opportunities-matching SA permit invoice_refund (dev Stawi CV partition) | apps/tenancy/migrations/0001/20270102_05_matching_billing_refund_grant.sql |
