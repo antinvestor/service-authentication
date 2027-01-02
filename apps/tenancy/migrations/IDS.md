@@ -1356,3 +1356,10 @@ configuration.
 | dctfprofperm000000002 | service_tradeflow SA permit profile_create | apps/tenancy/migrations/0001/20270102_02_tradeflow_profile_service.sql |
 | dctfprofperm000000003 | service_tradeflow SA permit profile_update | apps/tenancy/migrations/0001/20270102_02_tradeflow_profile_service.sql |
 | dctfprofperm000000004 | service_tradeflow SA permit contact_manage | apps/tenancy/migrations/0001/20270102_02_tradeflow_profile_service.sql |
+
+## Tradeflow platform-root profile grants (2027-01-02)
+| xid | purpose | file |
+|-----|---------|------|
+| dctfprofrootperm00001 | service_tradeflow SA permit profile_create | apps/tenancy/migrations/0001/20270102_03_tradeflow_root_profile_grants.sql |
+| dctfprofrootperm00002 | service_tradeflow SA permit profile_update | apps/tenancy/migrations/0001/20270102_03_tradeflow_root_profile_grants.sql |
+| dctfprofrootperm00003 | service_tradeflow SA permit contact_manage | apps/tenancy/migrations/0001/20270102_03_tradeflow_root_profile_grants.sql |
