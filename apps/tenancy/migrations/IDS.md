@@ -1347,3 +1347,12 @@ configuration.
 | xid | purpose | file |
 |-----|---------|------|
 | dctfatsaud0000000001 | service-tradeflow client recipient https://api.stawi.org/ats | apps/tenancy/migrations/0001/20270102_01_tradeflow_ats_audience.sql |
+
+## Tradeflow profile access in workspaces (2027-01-02)
+| xid | purpose | file |
+|-----|---------|------|
+| dctfprofgrant0000001 | service_tradeflow SA grant service_profile partition_descendants @ Tradeflow workspaces container | apps/tenancy/migrations/0001/20270102_02_tradeflow_profile_service.sql |
+| dctfprofperm000000001 | service_tradeflow SA permit profile_view | apps/tenancy/migrations/0001/20270102_02_tradeflow_profile_service.sql |
+| dctfprofperm000000002 | service_tradeflow SA permit profile_create | apps/tenancy/migrations/0001/20270102_02_tradeflow_profile_service.sql |
+| dctfprofperm000000003 | service_tradeflow SA permit profile_update | apps/tenancy/migrations/0001/20270102_02_tradeflow_profile_service.sql |
+| dctfprofperm000000004 | service_tradeflow SA permit contact_manage | apps/tenancy/migrations/0001/20270102_02_tradeflow_profile_service.sql |
