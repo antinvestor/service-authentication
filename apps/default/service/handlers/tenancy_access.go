@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -27,6 +28,7 @@ import (
 	"github.com/antinvestor/service-authentication/apps/default/service/models"
 	"github.com/antinvestor/service-authentication/apps/tenancy/service/authz"
 	"github.com/antinvestor/service-authentication/pkg/partitionpolicy"
+	client "github.com/ory/hydra-client-go/v25"
 	"github.com/pitabwire/frame/v3"
 	"github.com/pitabwire/frame/v3/data"
 	"github.com/pitabwire/util"
@@ -41,6 +43,13 @@ const (
 const (
 	loginEventPropertySelectedPartitionID = "selected_partition_id"
 	loginEventPropertyLoginSource         = "login_source"
+
+	// workspaceIDParam is an optional OAuth authorize query parameter carrying
+	// the business/branch partition the client wants to enter.
+	workspaceIDParam = "workspace_id"
+	// workspaceAccountSelector asks sign-in to stay on the client's onboarding
+	// container instead of opening the workspace selector.
+	workspaceAccountSelector = "account"
 )
 
 type accessInstructionsRedirectError struct {
@@ -190,6 +199,43 @@ func withLoginEventID(ctx context.Context, loginEventID string) context.Context 
 	}
 
 	return context.WithValue(ctx, loginEventContextKeyID, strings.TrimSpace(loginEventID))
+}
+
+// requestedWorkspaceID extracts the workspace hint from the original OAuth
+// authorize request URL. Accepts workspace_id=<partition> or the standard
+// acr_values token workspace:<partition>.
+func requestedWorkspaceID(loginReq *client.OAuth2LoginRequest) string {
+	if loginReq == nil {
+		return ""
+	}
+	requestURL, err := url.Parse(loginReq.GetRequestUrl())
+	if err != nil {
+		return ""
+	}
+	query := requestURL.Query()
+	if id := strings.TrimSpace(query.Get(workspaceIDParam)); id != "" {
+		return id
+	}
+	for _, value := range strings.Fields(query.Get("acr_values")) {
+		if id, ok := strings.CutPrefix(value, "workspace:"); ok {
+			if clean := strings.TrimSpace(id); clean != "" {
+				return clean
+			}
+		}
+	}
+	return ""
+}
+
+// applyRequestedWorkspace records an authorize-time workspace hint on the
+// login event. The hint is verified against the profile's accessible
+// workspaces before any token is issued.
+func applyRequestedWorkspace(loginEvent *models.LoginEvent, loginReq *client.OAuth2LoginRequest) bool {
+	id := requestedWorkspaceID(loginReq)
+	if id == "" || loginEvent == nil {
+		return false
+	}
+	setSelectedPartitionID(loginEvent, id)
+	return true
 }
 
 func selectedPartitionIDFromLoginEvent(loginEvent *models.LoginEvent) string {
@@ -393,6 +439,9 @@ func (h *AuthServer) resolveEffectivePartitionForLoginEvent(
 ) (*tenancyv1.PartitionObject, error) {
 	selectedPartitionID := selectedPartitionIDFromLoginEvent(loginEvent)
 	if selectedPartitionID == "" {
+		return h.resolvePartitionByClientID(ctx, clientID)
+	}
+	if strings.EqualFold(selectedPartitionID, workspaceAccountSelector) {
 		return h.resolvePartitionByClientID(ctx, clientID)
 	}
 

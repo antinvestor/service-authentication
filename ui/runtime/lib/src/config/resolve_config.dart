@@ -32,6 +32,8 @@ class ResolvedConfig {
     required this.scopes,
     required this.audiences,
     required this.installationId,
+    this.sessionNamespace = '',
+    this.authorizeParams = const <String, String>{},
     required this.discoveryTimeout,
     required this.tokenTimeout,
     required this.apiTimeout,
@@ -56,13 +58,20 @@ class ResolvedConfig {
   final List<String> audiences;
 
   final String? installationId;
+  final String sessionNamespace;
+  final Map<String, String> authorizeParams;
   final Duration discoveryTimeout;
   final Duration tokenTimeout;
   final Duration apiTimeout;
   final Duration uploadTimeout;
 
-  /// `"{clientId}::{idpBaseUrl}"` — cache and storage key suffix.
-  String get namespace => '$clientId::$idpBaseUrl';
+  /// Cache and storage key suffix. The optional session namespace isolates
+  /// token sessions for multiple workspaces of the same client.
+  String get namespace {
+    final base = '$clientId::$idpBaseUrl';
+    final suffix = sessionNamespace.trim();
+    return suffix.isEmpty ? base : '$base::$suffix';
+  }
 }
 
 /// Normalizes an [AuthConfig] into a fully-populated [ResolvedConfig].
@@ -108,6 +117,10 @@ ResolvedConfig resolveConfig(AuthConfig cfg) {
     scopes: List<String>.unmodifiable(cfg.scopes ?? defaultScopes),
     audiences: List<String>.unmodifiable(cfg.audiences ?? const <String>[]),
     installationId: cfg.installationId,
+    sessionNamespace: (cfg.sessionNamespace ?? '').trim(),
+    authorizeParams: Map<String, String>.unmodifiable(
+      cfg.authorizeParams ?? const <String, String>{},
+    ),
     discoveryTimeout: cfg.discoveryTimeout ?? _defaultDiscoveryTimeout,
     tokenTimeout: cfg.tokenTimeout ?? _defaultTokenTimeout,
     apiTimeout: cfg.apiTimeout ?? _defaultApiTimeout,

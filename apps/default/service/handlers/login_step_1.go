@@ -266,6 +266,7 @@ func (h *AuthServer) createLoginEvent(ctx context.Context, req *http.Request, lo
 		Client:           req.UserAgent(),
 	}
 	loginEvt.ID = util.IDString()
+	applyRequestedWorkspace(&loginEvt, loginReq)
 
 	// Detached cache write: never inherit a spent formCtx deadline.
 	if err := h.setLoginEventToCache(ctx, &loginEvt); err != nil {
@@ -522,6 +523,7 @@ func (h *AuthServer) ensureLoginEventForSkippedLogin(
 
 	newLoginEvent := newSkippedLoginEvent(req, loginChallenge, clientID, subjectID, oauth2SessionID, userAgent, deviceID, loginRecord, existingLoginEvent)
 	newLoginEvent.ID = util.IDString()
+	applyRequestedWorkspace(newLoginEvent, loginReq)
 
 	// Soft tenancy from Hydra client metadata / Valkey map first (no S2S token loop).
 	_ = h.softEnrichLoginEventTenancy(ctx, newLoginEvent, loginReq)
@@ -753,6 +755,7 @@ func (h *AuthServer) attemptRememberMeLogin(ctx context.Context, req *http.Reque
 	if workspaceProps := copyWorkspaceProperties(oldLoginEvent.Properties); len(workspaceProps) > 0 {
 		newLoginEvent.Properties = mergeLoginEventProperties(newLoginEvent.Properties, workspaceProps)
 	}
+	applyRequestedWorkspace(&newLoginEvent, loginReq)
 
 	if err = h.loginEventRepo.Create(ctx, &newLoginEvent); err != nil {
 		return "", fmt.Errorf("failed to persist remember-me login event: %w", err)

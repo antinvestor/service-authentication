@@ -15,6 +15,8 @@ class AuthConfig extends Equatable {
     this.audiences,
     this.redirectUri,
     this.installationId,
+    this.sessionNamespace,
+    this.authorizeParams,
     this.discoveryTimeout,
     this.tokenTimeout,
     this.apiTimeout,
@@ -38,6 +40,17 @@ class AuthConfig extends Equatable {
   final String? redirectUri;
 
   final String? installationId;
+
+  /// Optional suffix that isolates this runtime's stored session (tokens,
+  /// DPoP key and root key) from other sessions of the same OAuth client.
+  /// Apps serving multiple workspaces use this to keep one encrypted token
+  /// session per business.
+  final String? sessionNamespace;
+
+  /// Extra query parameters appended to the OAuth authorize request, for
+  /// example a workspace hint understood by the platform login service.
+  final Map<String, String>? authorizeParams;
+
   final Duration? discoveryTimeout;
   final Duration? tokenTimeout;
   final Duration? apiTimeout;
@@ -53,6 +66,8 @@ class AuthConfig extends Equatable {
     audiences,
     redirectUri,
     installationId,
+    sessionNamespace,
+    authorizeParams,
     discoveryTimeout,
     tokenTimeout,
     apiTimeout,

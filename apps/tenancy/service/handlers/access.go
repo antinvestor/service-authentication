@@ -141,6 +141,13 @@ func (prtSrv *TenancyServer) listAccess(
 			return nil, err
 		}
 		ctx = authorizedScope(ctx)
+	} else if claims := security.ClaimsFromContext(ctx); claims != nil && claims.IsInternalSystem() {
+		// Internal services resolve a person's accesses across tenants (for
+		// example Tradeflow listing every business linked to a profile). The
+		// visibleAccesses filter below still checks access_view on each
+		// returned partition, so platform scope only lets the query see the
+		// rows; it never widens what is returned.
+		ctx = repository.PlatformScope(ctx)
 	}
 	accesses, err := prtSrv.AccessBusiness.ListAccess(ctx, req)
 	if err != nil {

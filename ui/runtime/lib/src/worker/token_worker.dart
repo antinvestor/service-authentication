@@ -296,6 +296,13 @@ class TokenWorker implements TokenProvider {
       'state': state,
       'nonce': nonce,
     };
+    // Extra authorize hints (for example a preselected workspace). Core
+    // OAuth parameters cannot be overridden.
+    for (final entry in config.authorizeParams.entries) {
+      final key = entry.key.trim();
+      if (key.isEmpty || params.containsKey(key)) continue;
+      params[key] = entry.value;
+    }
     final sep = discovery.authorizationEndpoint.contains('?') ? '&' : '?';
     final parts = params.entries
         .map(
